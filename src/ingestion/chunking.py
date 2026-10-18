@@ -39,6 +39,9 @@ def chunk_document(
     if department not in KNOWN_DEPARTMENTS:
         raise ValueError(f"Unknown department: {department!r}")
 
+    # Remove metadata from the whole page before headings can separate it into chunks.
+    text = strip_front_matter(text)
+
     # Split at headings first, then pack each section without mixing separate topics.
     pieces = []
     for section in split_into_sections(text):

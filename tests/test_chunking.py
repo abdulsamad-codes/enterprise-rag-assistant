@@ -127,3 +127,14 @@ def test_horizontal_rule_without_opening_front_matter_is_unchanged():
     text = "# Expenses\nintro\n---\nmore"
 
     assert strip_front_matter(text) == text
+
+
+def test_chunk_document_excludes_front_matter_from_chunk_text():
+    # The pipeline must use the stripper so metadata never becomes a searchable chunk.
+    chunks = chunk_document(
+        source_path="finance/expenses.md",
+        department="finance",
+        text='---\ntitle: "Expenses"\n---\n# Expenses\nintro',
+    )
+
+    assert [chunk.text for chunk in chunks] == ["# Expenses\nintro"]
