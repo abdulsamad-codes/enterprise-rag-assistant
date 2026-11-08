@@ -2,6 +2,7 @@ import pytest
 
 from src.ingestion.chunking import (
     chunk_document,
+    extract_title,
     split_into_sections,
     split_long_section,
     strip_front_matter,
@@ -138,3 +139,63 @@ def test_chunk_document_excludes_front_matter_from_chunk_text():
     )
 
     assert [chunk.text for chunk in chunks] == ["# Expenses\nintro"]
+
+
+def test_extract_title_removes_surrounding_quotes():
+    # Citation titles should contain the value, not its YAML quote markers.
+    text = '---\ntitle: "Expenses"\n---\n# Expenses\nintro'
+    assert extract_title(text) == "Expenses"
+
+
+def test_extract_title_accepts_an_unquoted_title():
+    # Plain scalar titles are valid metadata too.
+    text = "---\ntitle: Expenses\n---\n# Expenses\nintro"
+    assert extract_title(text) == "Expenses"
+
+
+def test_extract_title_without_front_matter_returns_none():
+    # A body heading must not be guessed to be the metadata title.
+    assert extract_title("# Expenses\nintro") is None
+
+
+def test_extract_title_without_a_title_field_returns_none():
+    # Other metadata does not establish a page title.
+    assert extract_title("---\nweight: 10\n---\nintro") is None
+
+
+def test_extract_title_ignores_title_lines_in_the_body():
+    # Search only the closed metadata block so body text cannot supply a fake title.
+    assert extract_title("---\nweight: 10\n---\ntitle: Fake") is None
+
+
+def test_extract_title_from_empty_text_returns_none():
+    # An empty document has no title to report.
+    assert extract_title("") is None
+
+
+def test_extract_title_ignores_subtitle_metadata():
+    # Only the exact title key defines the citation title.
+    text = "---\nsubtitle: Nope\n---\nbody"
+    assert extract_title(text) is None
+
+
+def test_extract_title_removes_single_quotes():
+    # Single-quoted YAML scalars should behave like double-quoted titles.
+    assert extract_title("---\ntitle: 'Expenses'\n---\nbody") == "Expenses"
+
+
+def test_extract_title_preserves_colons_in_quoted_titles():
+    # A colon inside a quoted title belongs to the title value.
+    text = '---\ntitle: "Time off: policy"\n---\nbody'
+    assert extract_title(text) == "Time off: policy"
+
+
+def test_extract_title_rejects_unclosed_front_matter():
+    # An opening delimiter without a closing delimiter is ordinary document text.
+    text = "---\ntitle: Expenses\nbody with no closing line"
+    assert extract_title(text) is None
+
+
+def test_extract_title_rejects_empty_title():
+    # An empty metadata value is not a usable citation title.
+    assert extract_title('---\ntitle: ""\n---\nbody') is None

@@ -23,6 +23,32 @@ def strip_front_matter(text: str) -> str:
     return text
 
 
+def extract_title(text: str) -> str | None:
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip() != "---":
+        return None
+
+    closing_index = None
+    for index in range(1, len(lines)):
+        if lines[index].rstrip() == "---":
+            closing_index = index
+            break
+
+    if closing_index is None:
+        return None
+
+    for line in lines[1:closing_index]:
+        if not line.startswith("title:"):
+            continue
+
+        value = line[len("title:") :].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        return value or None
+    
+    return None
+
+
 # Freeze labels and text so later pipeline stages cannot accidentally reassign them.
 @dataclass(frozen=True)
 class Chunk:
