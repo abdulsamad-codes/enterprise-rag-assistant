@@ -1,6 +1,7 @@
 import pytest
 
 from src.ingestion.chunking import (
+    Chunk,
     chunk_document,
     extract_title,
     split_into_sections,
@@ -139,6 +140,43 @@ def test_chunk_document_excludes_front_matter_from_chunk_text():
     )
 
     assert [chunk.text for chunk in chunks] == ["# Expenses\nintro"]
+
+
+def test_chunk_document_copies_front_matter_title_to_every_chunk():
+    # Use multiple headings to verify the title is copied to every generated chunk.
+    text = '---\ntitle: "Expenses"\n---\n# Expenses\nintro\n## Travel\ntravel details'
+
+    chunks = chunk_document("finance/expenses.md", "finance", text)
+
+    assert len(chunks) == 2
+    assert all(chunk.title == "Expenses" for chunk in chunks)
+
+
+def test_chunk_document_uses_none_without_front_matter_title():
+    # Documents without metadata should leave the optional chunk title unset.
+    text = "# Expenses\nintro\n## Travel\ntravel details"
+
+    chunks = chunk_document("finance/expenses.md", "finance", text)
+
+    assert len(chunks) == 2
+    assert all(chunk.title is None for chunk in chunks)
+
+
+def test_chunk_document_uses_none_when_front_matter_has_no_title():
+    # Metadata without a title must not create a title for generated chunks.
+    text = "---\nweight: 10\n---\n# Expenses\nintro\n## Travel\ntravel details"
+
+    chunks = chunk_document("finance/expenses.md", "finance", text)
+
+    assert len(chunks) == 2
+    assert all(chunk.title is None for chunk in chunks)
+
+
+def test_chunk_defaults_title_to_none():
+    # Direct callers may omit optional page metadata when constructing a chunk.
+    chunk = Chunk("a.md#000", "a.md", "finance", "text")
+
+    assert chunk.title is None
 
 
 def test_extract_title_removes_surrounding_quotes():

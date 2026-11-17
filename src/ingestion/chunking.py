@@ -24,28 +24,35 @@ def strip_front_matter(text: str) -> str:
 
 
 def extract_title(text: str) -> str | None:
+    # Preserve line endings while inspecting the page metadata.
     lines = text.splitlines(keepends=True)
+    # A title can only come from front matter opened by the first line.
     if not lines or lines[0].rstrip() != "---":
         return None
 
+    # Locate the first closing delimiter so body content is never treated as metadata.
     closing_index = None
     for index in range(1, len(lines)):
         if lines[index].rstrip() == "---":
             closing_index = index
             break
 
+    # An unclosed metadata block is not safe to interpret as front matter.
     if closing_index is None:
         return None
 
+    # Read only the exact title field from the closed metadata block.
     for line in lines[1:closing_index]:
         if not line.startswith("title:"):
             continue
 
+        # Remove the YAML key and optional surrounding quote characters.
         value = line[len("title:") :].strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
             value = value[1:-1]
         return value or None
-    
+
+    # Pages without a title metadata field have no citation title.
     return None
 
 
@@ -56,6 +63,8 @@ class Chunk:
     document_id: str
     department: str
     text: str
+    # Optional metadata keeps untitled pages valid while preserving old constructors.
+    title: str | None = None
 
 
 def chunk_document(
@@ -65,6 +74,8 @@ def chunk_document(
     if department not in KNOWN_DEPARTMENTS:
         raise ValueError(f"Unknown department: {department!r}")
 
+    # Read the title before stripping because it lives inside the front matter block.
+    title = extract_title(text)
     # Remove metadata from the whole page before headings can separate it into chunks.
     text = strip_front_matter(text)
 
@@ -81,6 +92,8 @@ def chunk_document(
             # Preserve the supplied manifest department for later access filtering.
             department=department,
             text=piece,
+            # Copy the page title to every chunk so citations retain page identity.
+            title=title,
         )
         for index, piece in enumerate(pieces)
     ]
