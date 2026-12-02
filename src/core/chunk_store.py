@@ -1,0 +1,117 @@
+import sqlite3
+
+from src.core.config import KNOWN_DEPARTMENTS
+from src.ingestion.chunking import Chunk
+
+
+class ChunkStore:
+    def __init__(self, db_path: str) -> None:
+        # Open the SQLite database, including the in-memory database used by tests.
+        self._connection = sqlite3.connect(db_path)
+        # Create the chunk table once while preserving any existing stored rows.
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chunks (
+                chunk_id TEXT PRIMARY KEY,
+                document_id TEXT NOT NULL,
+                department TEXT NOT NULL,
+                text TEXT NOT NULL,
+                title TEXT
+            )
+            """
+        )
+        # Commit the schema creation so the database is ready for later operations.
+        self._connection.commit()
+
+    def count(self) -> int:
+        # Query the number of stored chunks rather than returning the result row.
+        row = self._connection.execute("SELECT COUNT(*) FROM chunks").fetchone()
+        # SQLite always returns one count row for this query.
+        return int(row[0])
+
+    def replace_document(self, document_id: str, chunks: list[Chunk]) -> None:
+        # Prevent an accidental empty replacement from deleting a document's stored content.
+        if not chunks:
+            raise ValueError("Cannot replace a document with an empty chunk list")
+
+        # Reject mismatched document ownership before entering the transaction.
+        mismatched = [
+            chunk.chunk_id
+            for chunk in chunks
+            if chunk.document_id != document_id
+        ]
+        if mismatched:
+            raise ValueError(
+                "Chunk document_id does not match replacement document_id: "
+                + ", ".join(sorted(mismatched))
+            )
+
+        # Reject labels outside the shared department allowlist before storage.
+        unknown_departments = sorted({
+            chunk.department
+            for chunk in chunks
+            if chunk.department not in KNOWN_DEPARTMENTS
+        })
+        if unknown_departments:
+            raise ValueError(
+                "Unknown departments: " + ", ".join(unknown_departments)
+            )
+
+        # Keep deletion and insertion atomic so a failed replacement preserves old chunks.
+        with self._connection:
+            # Remove every existing chunk belonging to the document being replaced.
+            self._connection.execute(
+                "DELETE FROM chunks WHERE document_id = ?",
+                (document_id,),
+            )
+            # Prepare one parameterized row for each replacement chunk.
+            rows = [
+                (
+                    chunk.chunk_id,
+                    chunk.document_id,
+                    chunk.department,
+                    chunk.text,
+                    chunk.title,
+                )
+                for chunk in chunks
+            ]
+            # Insert all replacement chunks as one database operation.
+            self._connection.executemany(
+                """
+                INSERT INTO chunks (
+                    chunk_id, document_id, department, text, title
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+
+    def get_chunks(self, departments: frozenset[str]) -> list[Chunk]:
+        # Reject every unknown department instead of silently dropping one value.
+        unknown_departments = sorted(departments - KNOWN_DEPARTMENTS)
+        if unknown_departments:
+            raise ValueError(
+                "Unknown departments: " + ", ".join(unknown_departments)
+            )
+
+        # An empty allowlist means no chunks may be retrieved.
+        if not departments:
+            return []
+
+        # Interpolate only generated placeholders; department values remain parameters.
+        placeholders = ", ".join("?" for _ in departments)
+        # Fetch only permitted chunks in deterministic document and chunk order.
+        rows = self._connection.execute(
+            f"""
+            SELECT chunk_id, document_id, department, text, title
+            FROM chunks
+            WHERE department IN ({placeholders})
+            ORDER BY document_id, chunk_id
+            """,
+            tuple(departments),
+        ).fetchall()
+        # Column order matches Chunk fields, so unpacking preserves every stored value.
+        return [Chunk(*row) for row in rows]
+
+    def close(self) -> None:
+        # Release the SQLite connection and its associated database resources.
+        self._connection.close()
