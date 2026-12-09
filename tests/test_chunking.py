@@ -142,6 +142,31 @@ def test_chunk_document_excludes_front_matter_from_chunk_text():
     assert [chunk.text for chunk in chunks] == ["# Expenses\nintro"]
 
 
+def test_chunk_document_skips_blank_line_after_front_matter():
+    # Real handbook pages leave a blank line after front matter; it must not become an empty chunk.
+    chunks = chunk_document(
+        source_path="finance/expenses.md",
+        department="finance",
+        text='---\ntitle: "Expenses"\n---\n\n# Expenses\nintro',
+    )
+
+    # Numbering must start at #000 on the first real content, not on the skipped blank text.
+    assert [(chunk.chunk_id, chunk.text) for chunk in chunks] == [
+        ("finance/expenses.md#000", "# Expenses\nintro")
+    ]
+
+
+def test_chunk_document_returns_no_chunks_for_whitespace_only_body():
+    # A page with nothing but metadata has no searchable content, so no chunk should exist.
+    chunks = chunk_document(
+        source_path="finance/expenses.md",
+        department="finance",
+        text='---\ntitle: "Expenses"\n---\n\n  \n',
+    )
+
+    assert chunks == []
+
+
 def test_chunk_document_copies_front_matter_title_to_every_chunk():
     # Use multiple headings to verify the title is copied to every generated chunk.
     text = '---\ntitle: "Expenses"\n---\n# Expenses\nintro\n## Travel\ntravel details'
