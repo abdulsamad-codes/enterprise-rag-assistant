@@ -84,6 +84,10 @@ def chunk_document(
     for section in split_into_sections(text):
         pieces.extend(split_long_section(section, max_words))
 
+    # Blank lines (for example after front matter) form whitespace-only pieces with nothing
+    # to search; drop them before numbering so chunk IDs stay consecutive from #000.
+    pieces = [piece for piece in pieces if piece.strip()]
+
     # Source-based IDs are repeatable for unchanged input and distinguish pages without randomness.
     return [
         Chunk(
