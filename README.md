@@ -39,6 +39,7 @@ The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails u
 - [Requirements](docs/01-requirements.md)
 - [Design](docs/02-design.md)
 - [Data sources](docs/data-sources.md)
+- [Known limits](docs/known-limits.md)
 
 ## Attribution
 
