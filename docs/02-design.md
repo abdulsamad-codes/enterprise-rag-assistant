@@ -71,6 +71,8 @@ Both indexes are **derived** from the chunk store, never edited separately. Upda
 
 At startup the system compares chunk counts and checksums across the three places and **refuses to start** if they disagree. Ingestion runs offline, never while the API is serving.
 
+**Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 indexes only the chunk text, so neither the title field nor other fields such as `description:` are searchable.
+
 ### 3.2 Question answering
 
 ```
