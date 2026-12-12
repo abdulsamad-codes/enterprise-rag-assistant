@@ -4,7 +4,7 @@ A production-style assistant that answers employee questions from company docume
 
 ## Status
 
-Phase 3: implementation in progress
+Phase 3 (implementation) is in progress. Iteration 1 is done: a command-line tool that loads the demo pages and returns the best keyword (BM25) matches that a role is allowed to see. There is no LLM answer, API, login or web UI yet. The role is typed on the command line, so this is not real access control yet.
 
 ## Planned stack
 
@@ -21,11 +21,25 @@ pip install -r requirements.txt
 pytest
 ```
 
+## How to run
+
+From the project root, after the setup above:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.cli ingest
+.\.venv\Scripts\python.exe -m src.cli ask --role hr "How do I request time off?"
+```
+
+Roles: `new_hire`, `hr`, `finance`, `engineer`.
+
+The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails until you create it. The steps are under [Reproduce](docs/data-sources.md#reproduce).
+
 ## Documentation
 
 - [Requirements](docs/01-requirements.md)
 - [Design](docs/02-design.md)
 - [Data sources](docs/data-sources.md)
+- [Known limits](docs/known-limits.md)
 
 ## Attribution
 

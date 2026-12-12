@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.\\.venv\\Scripts\\python.exe -m pytest:*)",
+      "PowerShell(.\\.venv\\Scripts\\python.exe -m pytest:*)"
+    ],
+    "ask": [
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "PowerShell(git add:*)",
+      "PowerShell(git commit:*)",
+      "PowerShell(git push:*)",
+      "PowerShell(git checkout:*)",
+      "PowerShell(git switch:*)"
+    ],
+    "deny": [
+      "Read(./.env)"
+    ]
+  }
+}
