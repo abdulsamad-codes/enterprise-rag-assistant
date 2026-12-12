@@ -103,3 +103,96 @@ def test_duplicate_chunk_ids_are_rejected():
     # Two chunks with one ID would silently overwrite each other's statistics.
     with pytest.raises(ValueError):
         BM25Index([_chunk("a", "vacation"), _chunk("a", "expense")])
+
+
+# ---------- search(): step 2 of the BM25 plan ----------
+
+
+def test_search_never_returns_a_disallowed_department():
+    # The finance chunk is the best match; an engineer must still not receive it (design 4.7).
+    index = BM25Index(
+        [
+            _chunk("fin", "budget budget budget", "finance"),
+            _chunk("eng", "budget for servers", "engineering"),
+        ]
+    )
+
+    # k=1 also proves the mask is applied before the top-k cut: cutting first would
+    # keep only the finance chunk and leave nothing after masking.
+    results = index.search("budget", frozenset({"engineering"}), k=1)
+
+    assert [chunk_id for chunk_id, _ in results] == ["eng"]
+
+
+def test_search_score_is_computed_over_all_chunks():
+    index = BM25Index(
+        [
+            _chunk("eng", "budget for servers", "engineering"),
+            # Hidden from engineers, but they still count towards N, df and avg_len (rule 5).
+            _chunk("fin1", "budget", "finance"),
+            _chunk("fin2", "quarterly budget review with many more words", "finance"),
+        ]
+    )
+    # Taken before searching, so search() cannot influence the expected number.
+    expected = index.score("budget", "eng")
+
+    results = index.search("budget", frozenset({"engineering"}))
+
+    assert results == [("eng", expected)]
+
+
+def test_search_returns_top_k_in_descending_order_without_zero_scores():
+    index = BM25Index(
+        [
+            _chunk("low", "vacation travel travel"),
+            _chunk("none", "expense report form"),
+            _chunk("high", "vacation vacation vacation"),
+            _chunk("mid", "vacation vacation travel"),
+        ]
+    )
+    allowed = frozenset({"engineering"})
+
+    top_two = index.search("vacation", allowed, k=2)
+    everything = index.search("vacation", allowed, k=20)
+
+    assert [chunk_id for chunk_id, _ in top_two] == ["high", "mid"]
+    # "none" scores zero, so asking for 20 still returns only the three real matches.
+    assert [chunk_id for chunk_id, _ in everything] == ["high", "mid", "low"]
+    scores = [score for _, score in everything]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_search_breaks_ties_by_chunk_id():
+    # Identical text gives identical scores; inserted out of order on purpose.
+    index = BM25Index(
+        [_chunk("b", "vacation"), _chunk("c", "vacation"), _chunk("a", "vacation")]
+    )
+
+    results = index.search("vacation", frozenset({"engineering"}))
+
+    assert [chunk_id for chunk_id, _ in results] == ["a", "b", "c"]
+
+
+def test_search_returns_nothing_without_departments_or_query_tokens():
+    index = BM25Index([_chunk("a", "vacation policy")])
+
+    assert index.search("vacation", frozenset()) == []
+    assert index.search("", frozenset({"engineering"})) == []
+    assert index.search("?!", frozenset({"engineering"})) == []
+
+
+def test_search_rejects_an_unknown_department():
+    index = BM25Index([_chunk("a", "vacation policy")])
+
+    # One bad name fails the whole call, even next to a valid one (design rule 3).
+    with pytest.raises(ValueError):
+        index.search("vacation", frozenset({"engineering", "legal"}))
+
+
+def test_search_rejects_k_below_one():
+    index = BM25Index([_chunk("a", "vacation policy")])
+
+    # A negative k would silently slice results off the end; zero is a caller bug too.
+    for bad_k in (0, -1):
+        with pytest.raises(ValueError):
+            index.search("vacation", frozenset({"engineering"}), k=bad_k)

@@ -1,6 +1,7 @@
 import math
 from collections import Counter
 
+from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
 from src.retrieval.tokenizer import tokenize
 
@@ -57,3 +58,32 @@ class BM25Index:
             denominator = tf + self._k1 * (1 - self._b + self._b * length_ratio)
             total += self._idf(term) * tf * (self._k1 + 1) / denominator
         return total
+
+    def search(
+        self, query: str, departments: frozenset[str], k: int = 20
+    ) -> list[tuple[str, float]]:
+        # A negative k would slice results off the end without any error.
+        if k < 1:
+            raise ValueError(f"k must be at least 1, got {k}")
+
+        # Fail closed before doing any work: a misspelled department is an error,
+        # not a silently smaller result (same rule as ChunkStore.get_chunks).
+        unknown_departments = sorted(departments - KNOWN_DEPARTMENTS)
+        if unknown_departments:
+            raise ValueError("Unknown departments: " + ", ".join(unknown_departments))
+
+        # Design rule 5: score every chunk first ...
+        scored = [
+            (chunk_id, self.score(query, chunk_id)) for chunk_id in self._term_counts
+        ]
+        # ... THEN mask departments the caller may not see. Zero scores are dropped
+        # because a chunk with no query term is not a match. An empty set allows nothing.
+        allowed = [
+            (chunk_id, score)
+            for chunk_id, score in scored
+            if self._departments[chunk_id] in departments and score > 0
+        ]
+        # Best score first; chunk_id breaks ties so results never depend on load order.
+        allowed.sort(key=lambda result: (-result[1], result[0]))
+        # The top-k cut comes last, so hidden chunks cannot use up any of the k places.
+        return allowed[:k]
