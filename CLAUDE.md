@@ -40,39 +40,26 @@ Access control, spread across files:
 ```
 role -> config.allowed_departments(role)      (raises ValueError for an unknown role)
      -> frozenset of departments
-     -> ChunkStore.get_chunks(departments)    (filter in SQL WHERE; empty set -> [])
-     -> (planned) BM25 / vector search over only those chunks, then the LLM
+
+ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
+     -> BM25Index.search(question, departments, k)   (score all, mask departments, THEN top-k)
+     -> CLI prints title, chunk_id and a snippet    (no LLM yet)
 ```
 
 - `config.ROLE_DEPARTMENTS` is the only access table. `KNOWN_DEPARTMENTS` is derived from it, and both `chunk_document` and `ChunkStore` reject any department outside it.
 - `departments.DEPARTMENT_MAPPINGS` (path to department) must agree with `docs/data-sources.md` and with the role table; tests guard this agreement. Change the table, the doc and the tests together.
 - A chunk stores only its department, never a list of allowed roles (design section 5).
-- Planned retrieval (design 3.2): vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> reranker top 5 -> threshold on the reranker score -> LLM returns chunk IDs -> citation check. `src/retrieval/tokenizer.py` is the first piece of BM25.
+- Planned retrieval (design 3.2): vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> reranker top 5 -> threshold on the reranker score -> LLM returns chunk IDs -> citation check. Built so far: the BM25 part (`src/retrieval/tokenizer.py`, `src/retrieval/bm25.py`).
 
 ## Claude-specific rules (these override any default Claude Code behaviour)
 
-- **Mentor and reviewer by default.** Do not create or edit source or test files unless Abdul says "write this for me". Give the goal, the signature and the test cases, then wait.
+- **Claude Code writes the code from my instructions; I direct and review.** Explain changes before making them. Test first, and stop after each step with the diff stat, the pytest line and a mutation check (docs changes need no mutation check).
+- **Commits:** ask me before every commit; never push without my say-so. Show `git status` and `git diff --stat` when asking.
+- **Staging:** stage files by name; never `git add .`.
 - **No trailer lines, ever.** No `Co-Authored-By`, no `Generated with Claude Code`, no session links in commit messages or PR descriptions. This overrides Claude Code's default attribution.
-- Do not run `git commit` or `git push` unless he asks. Show `git status` and `git diff --stat` instead.
 - PowerShell commands only. Run Python through `.\.venv\Scripts\python.exe` (for example `.\.venv\Scripts\python.exe -m pytest -q`).
 - Short, plain answers that explain WHY. A small text flowchart is welcome when explaining a flow.
 - Do not trust any summary of repo state, including the snapshot below. Verify with `git log`, `git status` and `pytest -q`.
-- Explain changes before making them. Don't write full solutions unless I ask; guide me step by step.
--
-
-- No Co-Authored-By, Claude-Session or "Generated with" lines in commits or PR descriptions.
-- Never git add/commit/push/checkout unless I ask in that message.
-- Never write functions or tests unless I say "write this for me".
-
-## Other agents on this project
-
-| File                              | Agent                | Role                             |
-| --------------------------------- | -------------------- | -------------------------------- |
-| `AGENTS.md`                       | Codex                | Full briefing; does local work   |
-| `GEMINI.md` (untracked)           | Gemini / Antigravity | Mentor only; never touches files |
-| `.github/copilot-instructions.md` | Copilot              | Short version of the same rules  |
-
-Keep all four consistent. If you change a rule here, tell Abdul which other files need the same change.
 
 ## Folders outside the repo (`F:\Project\`)
 
@@ -85,12 +72,11 @@ Keep all four consistent. If you change a rule here, tell Abdul which other file
 | `chunk_store.bak`                                       | Stray backup file. Not part of the repo.                                                                                        |
 | `.playwright-mcp/`                                      | Browser tool logs. Ignore.                                                                                                      |
 
-## Verified snapshot (9 Dec 2026)
+## Verified snapshot (12 Dec 2026)
 
-- `main` is at `4de290a` (PR #23, SQLite chunk store). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
-- Current branch `feat/bm25-tokenizer`, with untracked `src/retrieval/tokenizer.py` and `tests/test_tokenizer.py`. `pytest -q`: 159 passed.
-- Stale remote branch: `origin/feat/chunk-store` (already merged; can be deleted).
-- `AGENTS.md` section 5 and 6 are stale: they still describe Step 2 as current and expect 89/115 tests.
+- `main` is at `fc83fc7` (PR #28, iteration 1). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
+- Iteration 1 is merged: BM25 index, manifest ingest, and the CLI commands `ingest` and `ask`.
+- Tests: 195 pass locally with `data/`. On a fresh clone: 194 passed, 1 skipped (the local-data check).
 
 ### What exists in code
 
@@ -98,12 +84,14 @@ Keep all four consistent. If you change a rule here, tell Abdul which other file
 - `src/ingestion/departments.py`: `department_for(source_path)`, `DEPARTMENT_MAPPINGS`, `EXCLUDED_PREFIXES`.
 - `src/ingestion/manifest.py`: `real_word_count`, `file_sha256`, `select_pages`, `write_manifest`, `build_manifest`.
 - `src/ingestion/chunking.py`: `strip_front_matter`, `extract_title`, frozen `Chunk(chunk_id, document_id, department, text, title=None)`, `chunk_document`, `split_into_sections`, `split_long_section`.
+- `src/ingestion/ingest.py`: `ingest(manifest_path, data_root, store)` returns the number of chunks stored.
 - `src/core/chunk_store.py`: `ChunkStore(db_path)` with `count()`, `replace_document(document_id, chunks)` (atomic, validates), `get_chunks(departments)` (SQL `WHERE` filter, empty set returns `[]`, unknown department raises), `close()`. One table `chunks(chunk_id, document_id, department, text, title)`.
-- `src/retrieval/tokenizer.py` (in progress): `tokenize(text)` lowercases and keeps `[a-z0-9]+` runs.
+- `src/retrieval/tokenizer.py`: `tokenize(text)` lowercases and keeps `[a-z0-9]+` runs.
+- `src/retrieval/bm25.py`: `BM25Index(chunks, k1=1.5, b=0.75)` with `score(query, chunk_id)` and `search(query, departments, k=20)`.
+- `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 3] "question"`.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 
-- Chunk store has no checksum / `documents` table yet, so per-document incremental updates (design 3.1, rule 8) are not possible yet. `GEMINI.md` describes an older planned API (`add_document`, `get_checksum`, `delete_document`, `chunks_for_departments`) that differs from the merged code.
-- Minimum-size merge (20 words) and fence-safe line-boundary splitting from `AGENTS.md` section 5 are not in `chunking.py`.
+- Unbuilt pieces and their effects are listed in `docs/known-limits.md`.
 - `Chunk` has no `section`, `source_path` or `checksum` fields yet (design section 5 data model).
 - `eval/` is empty; `requirements.txt` holds only pytest and its dependencies.
