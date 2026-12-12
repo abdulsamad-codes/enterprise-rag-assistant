@@ -70,6 +70,7 @@ Done:
 - `src/ingestion/ingest.py`: loads every manifest page from `data/` into the chunk store.
 - `src/cli.py`: `ingest` and `ask` commands.
 - Tests cover all of the above, including guards that keep the mapping and the role table in agreement.
+- `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
 
 ### Chunk statistics, measured at iteration 1 (`fc83fc7`)
 
@@ -90,8 +91,7 @@ From ingesting the 190 manifest pages into an empty store. Words are whitespace-
 
 ### Next
 
-1. CI workflow that runs pytest on every pull request (its own PR).
-2. Iteration 2: Groq answers with citations, behind `LLMClient`, with citation ID validation.
+1. Iteration 2: Groq answers with citations, behind `LLMClient`, with citation ID validation.
 
 ### Later
 
