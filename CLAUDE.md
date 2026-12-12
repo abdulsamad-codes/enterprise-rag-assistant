@@ -58,11 +58,16 @@ role -> config.allowed_departments(role)      (raises ValueError for an unknown 
 - Short, plain answers that explain WHY. A small text flowchart is welcome when explaining a flow.
 - Do not trust any summary of repo state, including the snapshot below. Verify with `git log`, `git status` and `pytest -q`.
 - Explain changes before making them. Don't write full solutions unless I ask; guide me step by step.
+-
+
+- No Co-Authored-By, Claude-Session or "Generated with" lines in commits or PR descriptions.
+- Never git add/commit/push/checkout unless I ask in that message.
+- Never write functions or tests unless I say "write this for me".
 
 ## Other agents on this project
 
-| File                                | Agent                | Role                             |
-| ----------------------------------- | -------------------- | -------------------------------- |
+| File                              | Agent                | Role                             |
+| --------------------------------- | -------------------- | -------------------------------- |
 | `AGENTS.md`                       | Codex                | Full briefing; does local work   |
 | `GEMINI.md` (untracked)           | Gemini / Antigravity | Mentor only; never touches files |
 | `.github/copilot-instructions.md` | Copilot              | Short version of the same rules  |
@@ -71,14 +76,14 @@ Keep all four consistent. If you change a rule here, tell Abdul which other file
 
 ## Folders outside the repo (`F:\Project\`)
 
-| Path                                                      | What it is                                                                                                                            |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Path                                                    | What it is                                                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `handbook-source/`                                      | Clone of the GitLab Handbook at the pinned commit `2c77a1f5...`. Its own `AGENTS.md`/`CLAUDE.md` belong to GitLab; ignore them. |
-| `Project Helping Material/chunking-audit.json`          | Output of an earlier chunking audit (keys: `summary`, `first_lines`, `pages`, `chunks`). Reference only.                      |
-| `Project Helping Material/workspace-file-inventory.csv` | Old file inventory (paths say `F:\Industry\...`, an earlier location). Reference only.                                              |
-| `Project Helping Material/pytest-session-*`             | Leftover pytest temp folders; some are access-denied. Ignore.                                                                         |
-| `chunk_store.bak`                                       | Stray backup file. Not part of the repo.                                                                                              |
-| `.playwright-mcp/`                                      | Browser tool logs. Ignore.                                                                                                            |
+| `Project Helping Material/chunking-audit.json`          | Output of an earlier chunking audit (keys: `summary`, `first_lines`, `pages`, `chunks`). Reference only.                        |
+| `Project Helping Material/workspace-file-inventory.csv` | Old file inventory (paths say `F:\Industry\...`, an earlier location). Reference only.                                          |
+| `Project Helping Material/pytest-session-*`             | Leftover pytest temp folders; some are access-denied. Ignore.                                                                   |
+| `chunk_store.bak`                                       | Stray backup file. Not part of the repo.                                                                                        |
+| `.playwright-mcp/`                                      | Browser tool logs. Ignore.                                                                                                      |
 
 ## Verified snapshot (9 Dec 2026)
 
