@@ -88,6 +88,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - `src/core/chunk_store.py`: `ChunkStore(db_path)` with `count()`, `replace_document(document_id, chunks)` (atomic, validates), `get_chunks(departments)` (SQL `WHERE` filter, empty set returns `[]`, unknown department raises), `close()`. One table `chunks(chunk_id, document_id, department, text, title)`.
 - `src/retrieval/tokenizer.py`: `tokenize(text)` lowercases and keeps `[a-z0-9]+` runs.
 - `src/retrieval/bm25.py`: `BM25Index(chunks, k1=1.5, b=0.75)` with `score(query, chunk_id)` and `search(query, departments, k=20)`.
+- `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
 - `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 3] "question"`.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)

@@ -34,6 +34,8 @@ Roles: `new_hire`, `hr`, `finance`, `engineer`.
 
 The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails until you create it. The steps are under [Reproduce](docs/data-sources.md#reproduce).
 
+Run the tests with `.\.venv\Scripts\python.exe -m pytest -q`. CI runs the same tests on Linux and Windows for every pull request.
+
 ## Documentation
 
 - [Requirements](docs/01-requirements.md)
