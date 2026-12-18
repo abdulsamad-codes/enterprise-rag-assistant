@@ -30,7 +30,13 @@ PAGES = [
         "engineering",
         "---\ntitle: On-call\n---\n\n## Rota\n\nThe on-call rota changes weekly — on Monday.\n",
     ),
-    ("people/leave.md", "people", "---\ntitle: Leave\n---\n\nAsk your manager for leave.\n"),
+    # "people-group" is the real handbook folder for this department; a bare "people"
+    # folder does not exist, and ingest now rejects a path it cannot map.
+    (
+        "people-group/leave.md",
+        "people",
+        "---\ntitle: Leave\n---\n\nAsk your manager for leave.\n",
+    ),
 ]
 
 
@@ -70,7 +76,7 @@ def test_ingest_skips_a_page_that_has_no_chunks(tmp_path):
 
 def test_ingest_fails_loudly_when_a_listed_page_is_missing(tmp_path):
     manifest, data_root = _write_corpus(tmp_path, PAGES)
-    (data_root / "people" / "people" / "leave.md").unlink()
+    (data_root / "people" / "people-group" / "leave.md").unlink()
 
     with pytest.raises(FileNotFoundError):
         ingest(manifest, data_root, ChunkStore(":memory:"))
@@ -99,3 +105,69 @@ def test_ingest_reads_pages_as_utf8_whatever_the_os_default_is(tmp_path, monkeyp
 
     # The em dash turns into three junk characters if it is decoded as cp1252.
     assert "weekly — on Monday" in store.get_chunks(frozenset({"engineering"}))[0].text
+
+
+def test_ingest_rejects_a_row_whose_department_contradicts_its_path(tmp_path):
+    # A chunk carries only its department as an access label, so a row that labels a
+    # finance page "general" would expose it to every role. department_for already knows
+    # the right answer; ingest must not accept a row that disagrees with it.
+    manifest, data_root = _write_corpus(
+        tmp_path, [("finance/expenses.md", "general", "Expense limits are 500.")]
+    )
+    store = ChunkStore(":memory:")
+
+    try:
+        with pytest.raises(ValueError):
+            ingest(manifest, data_root, store)
+
+        # Fail closed: nothing from a rejected manifest may reach the store.
+        assert store.count() == 0
+    finally:
+        store.close()
+
+
+def test_ingest_rejects_a_path_that_escapes_the_data_folder(tmp_path):
+    # "finance/../private.md" joined onto data/finance/ resolves outside that folder,
+    # so a manifest could read any file on disk.
+    manifest, data_root = _write_corpus(
+        tmp_path, [("finance/../private.md", "finance", "secret")]
+    )
+    store = ChunkStore(":memory:")
+
+    try:
+        with pytest.raises(ValueError):
+            ingest(manifest, data_root, store)
+    finally:
+        store.close()
+
+
+def test_ingest_rejects_a_path_outside_the_handbook_mapping(tmp_path):
+    # An unmapped folder has no department at all, so it must never be ingested.
+    manifest, data_root = _write_corpus(
+        tmp_path, [("security/private.md", "general", "secret")]
+    )
+    store = ChunkStore(":memory:")
+
+    try:
+        with pytest.raises(ValueError):
+            ingest(manifest, data_root, store)
+    finally:
+        store.close()
+
+
+def test_ingest_checks_the_path_before_touching_the_disk(tmp_path):
+    # The data folder does not exist here. A row must be refused on its path alone, so if
+    # the file were read first this would raise FileNotFoundError and hide the real reason
+    # for the refusal — and a traversing path would already have been opened.
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "source_path,department,sha256\nsecurity/private.md,general,unused\n",
+        encoding="utf-8",
+    )
+    store = ChunkStore(":memory:")
+
+    try:
+        with pytest.raises(ValueError):
+            ingest(manifest, tmp_path / "data", store)
+    finally:
+        store.close()

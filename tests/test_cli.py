@@ -153,11 +153,16 @@ def test_ask_does_not_crash_on_a_console_that_cannot_print_a_character(
 
 
 def test_ingest_command_loads_the_manifest_into_the_database(tmp_path, monkeypatch, capsys):
-    page = tmp_path / "data" / "people" / "leave.md"
+    # Pages live at data/<department>/<source_path>, and the source path must be one
+    # ingest can map to a department: "people-group" is the real folder for "people".
+    page = tmp_path / "data" / "people" / "people-group" / "leave.md"
     page.parent.mkdir(parents=True)
     page.write_text("Ask your manager for leave.\n", encoding="utf-8")
     manifest = tmp_path / "manifest.csv"
-    manifest.write_text("source_path,department,sha256\nleave.md,people,unused\n", encoding="utf-8")
+    manifest.write_text(
+        "source_path,department,sha256\npeople-group/leave.md,people,unused\n",
+        encoding="utf-8",
+    )
     # Point the command at the tiny corpus so the test never touches the real data.
     monkeypatch.setattr(cli, "MANIFEST_PATH", manifest)
     monkeypatch.setattr(cli, "DATA_ROOT", tmp_path / "data")
