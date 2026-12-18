@@ -76,7 +76,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 
 - `main` is at `fc83fc7` (PR #28, iteration 1). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
 - Iteration 1 is merged: BM25 index, manifest ingest, and the CLI commands `ingest` and `ask`.
-- Tests: 195 pass locally with `data/`. On a fresh clone: 194 passed, 1 skipped (the local-data check).
+- Tests: 225 pass locally with `data/`. On a fresh clone: 224 passed, 1 skipped (the local-data check).
 
 ### What exists in code
 
