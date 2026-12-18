@@ -56,7 +56,7 @@ Python 3.12, FastAPI, ChromaDB behind a `VectorStore` interface, BM25 keyword se
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28): 195 tests pass locally with `data/`; on a fresh clone, 194 pass and 1 skips. Check `git log` for what is already merged.
+Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). 225 tests pass locally with `data/`; on a fresh clone, 224 pass and 1 skips. Check `git log` for what is already merged.
 
 Done:
 
@@ -134,7 +134,7 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. With the local `data/` folder it should show 195 passed; on a fresh clone, 194 passed and 1 skipped.
+2. Activate `.venv` and run `pytest -q`. With the local `data/` folder it should show 225 passed; on a fresh clone, 224 passed and 1 skipped.
 3. Read `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 
