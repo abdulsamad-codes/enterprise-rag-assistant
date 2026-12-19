@@ -1,7 +1,13 @@
 import pytest
 
 from src.generation.answer import answer_question
-from src.generation.groq_client import DEFAULT_MODEL, GroqClient
+from src.generation.groq_client import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_MODEL,
+    DEFAULT_TIMEOUT,
+    GroqClient,
+    LATENCY_BUDGET,
+)
 from src.ingestion.chunking import Chunk
 
 KEY = "gsk-test-key-not-real"
@@ -237,3 +243,62 @@ def test_an_empty_reply_still_reports_what_it_cost():
     assert result.prompt_tokens == 1200
     # A reported zero is a real measurement and is kept as one.
     assert result.completion_tokens == 0
+
+
+def test_the_client_caps_its_own_retries():
+    # groq.Groq defaults max_retries to 2, which is 3 attempts. Left unset, a stalled
+    # request costs three full timeouts, so the budget below cannot be honoured no
+    # matter what timeout is chosen. The cap has to be passed explicitly.
+    factory = fake_factory()
+
+    GroqClient(model="m", api_key=KEY, client_factory=factory)
+
+    assert "max_retries" in factory.made[0]
+    assert factory.made[0]["max_retries"] == DEFAULT_MAX_RETRIES
+
+
+def test_the_default_worst_case_fits_the_latency_budget():
+    # The invariant, not the numbers: attempts times timeout must fit NFR-01's budget.
+    # Written this way so tuning either value stays free, while breaking their product
+    # fails. Asserting "timeout == 4.0" instead would fail on every harmless retune and
+    # pass on a retune that blows the budget, which is exactly backwards.
+    attempts = DEFAULT_MAX_RETRIES + 1
+
+    assert DEFAULT_TIMEOUT * attempts <= LATENCY_BUDGET
+
+
+def test_a_client_reports_the_worst_case_it_was_built_with():
+    # Read off the instance, not the module, so an override cannot quietly escape the
+    # budget: a caller who shortens the timeout but leaves the retries alone, or raises
+    # the retries, can see what the combination actually costs.
+    client = GroqClient(model="m", api_key=KEY, client_factory=fake_factory())
+
+    assert client.worst_case_seconds == DEFAULT_TIMEOUT * (DEFAULT_MAX_RETRIES + 1)
+    assert client.worst_case_seconds <= LATENCY_BUDGET
+
+
+def test_an_override_changes_the_worst_case_it_reports():
+    # An override is allowed rather than refused: the evaluation runner (roadmap item
+    # 26) makes many calls where completeness matters and latency does not, and a hard
+    # refusal would only be worked around. What it must not do is lie about the cost.
+    factory = fake_factory()
+
+    client = GroqClient(
+        model="m", api_key=KEY, timeout=2.0, max_retries=3, client_factory=factory
+    )
+
+    assert factory.made[0]["timeout"] == 2.0
+    assert factory.made[0]["max_retries"] == 3
+    assert client.worst_case_seconds == 8.0
+
+
+def test_a_single_attempt_is_allowed():
+    # Zero retries is a real configuration, not a missing value, so it must reach the
+    # SDK as 0. A falsy check on max_retries would drop it and silently restore the
+    # provider's three attempts.
+    factory = fake_factory()
+
+    client = GroqClient(model="m", api_key=KEY, max_retries=0, client_factory=factory)
+
+    assert factory.made[0]["max_retries"] == 0
+    assert client.worst_case_seconds == DEFAULT_TIMEOUT
