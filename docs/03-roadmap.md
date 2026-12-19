@@ -1,0 +1,81 @@
+# 03-roadmap.md: What is left, in order
+
+Version 0.1. Written 19 Dec 2026.
+
+This file is the running order of work. `docs/01-requirements.md` says what the
+system must do and `docs/02-design.md` says how it is built; this one says what
+is left and what comes next. Update the status column as items land, and strike
+nothing out without replacing it with the commit that closed it.
+
+Status values: `blocked`, `next`, `open`, `later`.
+
+## Phase 0: unblock main (do first)
+
+| # | Item | Status | Why it is first |
+| --- | --- | --- | --- |
+| 1 | Merge PR #34 | done (`d5e001b`) | `main` had carried `llama-3.3-70b-versatile`, which Groq does not serve to this key, because PR #33 merged one commit short. A fresh clone now works. |
+| 2 | Sync local `main`, delete `feat/llm-citations` locally and on GitHub | next | Branch is spent; #34 has landed. Local `main` is behind `origin/main`. |
+| 3 | Turn on branch protection for `main`: require both pytest checks | next | PRs #30, #32 and #33 all merged within seconds of creation, before CI finished. That is how #33 merged a stale ref and shipped a broken model id. This is the control that prevents a repeat. |
+| 4 | Tag `v0.4-design` | open | `docs/02-design.md` is at version 0.4; the newest tag is `v0.3-design`, which no longer describes the file. |
+
+## Phase 1: correct the documents (small, and they are wrong today)
+
+These four are corrections of statements that are plainly inaccurate, not a
+rewrite. Each is minutes, not hours.
+
+| # | Item | Status | The problem |
+| --- | --- | --- | --- |
+| 5 | FR-04: require citations for **successful** answers | open | As written it demands a citation in *every* answer, which contradicts FR-06 and FR-12, both of which mandate a `not found` reply with no citations. The code already violates FR-04 as worded. |
+| 6 | `docs/02-design.md` section 4.7: make the heading match the body | open | The heading says keyword search "filters BEFORE ranking"; the body says "score all chunks, hide disallowed, then take top 20". Those are opposites. A reader following the heading filters first, which shifts corpus statistics and breaks ranking. `tests/test_retrieval_score_contracts.py` exists to catch exactly that bug, so the document currently instructs the reader to introduce a bug the suite then fails on. |
+| 7 | Resolve the pinned-handbook assumption in requirements section 7 | open | It still reads "to be pinned at download time". It was pinned at `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`. |
+| 8 | Complete the traceability matrix to all 20 IDs, with code and test paths | open | Section 8 covers 12 of 20. FR-01, FR-02, FR-07, FR-08, FR-09, NFR-05, NFR-06 and NFR-07 have no verification row at all; FR-08 and FR-09 appear only as the means of verifying others. |
+
+## Phase 2: iteration 3, the API
+
+Two small code changes come before FastAPI because the API depends on the
+signatures they change.
+
+| # | Item | Status | Note |
+| --- | --- | --- | --- |
+| 9 | `check_reply`: an empty or refusal answer must return not found, whatever citations came with it | done (`240163b`) | **Fail-open bug in merged code.** `{"answer": "", "citations": ["a#001"]}` returns `found=True`, so the CLI prints a blank line and a citation under it. `{"answer": "insufficient context", ...}` with a citation is reported as a real answer, even though `insufficient context` is the exact refusal string our own prompt asks for. Everything else in this layer fails closed; this path does not. Breaks FR-06, and FR-12 once the API exists. |
+| 10 | One total deadline under 8 seconds, retries included | next | `groq.Groq` defaults `max_retries` to 2 and we never set it, so a stalled request is 3 attempts of 20 seconds: a 60-second worst case against an 8-second p95 target (NFR-01). Set `max_retries` and a timeout whose product fits the budget. |
+| 11 | Sanitize `chunk.title` in `build_prompt` | next | Chunk *text* has `DOCUMENTS_END` stripped; the title is inserted raw. Titles come from our own manifest, so the risk is low, but the asymmetry is real and the fix is three lines. |
+| 12 | `GroqClient.generate` returns text **and** token counts | next | It currently returns `content or ""` and discards `completion.usage`. Without usage, FR-08's token count and NFR-04's cost figure cannot be produced at all. This changes the `LLMClient` protocol, `answer_question` and both fakes, so it belongs before the API, not after. |
+| 13 | Write the API contracts into `docs/02-design.md` section 6 | next | Request and response shape, and the behaviour for expired tokens, invalid signatures, empty questions, provider outages and an unavailable index. Decide these before writing the endpoint, not during. |
+| 14 | FastAPI `POST /ask`, `POST /auth/login`, `GET /health` | open | Role comes from a verified signed token (design rule 2); the CLI's `--role` flag stays a dev entry point. Blocked and missing return byte-identical bodies and status codes (FR-12). |
+| 15 | Query logging | open | Role, chunk IDs, scores, latency, token count. Question and answer text only when content logging is on. Truncate and sanitize the logged role (design rule 9). |
+| 16 | Measure real end-to-end p95 latency, then set the client timeout from it | open | The 20-second timeout was chosen, not measured, against an 8-second p95 target (NFR-01). Measure first. |
+
+## Phase 3: close the recorded gaps
+
+| # | Item | Status | Note |
+| --- | --- | --- | --- |
+| 17 | Write the `tests/test_known_gaps*.py` gaps into `docs/known-limits.md` | open | 24 strict `xfail` records exist in the suite and none of them appear in the limitations document. |
+| 18 | Decide the three gaps that encode undecided design | open | A checksum mismatch raising; a symlink out of its department raising; an invalid `--db` file raising an uncaught `sqlite3.DatabaseError`. Each needs Abdul's call before anyone implements it. |
+| 19 | Collapse the duplicated path/department tests | later | The same rule is asserted in four files. |
+| 20 | `ChunkStore.delete_document` and per-document updates by checksum | later | Pages removed from the manifest leave stale chunks. A document can keep its content checksum while its *department* changes, which would preserve outdated permissions, so compare department alongside the checksum. |
+
+## Phase 4: the rest of the build
+
+| # | Item | Status | Requirement |
+| --- | --- | --- | --- |
+| 21 | PDF ingestion (text-based), with page numbers | later | FR-01, NFR-05. Start with `pypdf`; evaluate Docling only if tables and layout turn out to matter. |
+| 22 | Section-heading and page citations | later | FR-04 asks for "document title and section or page"; we emit title and chunk id. Needs `section` on the chunk record and `page` on PDF chunks. |
+| 23 | ChromaDB behind a `VectorStore` interface, plus Sentence Transformers embeddings | later | Department filter applies *within* the vector search (Chroma `where`), which is different mechanics from BM25's score-then-mask. Say so wherever both are described. |
+| 24 | Hybrid retrieval: RRF over BM25 and vector results | later | design 3.2 |
+| 25 | Cross-encoder reranker and the "not found" threshold | later | Design rule 6: the threshold reads the reranker score, or best vector similarity when the reranker is off, and **never** the fused RRF score. Define the behaviour when the score equals the threshold, when the reranker fails, and when no vector candidate exists. |
+| 26 | Evaluation set in `eval/`, 30 questions, plus Ragas faithfulness and retrieval metrics | later | FR-09, NFR-02. Keep access-control checks deterministic in pytest; a model-based judge cannot establish that authorization is correct. Compare BM25 alone, vector alone, hybrid, and hybrid with reranking. |
+| 27 | Streamlit chat interface | later | FR-07 |
+| 28 | Docker, and time a clean setup against the 30-minute target | later | NFR-06 |
+| 29 | Secret scanning in CI | later | NFR-07 currently has no verification method. |
+
+## Open questions for Abdul
+
+1. The GitHub repository reports **private**, while `AGENTS.md` section 1 says public. One of them is wrong.
+2. Is the public demo mandatory for this release? It appears in scope with no acceptance criterion of its own.
+3. A side-by-side LangChain build, measured against this implementation, was raised as a portfolio artifact for after iteration 3. Worth doing, or not?
+
+## Decisions already made (do not reopen without a reason)
+
+- The pipeline stays plain Python. Focused libraries are welcome where each solves one problem; a pipeline framework is not. The three rules that define this project (score-then-mask-then-top-k, stripping citation IDs the model was never given, and blocked being indistinguishable from missing) are custom work inside any framework, so adopting one means writing subclasses for exactly the parts that matter. LangGraph is reconsidered only if retrieval becomes a stateful branching loop with checkpointing, and the `LLMClient` protocol makes that swap one class.
+- The model is `openai/gpt-oss-120b`. The model id is configuration, not design. After changing it, run one live `ask --answer` query: no offline test can catch a wrong id, because the suite makes no network calls.
