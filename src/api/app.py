@@ -2,8 +2,11 @@
 
 import os
 import sqlite3
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
+from time import perf_counter
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from src.api.auth import TokenAuth
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
+from src.core.query_log import QueryLogger
 from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
@@ -52,7 +56,22 @@ def create_app(
     db_path: str | None = None,
 ) -> FastAPI:
     """Build the app with optional test dependencies; production reads configuration from the environment."""
-    app = FastAPI()
+    logger = None
+    logger_lock = Lock()
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        nonlocal logger
+        try:
+            yield
+        finally:
+            # A later app lifespan needs a new writer after the old one is closed.
+            with logger_lock:
+                previous, logger = logger, None
+            if previous is not None:
+                previous.close()
+
+    app = FastAPI(lifespan=lifespan)
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
         # Validation errors can include the original input, including login passwords.
@@ -65,6 +84,30 @@ def create_app(
     bearer = HTTPBearer(auto_error=False)
     supplied_chunks = list(chunks) if chunks is not None else None
     database = db_path or os.environ.get("CHUNK_DB_PATH", "data/chunks.db")
+
+    def record_query(role, question, matches, answer, status, started):
+        nonlocal logger
+        try:
+            # Create the writer once, even when concurrent requests arrive at startup.
+            with logger_lock:
+                if logger is None:
+                    logger = QueryLogger(
+                        path=os.environ.get("QUERY_LOG_PATH", "logs/queries.jsonl"),
+                        content_logging=os.environ.get("QUERY_LOG_CONTENT") == "1",
+                    )
+            logger.record(
+                role=role,
+                retrieved=matches,
+                citations=list(answer.citations) if answer else [],
+                latency_ms=round((perf_counter() - started) * 1000, 3),
+                prompt_tokens=answer.prompt_tokens if answer else None,
+                completion_tokens=answer.completion_tokens if answer else None,
+                status=status,
+                question=question,
+                answer=answer.text if answer else (NOT_FOUND if status == "not_found" else None),
+            )
+        except (OSError, RuntimeError):
+            raise HTTPException(status_code=503, detail="service unavailable") from None
 
     @lru_cache(maxsize=1)
     def get_auth() -> TokenAuth:
@@ -121,17 +164,25 @@ def create_app(
 
     @app.post("/ask", response_model=AskResponse)
     def ask(request: AskRequest, role: str = Depends(verified_role)):
-        index, by_id = get_index()
+        started = perf_counter()
+        try:
+            index, by_id = get_index()
+        except HTTPException:
+            record_query(role, request.question, [], None, "unavailable", started)
+            raise
         # Search scores the full corpus, then masks departments before selecting top-k.
         matches = index.search(request.question, allowed_departments(role), k=3)
         if not matches:
+            record_query(role, request.question, [], None, "not_found", started)
             return AskResponse(answer=NOT_FOUND, citations=[], found=False)
         permitted = [by_id[chunk_id] for chunk_id, _score in matches]
         try:
             answer = answer_question(request.question, permitted, client_factory())
         except Exception:
             # Provider errors may contain credentials and must never reach the caller.
+            record_query(role, request.question, matches, None, "unavailable", started)
             raise HTTPException(status_code=503, detail="service unavailable") from None
+        record_query(role, request.question, matches, answer, "found" if answer.found else "not_found", started)
         return AskResponse(answer=answer.text, citations=list(answer.citations), found=answer.found)
 
     return app

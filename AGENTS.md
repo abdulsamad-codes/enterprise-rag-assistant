@@ -58,11 +58,11 @@ The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/gr
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). Iteration 2 (generation) is merged: PR #33 (`3ac9d07`) landed it one commit short, and PR #34 (`d5e001b`) carried the missing model fix. PR #35 (`5a64d57`) closed a fail-open path in `check_reply` and added `docs/03-roadmap.md`. Eleven more have landed since, across two sessions and three agents: #36 (`c476b5d`) token counts, #37 (`13eac44`) a manifest-header gap record, #38 (`9e3ed82`) the known-limits writeup, #39 (`14bbaed`) chunk-title sanitizing, #40 (`ea80a90`) secret scanning in CI, #41 and #42 (`0575e9b`) the requirements corrections and the API contracts in design section 6, #44 (`bd0e8ae`) `ChunkStore.delete_document`, #43 (`a32bc84`) the latency budget, and #45 (`03e2627`) the chunking minimum-size merge. PR #46 (`8cb08d5`) added the handover. This API change is based on that main revision. `v0.3-requirements` and `v0.5-design` are tagged on `0575e9b`. Branch protection on `main` is on, requiring both pytest checks.
+Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). Iteration 2 (generation) is merged: PR #33 (`3ac9d07`) landed it one commit short, and PR #34 (`d5e001b`) carried the missing model fix. PR #35 (`5a64d57`) closed a fail-open path in `check_reply` and added `docs/03-roadmap.md`. Eleven more have landed since, across two sessions and three agents: #36 (`c476b5d`) token counts, #37 (`13eac44`) a manifest-header gap record, #38 (`9e3ed82`) the known-limits writeup, #39 (`14bbaed`) chunk-title sanitizing, #40 (`ea80a90`) secret scanning in CI, #41 and #42 (`0575e9b`) the requirements corrections and the API contracts in design section 6, #44 (`bd0e8ae`) `ChunkStore.delete_document`, #43 (`a32bc84`) the latency budget, and #45 (`03e2627`) the chunking minimum-size merge. PR #46 (`8cb08d5`) added the handover and PR #47 (`6487411`) added the signed-token API. This logging change is based on main `5cafdad`. `v0.3-requirements` and `v0.5-design` are tagged on `0575e9b`. Branch protection on `main` is on, requiring both pytest checks.
 
 **While Claude Code is unavailable, `docs/04-handover.md` is in force.** It names which agent works in which clone, and sets the rule that no agent verifies its own work. Read it before starting.
 
-Test counts depend on the presence of `data/` and symlink privileges. The API branch measured 456 passed, 2 skipped and 25 xfailed without `data/` and with symlinks refused. The pre-API fresh-clone baseline at `8cb08d5` was 432 passed, 2 skipped and 25 xfailed. Data-present and symlink-permitted results for this change have not yet been measured.
+Test counts depend on the presence of `data/` and symlink privileges. The logging branch measured 464 passed, 2 skipped and 25 xfailed without `data/` and with symlinks refused. The pre-logging baseline at `5cafdad` was 456 passed, 2 skipped and 25 xfailed. Data-present and symlink-permitted results for this change have not yet been measured.
 
 Done:
 
@@ -80,6 +80,7 @@ Done:
 - `src/generation/answer.py`: `answer_question(question, chunks, client)`, the `LLMClient` protocol, and frozen `Completion(text, prompt_tokens, completion_tokens)`. No permitted chunk means the model is never called; a provider failure propagates instead of becoming "not found". The token counts are attached to the returned `Answer`, including a refused one, because the call was paid for either way. A count the provider did not report is `None`, never `0`.
 - `src/generation/groq_client.py`: `GroqClient`, reading `GROQ_API_KEY` from the environment only. Refuses to build without a key, never stores the key on the object, and sends `temperature=0`.
 - Tests cover all of the above, including guards that keep the mapping and the role table in agreement.
+- `src/core/query_log.py`: asynchronous JSONL query logs, sanitized roles, opt-in content and daily rotation.
 - `src/api/app.py` and `src/api/auth.py`: FastAPI login, ask and health endpoints with expiring signed role tokens. Configure `API_TOKEN_SECRET`, `API_USERS_JSON` and optionally `CHUNK_DB_PATH` before running the service.
 - `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
 
@@ -150,7 +151,7 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. The API branch measured 456 passed, 2 skipped and 25 xfailed without `data/` when symlink creation was refused. Re-measure in each environment. `test_page_symlink_cannot_read_outside_its_department` skips when symlink creation is refused and xfails when it is permitted. An unexpected pass (XPASS) means the gap was fixed and its marker should go.
+2. Activate `.venv` and run `pytest -q`. The logging branch measured 464 passed, 2 skipped and 25 xfailed without `data/` when symlink creation was refused. Re-measure in each environment. `test_page_symlink_cannot_read_outside_its_department` skips when symlink creation is refused and xfails when it is permitted. An unexpected pass (XPASS) means the gap was fixed and its marker should go.
 3. Read `docs/03-roadmap.md` for what is next, then `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 

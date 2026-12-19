@@ -4,7 +4,7 @@ A production-style assistant that answers employee questions from company docume
 
 ## Status
 
-Phase 3 (implementation) is in progress. Iteration 1 is done: a command-line tool that loads the demo pages and returns the best keyword (BM25) matches that a role is allowed to see. There is no LLM answer, API, login or web UI yet. The role is typed on the command line, so this is not real access control yet.
+Phase 3 is in progress. The CLI supports ingestion, keyword search and generated answers. The FastAPI service uses signed role tokens for login and questions. The web UI is still planned.
 
 ## Planned stack
 
@@ -35,6 +35,21 @@ Roles: `new_hire`, `hr`, `finance`, `engineer`.
 The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails until you create it. The steps are under [Reproduce](docs/data-sources.md#reproduce).
 
 Run the tests with `.\.venv\Scripts\python.exe -m pytest -q`. CI runs the same tests on Linux and Windows for every pull request.
+
+## Query logs
+
+Authenticated API queries write JSON lines asynchronously to `logs/queries.jsonl`.
+The log contains the sanitized role, permitted chunk IDs and scores, citations,
+latency, token counts and status. Missing token counts are `null`.
+
+Question and answer text are excluded by default. Set `QUERY_LOG_CONTENT=1`
+only when content logging is appropriate. Set `QUERY_LOG_PATH` to change the
+location. Restrict access to the log directory.
+
+Logs rotate at UTC midnight on the next write. The writer keeps seven rotated
+daily files plus the active file and removes older rotations. Inactive files
+are not rotated until another write occurs. A full queue or a detected write
+failure makes subsequent requests return service unavailable.
 
 ## Documentation
 
