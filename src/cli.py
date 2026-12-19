@@ -6,6 +6,9 @@ from pathlib import Path
 
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
+from src.generation.answer import answer_question
+from src.generation.citations import NOT_FOUND
+from src.generation.groq_client import GroqClient
 from src.ingestion.ingest import ingest
 from src.retrieval.bm25 import BM25Index
 
@@ -16,6 +19,10 @@ DATA_ROOT = Path("data")
 DEFAULT_DB = "data/chunks.db"
 # Long enough to judge a hit, short enough to stay on about two terminal lines.
 SNIPPET_CHARS = 160
+
+
+def _default_client_factory() -> GroqClient:
+    return GroqClient()
 
 
 def _fail(message: str, exit_code: int) -> int:
@@ -61,20 +68,50 @@ def _ask(args: argparse.Namespace) -> int:
     # Interim rule: no keyword hit means "not found". The real threshold on the reranker
     # score (design rule 6) arrives in iteration 7.
     if not results:
-        print("not found")
+        print(NOT_FOUND)
         return 0
 
     chunks_by_id = {chunk.chunk_id: chunk for chunk in chunks}
     # Only IDs returned by search() are printed, so only permitted chunks can appear.
-    for chunk_id, _score in results:
-        chunk = chunks_by_id[chunk_id]
-        print(f"{chunk.title or '(untitled)'} — {chunk_id}")
+    # The same list is what generation may use, so nothing outside the role's
+    # departments can reach the model either (design rule 1).
+    permitted = [chunks_by_id[chunk_id] for chunk_id, _score in results]
+
+    if args.answer:
+        return _print_answer(args, permitted)
+
+    for chunk in permitted:
+        print(f"{chunk.title or '(untitled)'} — {chunk.chunk_id}")
         # Collapse all whitespace so the snippet is always a single line.
         print("    " + " ".join(chunk.text.split())[:SNIPPET_CHARS])
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def _print_answer(args: argparse.Namespace, permitted: list) -> int:
+    try:
+        client = args.client_factory()
+    except ValueError as error:
+        # A missing key is a configuration fault, not an unanswerable question, so it
+        # is reported as one and nothing is printed to stdout.
+        return _fail(str(error), 2)
+
+    try:
+        answer = answer_question(args.question, permitted, client)
+    except Exception as error:
+        # "Not found" would claim the documents do not answer the question. An outage
+        # is a different fact and is reported separately (exit 1).
+        return _fail(f"the model provider failed: {error}", 1)
+
+    print(answer.text)
+    if answer.found:
+        by_id = {chunk.chunk_id: chunk for chunk in permitted}
+        for chunk_id in answer.citations:
+            chunk = by_id[chunk_id]
+            print(f"{chunk.title or '(untitled)'} — {chunk_id}")
+    return 0
+
+
+def main(argv: list[str] | None = None, client_factory=_default_client_factory) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -87,10 +124,17 @@ def main(argv: list[str] | None = None) -> int:
     ask_parser.add_argument("--role", required=True)
     ask_parser.add_argument("--db", default=DEFAULT_DB)
     ask_parser.add_argument("--k", type=int, default=3)
+    ask_parser.add_argument(
+        "--answer",
+        action="store_true",
+        help="send the permitted chunks to the model and print an answer with citations",
+    )
     ask_parser.add_argument("question")
     ask_parser.set_defaults(handler=_ask)
 
     args = parser.parse_args(argv)
+    # Carried on the namespace so the handlers keep their single-argument shape.
+    args.client_factory = client_factory
     return args.handler(args)
 
 
