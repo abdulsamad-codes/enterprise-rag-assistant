@@ -39,9 +39,12 @@ def real_word_count(text: str) -> int:
     start = 0
 
     # Front matter is metadata, so skip it only when it starts on the first line.
-    if lines and lines[0].strip() == "---":
+    # rstrip, never strip: an indented delimiter is body text, and strip_front_matter
+    # reads it that way too. The two readers must agree, or a page's word count would
+    # cover different text than the chunker keeps.
+    if lines and lines[0].rstrip() == "---":
         for index in range(1, len(lines)):
-            if lines[index].strip() == "---":
+            if lines[index].rstrip() == "---":
                 start = index + 1
                 break
 

@@ -1,0 +1,67 @@
+import os
+
+# Named in AGENTS.md section 3. Kept here so the model is changed in one place.
+DEFAULT_MODEL = "llama-3.3-70b-versatile"
+
+# Seconds. A query has an 8-second budget (NFR-01), so a stalled request must fail
+# rather than hold the request open indefinitely.
+DEFAULT_TIMEOUT = 20.0
+
+
+def _default_factory(**kwargs):
+    """Build the real SDK client.
+
+    Imported inside the function so the module can be read, and its tests run, without
+    the groq package being installed.
+    """
+    from groq import Groq
+
+    return Groq(**kwargs)
+
+
+class GroqClient:
+    """Groq behind the narrow `LLMClient` shape that generation depends on.
+
+    `client_factory` is the seam the tests use: it is given a fake, so nothing here
+    needs an API key or a network connection to be exercised.
+    """
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        api_key: str | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
+        client_factory=_default_factory,
+    ) -> None:
+        # An explicit key wins, so a caller can pass one without touching the process
+        # environment. Otherwise the environment is the only source: .env is never read.
+        key = api_key or os.environ.get("GROQ_API_KEY")
+        if not key:
+            # Refused here, before any client exists, so a missing key surfaces as a
+            # configuration fault instead of a question the documents cannot answer.
+            raise ValueError(
+                "GROQ_API_KEY is not set. Export it in the environment before asking."
+            )
+
+        self.model = model
+        self.timeout = timeout
+        # The key is handed to the SDK and never kept on this object, so it cannot be
+        # printed by an ordinary repr or dumped into a log line (rule 9).
+        self._sdk = client_factory(api_key=key, timeout=timeout)
+
+    def generate(self, prompt: str) -> str:
+        """Send one prompt and return the model's reply text."""
+        completion = self._sdk.chat.completions.create(
+            model=self.model,
+            # One user message: the prompt already carries its own framing, and a
+            # second system message would be another place for instructions to drift.
+            messages=[{"role": "user", "content": prompt}],
+            # No sampling, so the same prompt gives the same answer across runs and
+            # evaluation measures the system rather than the randomness.
+            temperature=0,
+        )
+
+        content = completion.choices[0].message.content
+        # The SDK types content as optional. An empty string travels on to the citation
+        # check, which refuses what it cannot parse, rather than raising here.
+        return content or ""
