@@ -92,15 +92,24 @@ def _print_answer(args: argparse.Namespace, permitted: list) -> int:
         client = args.client_factory()
     except ValueError as error:
         # A missing key is a configuration fault, not an unanswerable question, so it
-        # is reported as one and nothing is printed to stdout.
+        # is reported as one and nothing is printed to stdout. The message is ours
+        # (it names the environment variable), so it is safe to print.
         return _fail(str(error), 2)
+    except Exception as error:
+        # Any other startup failure is also configuration, not an answer. Only the
+        # exception type is printed, for the reason given on the provider call below.
+        return _fail(f"the model provider could not be started: {type(error).__name__}", 2)
 
     try:
         answer = answer_question(args.question, permitted, client)
     except Exception as error:
         # "Not found" would claim the documents do not answer the question. An outage
         # is a different fact and is reported separately (exit 1).
-        return _fail(f"the model provider failed: {error}", 1)
+        #
+        # Only the exception type is printed, never its message: a provider can quote
+        # the rejected request back in an error, and that request carries the API key.
+        # Design rule 9 requires any logged value to be sanitized.
+        return _fail(f"the model provider failed: {type(error).__name__}", 1)
 
     print(answer.text)
     if answer.found:

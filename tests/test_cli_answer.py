@@ -134,3 +134,21 @@ def test_nothing_retrieved_needs_no_provider_at_all(db, capsys):
 
     assert code == 0
     assert capsys.readouterr().out == f"{NOT_FOUND}\n"
+
+
+def test_a_startup_failure_does_not_print_the_providers_message(db, capsys):
+    # An SDK can put the rejected key into the error it raises while being built,
+    # so a startup failure is reported by its type alone (design rule 9). The
+    # missing-key ValueError is our own message and is checked separately above.
+    def factory():
+        raise RuntimeError(f"invalid api_key {SECRET}")
+
+    code = cli.main(
+        ["ask", "--role", "finance", "--db", db, "--answer", "ledger"],
+        client_factory=factory,
+    )
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert SECRET not in err
+    assert "RuntimeError" in err
