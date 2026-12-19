@@ -167,3 +167,110 @@ def test_index_is_loaded_from_the_chunk_store(auth, tmp_path):
 
     assert response.status_code == 200
     assert response.json()["citations"] == ["finance/expenses.md#000"]
+
+
+
+@pytest.fixture(autouse=True)
+def query_events(monkeypatch):
+    events = []
+
+    class CapturingLogger:
+        def record(self, **event):
+            events.append(event)
+
+        def close(self):
+            pass
+
+    # API tests must never write production logs into the repository.
+    monkeypatch.setattr("src.api.app.QueryLogger", lambda **_kwargs: CapturingLogger())
+    return events
+
+
+def test_unanswered_query_logs_only_permitted_results(client, query_events):
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "bob"))
+
+    assert response.status_code == 200
+    event, = query_events
+    assert event["role"] == "new_hire"
+    assert event["retrieved"] == []
+    assert event["citations"] == []
+    assert event["status"] == "not_found"
+    assert event["latency_ms"] >= 0
+
+
+def test_provider_failure_is_logged_without_fabricated_tokens(client, query_events):
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
+
+    assert response.status_code == 503
+    event, = query_events
+    assert event["status"] == "unavailable"
+    assert event["retrieved"][0][0] == "finance/expenses.md#000"
+    assert event["prompt_tokens"] is None
+    assert event["completion_tokens"] is None
+
+
+
+def test_real_query_log_is_flushed_when_app_stops(auth, tmp_path, monkeypatch):
+    import json
+
+    from src.core.query_log import QueryLogger
+
+    path = tmp_path / "queries.jsonl"
+    monkeypatch.setattr("src.api.app.QueryLogger", QueryLogger)
+    monkeypatch.setenv("QUERY_LOG_PATH", str(path))
+    monkeypatch.delenv("QUERY_LOG_CONTENT", raising=False)
+    chunks = [Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement")]
+    app = create_app(chunks=chunks, client_factory=UnavailableProvider, auth=auth)
+
+    # A restarted app must create a fresh writer after closing the previous one.
+    for _ in range(2):
+        with TestClient(app) as client:
+            response = client.post(
+                "/ask", json={"question": "reimbursement"}, headers=login(client, "bob")
+            )
+            assert response.status_code == 200
+
+    events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(events) == 2
+    assert all(event["role"] == "new_hire" and not event["retrieved"] for event in events)
+    assert all("question" not in event and "answer" not in event for event in events)
+
+
+def test_query_log_failure_returns_service_unavailable(client, monkeypatch):
+    class FailingLogger:
+        def record(self, **_event):
+            raise RuntimeError("private log details")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("src.api.app.QueryLogger", lambda **_kwargs: FailingLogger())
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "bob"))
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "service unavailable"}
+
+
+
+def test_successful_query_logs_scores_citations_and_token_counts(auth, query_events):
+    from src.generation.answer import Completion
+
+    class Provider:
+        def generate(self, _prompt):
+            return Completion(
+                '{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}',
+                prompt_tokens=12, completion_tokens=5,
+            )
+
+    chunks = [Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement")]
+    client = TestClient(create_app(chunks=chunks, client_factory=Provider, auth=auth))
+
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
+
+    assert response.status_code == 200
+    event, = query_events
+    assert event["status"] == "found"
+    assert event["retrieved"][0][0] == "finance/expenses.md#000"
+    assert event["retrieved"][0][1] > 0
+    assert event["citations"] == ["finance/expenses.md#000"]
+    assert (event["prompt_tokens"], event["completion_tokens"]) == (12, 5)
