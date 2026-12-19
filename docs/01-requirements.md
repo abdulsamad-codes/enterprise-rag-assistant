@@ -105,3 +105,11 @@ Questions and expected answers are written **from real handbook pages**, after t
 | NFR-01, NFR-04 | Query logs (FR-08)                       |
 | NFR-02         | Evaluation script (FR-09)                |
 | FR-11, FR-12, FR-13 | Login test, restricted-document test, invalid-citation test |
+| FR-01 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. PDF support not yet verified, roadmap item 21. |
+| FR-02 | `src/ingestion/ingest.py`, `src/ingestion/chunking.py`; `tests/test_ingest.py`, `tests/test_chunking.py` |
+| FR-07 | Not yet verified. REST API and chat are planned in roadmap items 14 and 27. |
+| FR-08 | `src/generation/answer.py`; token counts tested by `tests/test_answer.py`. Query logging not yet verified, roadmap item 15. |
+| FR-09 | Not yet verified. Evaluation is planned in roadmap item 26. |
+| NFR-05 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. Text-based PDF support not yet verified, roadmap item 21. |
+| NFR-06 | Not yet verified. Docker setup timing is planned in roadmap item 28. |
+| NFR-07 | Not yet verified. Secret scanning in CI is planned in roadmap item 29. |
