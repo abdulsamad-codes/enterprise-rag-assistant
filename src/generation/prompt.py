@@ -53,7 +53,8 @@ def build_prompt(question: str, chunks: list[Chunk]) -> str:
         lines = [f"[id] {chunk.chunk_id}"]
         if chunk.title:
             # Titles are shown in citations (design section 5), so the model sees them too.
-            lines.append(f"[title] {chunk.title}")
+            # A title is prompt content too, so it must not close the documents fence.
+            lines.append(f"[title] {chunk.title.replace(DOCUMENTS_END, '')}")
         lines.append(text)
         documents.append("\n".join(lines))
 
