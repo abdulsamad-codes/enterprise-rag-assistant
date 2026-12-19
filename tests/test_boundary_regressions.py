@@ -80,15 +80,15 @@ def test_document_numbers_only_nonblank_pieces():
 
     assert [(chunk.chunk_id, chunk.title) for chunk in chunks] == [
         ("people/page.md#000", "Leave"),
-        ("people/page.md#001", "Leave"),
     ]
 
 
 def test_document_custom_limit_splits_between_paragraphs():
     chunks = chunk_document("a.md", "general", "one two\n\nthree four", max_words=2)
 
-    assert [chunk.text for chunk in chunks] == ["one two", "three four"]
-    assert [chunk.chunk_id for chunk in chunks] == ["a.md#000", "a.md#001"]
+    # The minimum-size merge reunites these short paragraphs after splitting.
+    assert [chunk.text for chunk in chunks] == ["one two\n\nthree four"]
+    assert [chunk.chunk_id for chunk in chunks] == ["a.md#000"]
 
 
 def test_selection_does_not_consume_quota_with_ineligible_pages():

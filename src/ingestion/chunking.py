@@ -6,6 +6,7 @@ from src.core.config import KNOWN_DEPARTMENTS
 
 # Recognize heading markers once for reuse across every line and document.
 _HEADING = re.compile(r"#{1,6} ")
+_MIN_CHUNK_WORDS = 20
 
 
 def strip_front_matter(text: str) -> str:
@@ -87,6 +88,20 @@ def chunk_document(
     # Blank lines (for example after front matter) form whitespace-only pieces with nothing
     # to search; drop them before numbering so chunk IDs stay consecutive from #000.
     pieces = [piece for piece in pieces if piece.strip()]
+
+    # Fold short pieces into the following piece in document order.
+    merged = []
+    for piece in pieces:
+        if merged and len(merged[-1].split()) < _MIN_CHUNK_WORDS:
+            merged[-1] += "\n\n" + piece
+        else:
+            merged.append(piece)
+
+    # A final short piece has no successor, so keep it with its predecessor.
+    if len(merged) > 1 and len(merged[-1].split()) < _MIN_CHUNK_WORDS:
+        last = merged.pop()
+        merged[-1] += "\n\n" + last
+    pieces = merged
 
     # Source-based IDs are repeatable for unchanged input and distinguish pages without randomness.
     return [
