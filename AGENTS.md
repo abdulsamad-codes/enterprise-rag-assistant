@@ -7,7 +7,7 @@ Read this whole file before doing anything. It is the briefing for any AI coding
 - Owner: Abdul Samad, BS Software Engineering student, based in Peshawar, Pakistan. GitHub: `abdulsamad-codes`.
 - This is his first real-world-style project. It is a portfolio piece for GitHub, LinkedIn and later pitches to AI firms, so quality and clear reasoning matter more than speed.
 - **Claude Code writes the code from his instructions; he directs and reviews.** He needs to understand every change (when agents wrote whole changes unexplained, he stopped understanding the code), so work in small steps and explain each one before making it.
-- Repo: `https://github.com/abdulsamad-codes/enterprise-rag-assistant` (public).
+- Repo: `https://github.com/abdulsamad-codes/enterprise-rag-assistant`. GitHub reports it private; confirm which it should be before the demo (`docs/03-roadmap.md`, open questions).
 
 ### How to respond
 
@@ -58,7 +58,7 @@ The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/gr
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28); `main` is now at `046f748` (PR #32). Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged; put its merge commit in this paragraph once it lands. 396 tests pass on Windows with `data/`; without `data/`, 395 pass and 2 skip, one of those skips being Windows-only (symlink creation). 24 tests are strict `xfail` records of known gaps. Check `git log` for what is already merged.
+Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). Iteration 2 (generation) is merged: PR #33 (`3ac9d07`) landed it one commit short, and PR #34 (`d5e001b`) carried the missing model fix, so `main` is now at `d5e001b`. 403 tests pass on Windows with `data/`; without `data/`, 402 pass and 2 skip, one of those skips being Windows-only (symlink creation). 24 tests are strict `xfail` records of known gaps. Check `git log` for what is already merged.
 
 Done:
 
@@ -72,7 +72,7 @@ Done:
 - `src/ingestion/ingest.py`: loads every manifest page from `data/` into the chunk store.
 - `src/cli.py`: `ingest` and `ask` commands, plus `--answer` on `ask` (iteration 2).
 - `src/generation/prompt.py`: `build_prompt(question, chunks)`. Fails on no chunks or a duplicate `chunk_id`; strips the closing document marker out of chunk text so a page cannot end the fence early; asks for one JSON object with `answer` and `citations`.
-- `src/generation/citations.py`: `check_reply(reply, supplied_ids) -> Answer`. Fails closed on anything unparseable, drops citation IDs that were not supplied, and returns "not found" when none survive. Never re-prompts (design rule 7).
+- `src/generation/citations.py`: `check_reply(reply, supplied_ids) -> Answer`. Fails closed on anything unparseable, drops citation IDs that were not supplied, and returns "not found" when none survive, when the answer is empty or whitespace, or when the answer is the refusal phrase itself. Never re-prompts (design rule 7). The refusal phrase lives once, as `REFUSAL` in `prompt.py`, so the prompt and this check cannot drift apart.
 - `src/generation/answer.py`: `answer_question(question, chunks, client)` and the `LLMClient` protocol. No permitted chunk means the model is never called; a provider failure propagates instead of becoming "not found".
 - `src/generation/groq_client.py`: `GroqClient`, reading `GROQ_API_KEY` from the environment only. Refuses to build without a key, never stores the key on the object, and sends `temperature=0`.
 - Tests cover all of the above, including guards that keep the mapping and the role table in agreement.
@@ -94,6 +94,10 @@ From ingesting the 190 manifest pages into an empty store. Words are whitespace-
 3. Not built: split a paragraph longer than the limit at line boundaries (never inside a line, never inside a code fence). A single very long line stays whole.
 
 ## 6. What is left (in order)
+
+`docs/03-roadmap.md` is the running order of work, numbered, with a status
+column and the reason each item matters. Read it before starting anything and
+update it as items land. The summary below is the headline only.
 
 ### Next
 
@@ -141,8 +145,8 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. On Windows with the local `data/` folder it should show 396 passed, 1 skipped and 24 xfailed; without `data/`, 395 passed and 2 skipped. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
-3. Read `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
+2. Activate `.venv` and run `pytest -q`. On Windows with the local `data/` folder it should show 403 passed, 1 skipped and 24 xfailed; without `data/`, 402 passed and 2 skipped. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
+3. Read `docs/03-roadmap.md` for what is next, then `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 
 If anything contradicts this file (for example the test count differs), tell him; do not guess which one is right.

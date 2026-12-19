@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+What is left to build, numbered and in order, is in `docs/03-roadmap.md`. Read it first.
+
 The full project briefing and design rules are in `AGENTS.md`, imported below. This file adds Claude-specific rules, commands, the architecture, and a verified snapshot of the repo. If this file and `AGENTS.md` disagree, STOP and ask Abdul.
 
 @AGENTS.md
@@ -72,12 +74,14 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 | `chunk_store.bak`                                       | Stray backup file. Not part of the repo.                                                                                        |
 | `.playwright-mcp/`                                      | Browser tool logs. Ignore.                                                                                                      |
 
-## Verified snapshot (12 Dec 2026)
+## Repo state
 
-- `main` is at `046f748` (PR #32). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
-- Iteration 1 is merged: BM25 index, manifest ingest, and the CLI commands `ingest` and `ask`.
-- Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged.
-- Tests, measured on Windows: 396 passed, 1 skipped, 24 xfailed with `data/`; 395 passed, 2 skipped, 24 xfailed without it. The skips are the Windows-only symlink test and, without `data/`, the local-data check. The 24 xfails are strict records of known gaps, so an unexpected pass means a gap was fixed and its marker should go.
+**`AGENTS.md` section 5 is the state of record: which iterations are merged, what `main` is at, and the measured test counts. This file does not repeat those, so the two can never disagree.** What is left to build is in `docs/03-roadmap.md`.
+
+Verify both against `git log`, `git status` and `pytest -q` before trusting either.
+
+- Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`. `docs/02-design.md` is at version 0.4, so no tag matches it yet.
+- Tests, measured on Windows: 403 passed, 1 skipped, 24 xfailed with `data/`; 402 passed, 2 skipped, 24 xfailed without it. The skips are the Windows-only symlink test and, without `data/`, the local-data check. The 24 xfails are strict records of known gaps, so an unexpected pass means a gap was fixed and its marker should go.
 
 ### What exists in code
 
