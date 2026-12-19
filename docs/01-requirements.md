@@ -1,6 +1,6 @@
 # Requirements Document: Enterprise RAG Assistant
 
-**Author:** Abdul Samad | **Version:** 0.2 (draft) | **Status:** Requirements drafted with AI assistance; to be reviewed against course material (Software Requirements Engineering)
+**Author:** Abdul Samad | **Version:** 0.3 (draft) | **Status:** Requirements drafted with AI assistance; to be reviewed against course material (Software Requirements Engineering)
 
 ---
 
@@ -112,4 +112,4 @@ Questions and expected answers are written **from real handbook pages**, after t
 | FR-09 | Not yet verified. Evaluation is planned in roadmap item 26. |
 | NFR-05 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. Text-based PDF support not yet verified, roadmap item 21. |
 | NFR-06 | Not yet verified. Docker setup timing is planned in roadmap item 28. |
-| NFR-07 | Not yet verified. Secret scanning in CI is planned in roadmap item 29. |
+| NFR-07 | `.github/workflows/secrets.yml`: Gitleaks fails the build on a detected secret, on every pull request and every branch push. Roadmap item 29, merged as `ea80a90`. |
