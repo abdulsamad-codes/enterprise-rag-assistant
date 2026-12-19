@@ -92,7 +92,7 @@ Questions and expected answers are written **from real handbook pages**, after t
 - No real client was interviewed; requirements are inferred from typical enterprise document-search problems. A real stakeholder interview is planned later for the case study.
 - Role-to-department mapping is simulated.
 - NFR targets are starting guesses, to be tuned after the first evaluation run.
-- Handbook version (date or commit) to be pinned at download time.
+- The GitLab Handbook is pinned to commit `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`.
 
 ## 8. Traceability (requirement to how it will be verified)
 
