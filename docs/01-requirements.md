@@ -50,7 +50,7 @@ The demo company is "Acme Corp"; its documents come from the public GitLab Handb
 | FR-01 | The system shall ingest Markdown and text-based PDF files from a configured data folder. |
 | FR-02 | The system shall tag every document with a department and source metadata at ingestion. |
 | FR-03 | The system shall answer a natural-language question using only content retrieved from the documents. |
-| FR-04 | The system shall include at least one citation (document title and section or page) in every answer. |
+| FR-04 | The system shall include at least one citation (document title and section or page) in every successful answer. |
 | FR-05 | The system shall retrieve only from documents the asking user's role is permitted to access. |
 | FR-06 | The system shall reply that the answer was not found when retrieved evidence is insufficient, instead of guessing. |
 | FR-07 | The system shall expose a REST API for asking questions and a simple chat interface. |
