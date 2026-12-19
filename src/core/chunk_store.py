@@ -85,6 +85,14 @@ class ChunkStore:
                 rows,
             )
 
+    def delete_document(self, document_id: str) -> None:
+        # Match replace_document's transaction so a failed deletion rolls back.
+        with self._connection:
+            self._connection.execute(
+                "DELETE FROM chunks WHERE document_id = ?",
+                (document_id,),
+            )
+
     def get_chunks(self, departments: frozenset[str]) -> list[Chunk]:
         # Reject every unknown department instead of silently dropping one value.
         unknown_departments = sorted(departments - KNOWN_DEPARTMENTS)
