@@ -77,7 +77,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - `main` is at `046f748` (PR #32). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
 - Iteration 1 is merged: BM25 index, manifest ingest, and the CLI commands `ingest` and `ask`.
 - Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged.
-- Tests, measured on Windows: 395 passed, 1 skipped, 24 xfailed with `data/`; 394 passed, 2 skipped, 24 xfailed without it. The skips are the Windows-only symlink test and, without `data/`, the local-data check. The 24 xfails are strict records of known gaps, so an unexpected pass means a gap was fixed and its marker should go.
+- Tests, measured on Windows: 396 passed, 1 skipped, 24 xfailed with `data/`; 395 passed, 2 skipped, 24 xfailed without it. The skips are the Windows-only symlink test and, without `data/`, the local-data check. The 24 xfails are strict records of known gaps, so an unexpected pass means a gap was fixed and its marker should go.
 
 ### What exists in code
 
@@ -98,5 +98,5 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - Unbuilt pieces and their effects are listed in `docs/known-limits.md`.
 - `Chunk` has no `section`, `source_path` or `checksum` fields yet (design section 5 data model).
 - `eval/` is empty. `requirements.txt` holds pytest, groq and their dependencies.
-- The design names Groq's Llama 3.3 70B, but that model is not available to the project's API key, so the default model id in the code cannot match the design. Raise this with Abdul before changing either.
+- The model is `openai/gpt-oss-120b` (`DEFAULT_MODEL` in `src/generation/groq_client.py`), not the Llama 3.3 70B originally planned, which Groq does not serve to this key. Confirmed working end to end on 19 Dec 2026. No test can catch a wrong model id, since the suite makes no network calls, so after changing it run one real `ask --answer` query.
 - The gaps recorded in `tests/test_known_gaps*.py` are not yet written up in `docs/known-limits.md`.

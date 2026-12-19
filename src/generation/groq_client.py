@@ -1,7 +1,10 @@
 import os
 
-# Named in AGENTS.md section 3. Kept here so the model is changed in one place.
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+# Kept here so the model is changed in one place. The design names Groq behind an
+# LLMClient interface and does not fix a model; AGENTS.md section 3 planned Llama 3.3
+# 70B, but Groq serves no Llama model to this project's key, so the default is the
+# strongest model the key can reach. Verified with the provider's own model list.
+DEFAULT_MODEL = "openai/gpt-oss-120b"
 
 # Seconds. A query has an 8-second budget (NFR-01), so a stalled request must fail
 # rather than hold the request open indefinitely.

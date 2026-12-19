@@ -1,7 +1,7 @@
 import pytest
 
 from src.generation.answer import answer_question
-from src.generation.groq_client import GroqClient
+from src.generation.groq_client import DEFAULT_MODEL, GroqClient
 from src.ingestion.chunking import Chunk
 
 KEY = "gsk-test-key-not-real"
@@ -96,7 +96,7 @@ def test_the_key_never_appears_in_the_error_or_the_repr(monkeypatch):
 def test_the_prompt_is_sent_unchanged_as_one_user_message(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", KEY)
     factory = fake_factory('{"answer": "yes", "citations": []}')
-    client = GroqClient(model="llama-3.3-70b-versatile", client_factory=factory)
+    client = GroqClient(model="a-named-model", client_factory=factory)
 
     # Long, because a real prompt carries several documents: a client that trimmed it
     # would drop the very text the answer has to be drawn from.
@@ -106,7 +106,7 @@ def test_the_prompt_is_sent_unchanged_as_one_user_message(monkeypatch):
 
     call = client._sdk.chat.completions.calls[0]
     assert call["messages"] == [{"role": "user", "content": prompt}]
-    assert call["model"] == "llama-3.3-70b-versatile"
+    assert call["model"] == "a-named-model"
 
 
 def test_sampling_is_switched_off_so_runs_are_reproducible(monkeypatch):
@@ -152,3 +152,14 @@ def test_it_works_as_the_llm_client_that_answer_question_expects(monkeypatch):
 
     assert answer.found is True
     assert answer.citations == ("people-group/leave.md#000",)
+
+
+def test_the_default_model_is_the_one_sent_when_none_is_given(monkeypatch):
+    # The default has to reach the request: a client that sent some other id would
+    # work in tests and fail in production with a NotFoundError from the provider.
+    monkeypatch.setenv("GROQ_API_KEY", KEY)
+    client = GroqClient(client_factory=fake_factory('{"answer": "yes", "citations": []}'))
+
+    client.generate("question")
+
+    assert client._sdk.chat.completions.calls[0]["model"] == DEFAULT_MODEL
