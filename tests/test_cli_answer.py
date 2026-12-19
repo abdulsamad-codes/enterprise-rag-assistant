@@ -4,6 +4,7 @@ import pytest
 
 from src import cli
 from src.core.chunk_store import ChunkStore
+from src.generation.answer import Completion
 from src.generation.citations import NOT_FOUND
 from src.ingestion.chunking import Chunk
 
@@ -14,16 +15,28 @@ SECRET = "SECRET-LEDGER"
 class FakeClient:
     """Records every prompt it is given and replies with a scripted string."""
 
-    def __init__(self, reply='{"answer": "Ask your manager.", "citations": ["people/leave.md#000"]}', error=None):
+    def __init__(
+        self,
+        reply='{"answer": "Ask your manager.", "citations": ["people/leave.md#000"]}',
+        error=None,
+        prompt_tokens=None,
+        completion_tokens=None,
+    ):
         self.reply = reply
         self.error = error
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
         self.prompts = []
 
     def generate(self, prompt):
         self.prompts.append(prompt)
         if self.error is not None:
             raise self.error
-        return self.reply
+        return Completion(
+            text=self.reply,
+            prompt_tokens=self.prompt_tokens,
+            completion_tokens=self.completion_tokens,
+        )
 
 
 @pytest.fixture
@@ -31,9 +44,17 @@ def db(tmp_path):
     store = ChunkStore(str(tmp_path / "chunks.db"))
     for source_path, department, title, text in [
         ("people/leave.md", "people", "Leave", "Ask your manager for leave."),
-        ("finance/expenses.md", "finance", "Expense Policy", f"Expense reimbursement uses {SECRET}."),
+        (
+            "finance/expenses.md",
+            "finance",
+            "Expense Policy",
+            f"Expense reimbursement uses {SECRET}.",
+        ),
     ]:
-        store.replace_document(source_path, [Chunk(f"{source_path}#000", source_path, department, text, title)])
+        store.replace_document(
+            source_path,
+            [Chunk(f"{source_path}#000", source_path, department, text, title)],
+        )
     store.close()
     return str(tmp_path / "chunks.db")
 
@@ -87,7 +108,10 @@ def test_a_missing_key_exits_two_without_a_traceback(db, capsys):
     def factory():
         raise ValueError("GROQ_API_KEY is not set.")
 
-    code = cli.main(["ask", "--role", "hr", "--db", db, "--answer", "manager leave"], client_factory=factory)
+    code = cli.main(
+        ["ask", "--role", "hr", "--db", db, "--answer", "manager leave"],
+        client_factory=factory,
+    )
 
     assert code == 2
     captured = capsys.readouterr()

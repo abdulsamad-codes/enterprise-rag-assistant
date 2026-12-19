@@ -20,6 +20,12 @@ class Answer:
     # Ids the model returned that were never supplied to it. Kept for the query log
     # (FR-08), which records the event rather than hiding it.
     dropped: tuple[str, ...]
+    # What the call cost, for the query log (FR-08) and the cost figure (NFR-04).
+    # check_reply never sets these: it reads a reply and knows nothing about the call
+    # that produced it, so they default to None and answer_question fills them in.
+    # None means no count is known, which a refusal built without any call also means.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
 
 
 def _not_found(dropped: tuple[str, ...] = ()) -> Answer:

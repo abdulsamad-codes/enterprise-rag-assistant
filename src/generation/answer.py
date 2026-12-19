@@ -1,8 +1,21 @@
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from src.generation.citations import Answer, check_reply, _not_found
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk
+
+
+@dataclass(frozen=True)
+class Completion:
+    """One reply from a provider: what it said, and what it cost to say it."""
+
+    text: str
+    # None means the provider did not report the count. That is not the same fact as a
+    # reported zero, and only one of the two may be added into a cost (NFR-04), so the
+    # distinction is kept rather than flattened to 0.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
 
 
 class LLMClient(Protocol):
@@ -12,7 +25,7 @@ class LLMClient(Protocol):
     will let the Groq client be swapped for another without touching this module.
     """
 
-    def generate(self, prompt: str) -> str: ...
+    def generate(self, prompt: str) -> Completion: ...
 
 
 def answer_question(question: str, chunks: list[Chunk], client: LLMClient) -> Answer:
@@ -32,8 +45,18 @@ def answer_question(question: str, chunks: list[Chunk], client: LLMClient) -> An
 
     # A provider failure is left to propagate. "Not found" states that the documents
     # do not answer the question; an outage is a different fact and is reported as one.
-    reply = client.generate(prompt)
+    completion = client.generate(prompt)
 
     # Only ids that were actually supplied survive, and the model is never re-prompted
     # (design rule 7, FR-13).
-    return check_reply(reply, [chunk.chunk_id for chunk in chunks])
+    answer = check_reply(completion.text, [chunk.chunk_id for chunk in chunks])
+
+    # The call was paid for whether or not its answer survived the citation check, so
+    # the counts are attached to the refusal too: a query log that dropped them would
+    # understate the bill (FR-08, NFR-04). check_reply knows nothing about tokens, so
+    # they are put on here rather than threaded through it.
+    return replace(
+        answer,
+        prompt_tokens=completion.prompt_tokens,
+        completion_tokens=completion.completion_tokens,
+    )
