@@ -1,6 +1,6 @@
 # Design Document: Enterprise RAG Assistant
 
-**Author:** Abdul Samad | **Version:** 0.4 (draft) | **Depends on:** `01-requirements.md` v0.2
+**Author:** Abdul Samad | **Version:** 0.5 (draft) | **Depends on:** `01-requirements.md` v0.3
 
 ---
 
@@ -136,7 +136,7 @@ The interface is what this design fixes; which model a provider is asked for is 
 
 Chunks are placed in the prompt inside a clearly marked "documents" section, and the system instruction says to treat them as reference material only. After generation, the system checks that every citation points to a chunk that was actually retrieved (FR-10).
 
-### 4.7 Keyword search filters BEFORE ranking
+### 4.7 Keyword search ranks BEFORE filtering, then masks
 
 A keyword index scores every chunk. If we took the global top 20 and then removed chunks the user may not see, an Engineer asking a broad question could lose all 20 slots to Finance chunks and get nothing back. So the order is fixed:
 
@@ -144,7 +144,9 @@ A keyword index scores every chunk. If we took the global top 20 and then remove
 score all chunks → hide chunks outside the allowed departments → take top 20
 ```
 
-At our size (a few thousand chunks) this is fast. The vector search does the same through ChromaDB's metadata filter. This ordering is covered by a dedicated test (an Engineer asking a Finance-flavoured question must still get Engineering results, and never Finance ones).
+At our size (a few thousand chunks) this is fast. The vector search reaches the same result by a different mechanism: ChromaDB's metadata filter applies *within* the search rather than after scoring, so there is no separate masking step there. This ordering is covered by a dedicated test (an Engineer asking a Finance-flavoured question must still get Engineering results, and never Finance ones).
+
+This section's heading read "filters BEFORE ranking" until version 0.5, which is the opposite of the three lines above it. Filtering first would change which chunks contribute to the corpus statistics BM25 ranks by, so the same query would score differently for two roles and ranking would depend on who asked. `tests/test_retrieval_score_contracts.py` exists to catch exactly that, so the old heading instructed a reader to write a bug the suite then fails on.
 
 ### 4.8 What happens when a citation is invalid
 
@@ -205,6 +207,48 @@ Every chunk carries:
 | `GET /health`      | Service status and index consistency check                 | None           |
 
 Ingestion and evaluation are command-line scripts, not API endpoints, so there is no remote way to change documents.
+
+### 6.1 Request and response shapes
+
+`POST /ask` takes one field and returns three:
+
+```
+request   {"question": "how do I request leave?"}
+response  {"answer": "...", "citations": ["people/leave.md#000"], "found": true}
+```
+
+The role is **not** in the request and **not** echoed in the response. It is read from the verified token (design rule 2), so a client cannot name its own role, and repeating it in the reply would invite a client to trust that value instead of the token.
+
+Token counts are **not** in the response either. They exist for the query log (FR-08) and the cost figure (NFR-04), both of which are ours, not the caller's. A client that could read its own token count could measure the size of the retrieved context, which says something about what was retrieved even when the answer says nothing.
+
+`POST /auth/login` returns `{"token": "..."}`. `GET /health` returns a status only.
+
+### 6.2 Status codes, and what each one may not reveal
+
+| Situation | Status | Body |
+| --- | --- | --- |
+| Answer found | 200 | `found: true`, answer, citations |
+| Documents do not answer the question | 200 | `found: false`, generic text, `citations: []` |
+| The role may not see the only relevant document | 200 | **byte-identical to the row above** |
+| Token expired | 401 | one generic message |
+| Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
+| Question empty or whitespace | 422 | which field was wrong |
+| Provider failed, timed out, or exhausted its retries | 503 | `"service unavailable"` |
+| Chunk store unreachable, or index not built | 503 | identical to the row above |
+
+Three of these rows are the design, not formatting, and each exists because the obvious alternative leaks something.
+
+**Blocked is indistinguishable from missing** (FR-12, design rule 4). Returning 403 for a document the role may not see would confirm that the document exists and that it is restricted — which is the fact the access control is there to withhold. An attacker who can tell "no such document" from "not for you" can map the corpus by asking questions. The two replies must match to the byte, which means the same text, the same `found` value, and the same absent `citations`, not merely the same status code.
+
+**An invalid signature is indistinguishable from an expired token.** Distinguishing them tells a forger whether their signature was structurally accepted and only the clock rejected it, which is a free oracle for anyone probing the token format. One message covers both: the caller's remedy is the same either way — log in again.
+
+**A provider outage is 503, never `found: false`.** An outage and "the documents do not answer this" are different facts about the world, and collapsing them would report a system failure as a confident negative answer. The CLI already gets this right: `src/cli.py` exits 1 on a provider failure and never prints "not found" for it. The API regressing that would be worse than the CLI never having had it, because a 200 is cached, retried, and believed.
+
+An empty question is a 422 rather than a 400 because it is a validation failure on a named field, and nothing about it is sensitive: the caller may be told exactly what was wrong.
+
+### 6.3 What the endpoint does not do
+
+No re-prompting after an invalid citation (design rule 7), no partial responses, and no endpoint that returns a chunk by id. The last one matters: an endpoint that fetches one chunk, even an authorized one, turns the access filter from a property of retrieval into a property of one handler, and every future handler then has to re-implement it correctly.
 
 ## 7. Evaluation and Logging Design
 
