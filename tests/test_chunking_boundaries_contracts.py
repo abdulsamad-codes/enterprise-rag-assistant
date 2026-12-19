@@ -19,8 +19,21 @@ def test_windows_line_endings_produce_the_same_sections_as_unix():
     assert split_into_sections(text) == ["# First\nBody", "## Second\nMore"]
 
 
-def test_chunk_ids_continue_past_three_digits():
+def test_short_headings_merge_and_ids_remain_contiguous():
     text = "\n".join(f"## Section {number}" for number in range(1001))
+
+    chunks = chunk_document("company/policy.md", "general", text)
+
+    # Seven three-word headings reach the minimum size in each chunk.
+    assert len(chunks) == 143
+    assert chunks[0].chunk_id == "company/policy.md#000"
+    assert chunks[-1].chunk_id == "company/policy.md#142"
+    assert "## Section 1000" in chunks[-1].text
+
+
+def test_chunk_ids_continue_past_three_digits():
+    # Each section must meet the minimum to remain a separate chunk.
+    text = "\n".join(f"## Section {number}\n" + "word " * 20 for number in range(1001))
 
     chunks = chunk_document("company/policy.md", "general", text)
 

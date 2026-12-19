@@ -61,7 +61,7 @@ def test_chunk_document_labels_every_piece():
     chunks = chunk_document(
         source_path="finance/expenses.md",
         department="finance",
-        text="# Expenses\nintro\n## Travel\ntext",
+        text="# Expenses\n" + "expense " * 20 + "\n## Travel\n" + "travel " * 20,
     )
 
     assert len(chunks) == 2
@@ -72,8 +72,8 @@ def test_chunk_document_labels_every_piece():
     assert all(chunk.department == "finance" for chunk in chunks)
     assert all(chunk.document_id == "finance/expenses.md" for chunk in chunks)
     assert [chunk.text for chunk in chunks] == [
-        "# Expenses\nintro",
-        "## Travel\ntext",
+        "# Expenses\n" + "expense " * 20,
+        "## Travel\n" + "travel " * 20,
     ]
 
 
@@ -169,7 +169,7 @@ def test_chunk_document_returns_no_chunks_for_whitespace_only_body():
 
 def test_chunk_document_copies_front_matter_title_to_every_chunk():
     # Use multiple headings to verify the title is copied to every generated chunk.
-    text = '---\ntitle: "Expenses"\n---\n# Expenses\nintro\n## Travel\ntravel details'
+    text = '---\ntitle: "Expenses"\n---\n# Expenses\n' + "expense " * 20 + "\n## Travel\n" + "travel " * 20
 
     chunks = chunk_document("finance/expenses.md", "finance", text)
 
@@ -179,7 +179,7 @@ def test_chunk_document_copies_front_matter_title_to_every_chunk():
 
 def test_chunk_document_uses_none_without_front_matter_title():
     # Documents without metadata should leave the optional chunk title unset.
-    text = "# Expenses\nintro\n## Travel\ntravel details"
+    text = "# Expenses\n" + "expense " * 20 + "\n## Travel\n" + "travel " * 20
 
     chunks = chunk_document("finance/expenses.md", "finance", text)
 
@@ -189,7 +189,7 @@ def test_chunk_document_uses_none_without_front_matter_title():
 
 def test_chunk_document_uses_none_when_front_matter_has_no_title():
     # Metadata without a title must not create a title for generated chunks.
-    text = "---\nweight: 10\n---\n# Expenses\nintro\n## Travel\ntravel details"
+    text = "---\nweight: 10\n---\n# Expenses\n" + "expense " * 20 + "\n## Travel\n" + "travel " * 20
 
     chunks = chunk_document("finance/expenses.md", "finance", text)
 
@@ -262,3 +262,87 @@ def test_extract_title_rejects_unclosed_front_matter():
 def test_extract_title_rejects_empty_title():
     # An empty metadata value is not a usable citation title.
     assert extract_title('---\ntitle: ""\n---\nbody') is None
+
+def test_short_chunk_merges_into_the_next_chunk():
+    # A long first chunk distinguishes forward merging from backward merging.
+    text = "# First\n" + "first " * 20 + "\n## Brief\nnote\n## Next\n" + "next " * 20
+
+    chunks = chunk_document("policy.md", "general", text)
+
+    assert len(chunks) == 2
+    assert "Brief" not in chunks[0].text
+    assert chunks[1].text.index("Brief") < chunks[1].text.index("Next")
+
+
+def test_trailing_short_chunk_merges_into_the_previous_chunk():
+    text = "# Policy\n" + "policy " * 20 + "\n## End\nNote"
+
+    chunks = chunk_document("policy.md", "general", text)
+
+    assert len(chunks) == 1
+    assert chunks[0].text.index("Policy") < chunks[0].text.index("End")
+
+
+def test_a_document_of_only_short_chunks_keeps_all_content_in_order():
+    text = "# First\nOne\n## Second\nTwo\n## Third\nThree"
+
+    chunks = chunk_document("policy.md", "general", text)
+
+    # Repeated forward merges must not discard intermediate sections.
+    assert len(chunks) == 1
+    assert chunks[0].text.split() == text.split()
+
+
+def test_a_single_short_chunk_is_kept_without_a_neighbour():
+    text = "# Policy\nBrief"
+
+    chunks = chunk_document("policy.md", "general", text)
+
+    assert [(chunk.chunk_id, chunk.text) for chunk in chunks] == [("policy.md#000", text)]
+
+
+def test_chunk_ids_are_contiguous_after_merging():
+    text = (
+        "# First\n" + "first " * 20
+        + "\n## Brief\nnote\n## Next\n" + "next " * 20
+        + "\n## Last\n" + "last " * 20
+    )
+
+    chunks = chunk_document("policy.md", "general", text)
+
+    # Number the final chunks so citations have no gaps after merging.
+    assert [chunk.chunk_id for chunk in chunks] == [
+        "policy.md#000", "policy.md#001", "policy.md#002"
+    ]
+
+
+def test_merged_chunk_keeps_the_document_title_and_department():
+    text = '---\ntitle: "Expense Policy"\n---\n# Intro\nBrief\n## Rules\n' + "rule " * 20
+
+    chunks = chunk_document("finance/expenses.md", "finance", text)
+
+    assert len(chunks) == 1
+    assert chunks[0].title == "Expense Policy"
+    assert chunks[0].department == "finance"
+    assert chunks[0].document_id == "finance/expenses.md"
+
+
+def test_a_chunk_at_twenty_words_is_not_merged():
+    # The threshold is strictly below twenty whitespace-separated words.
+    text = "# First\n" + "first " * 18 + "\n## Second\n" + "second " * 18
+
+    chunks = chunk_document("policy.md", "general", text)
+
+    assert len(chunks) == 2
+
+def test_repeated_chunking_produces_the_same_ids_for_the_same_content():
+    text = "# Intro\nBrief\n## Rules\n" + "rule " * 20
+
+    first = chunk_document("policy.md", "general", text)
+    # Another document between runs must not affect this document's IDs.
+    chunk_document("other.md", "general", "# Other\n" + "other " * 20)
+    second = chunk_document("policy.md", "general", text)
+
+    assert [(chunk.chunk_id, chunk.text) for chunk in first] == [
+        (chunk.chunk_id, chunk.text) for chunk in second
+    ]

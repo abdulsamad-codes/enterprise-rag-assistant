@@ -68,6 +68,7 @@ signatures they change.
 | 27 | Streamlit chat interface | later | FR-07 |
 | 28 | Docker, and time a clean setup against the 30-minute target | later | NFR-06 |
 | 29 | Secret scanning in CI | done (`ea80a90`) | Gitleaks runs on every pull request and every branch push, and fails the build on a detection. NFR-07 had no verification method at all before this; it now has one, which gives item 8's traceability matrix a real row to cite. |
+| 30 | Chunking: merge chunks under 20 words | open | Merging can change previously logged citation keys, so although `replace_document` keeps the store consistent, an old `chunk_id` may no longer resolve to its original content. |
 
 ## Open questions for Abdul
 

@@ -27,7 +27,6 @@ def _write_page(data_root, department, source, text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-@pytest.mark.xfail(strict=True, reason="Short chunks are not merged into the following chunk")
 def test_short_first_section_joins_the_next_section():
     text = "# Intro\nBrief\n## Policy\n" + "word " * 20
 
@@ -38,7 +37,6 @@ def test_short_first_section_joins_the_next_section():
     assert "## Policy" in chunks[0].text
 
 
-@pytest.mark.xfail(strict=True, reason="A short final chunk is not merged into its predecessor")
 def test_short_final_section_joins_the_previous_section():
     text = "# Policy\n" + "word " * 20 + "\n## End\nBrief"
 
