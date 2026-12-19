@@ -85,6 +85,72 @@ def test_replacing_one_document_does_not_change_another(store):
     assert read_back == [replacement_a[0], document_b[0], document_b[1]]
 
 
+def test_delete_document_removes_only_its_chunks_and_keeps_others(store):
+    document_a = [
+        Chunk("people/leave.md#000", "people/leave.md", "finance", "first a"),
+        Chunk("people/leave.md#001", "people/leave.md", "finance", "second a"),
+    ]
+    document_b = [
+        Chunk("people/leave.md.bak#000", "people/leave.md.bak", "finance", "first b"),
+        Chunk("people/leave.md.bak#001", "people/leave.md.bak", "finance", "second b"),
+    ]
+    store.replace_document("people/leave.md", document_a)
+    store.replace_document("people/leave.md.bak", document_b)
+
+    store.delete_document("people/leave.md")
+
+    assert store.count() == len(document_b)
+    assert store.get_chunks(frozenset({"finance"})) == document_b
+
+
+def test_delete_document_for_missing_id_is_a_noop(store):
+    existing = Chunk("a.md#000", "a.md", "finance", "existing")
+    store.replace_document("a.md", [existing])
+
+    store.delete_document("missing.md")
+
+    assert store.count() == 1
+    assert store.get_chunks(frozenset({"finance"})) == [existing]
+
+
+def test_delete_document_rolls_back_when_deletion_fails_partway(store):
+    document_a = [
+        Chunk("a.md#000", "a.md", "finance", "first a"),
+        Chunk("a.md#001", "a.md", "finance", "second a"),
+        Chunk("a.md#002", "a.md", "finance", "third a"),
+    ]
+    document_b = Chunk("b.md#000", "b.md", "finance", "document b")
+    store.replace_document("a.md", document_a)
+    store.replace_document("b.md", [document_b])
+
+    delete_attempts = 0
+
+    def fail_on_second_delete():
+        nonlocal delete_attempts
+        delete_attempts += 1
+        return int(delete_attempts == 2)
+
+    store._connection.create_function("fail_on_second_delete", 0, fail_on_second_delete)
+    # FAIL preserves earlier row deletions, so the connection transaction must roll them back.
+    store._connection.execute(
+        """
+        CREATE TRIGGER fail_second_delete
+        BEFORE DELETE ON chunks
+        WHEN fail_on_second_delete() = 1
+        BEGIN
+            SELECT RAISE(FAIL, 'simulated failure');
+        END
+        """
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated failure"):
+        store.delete_document("a.md")
+
+    assert delete_attempts == 2
+    assert store.count() == len(document_a) + 1
+    assert store.get_chunks(frozenset({"finance"})) == document_a + [document_b]
+
+
 def test_get_chunks_filters_by_department(store):
     engineering = Chunk("engineering.md#000", "engineering.md", "engineering", "engineering")
     finance = Chunk("finance.md#000", "finance.md", "finance", "fina nce")
