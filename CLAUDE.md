@@ -80,14 +80,14 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 
 Verify both against `git log`, `git status` and `pytest -q` before trusting either.
 
-- Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`. `docs/02-design.md` is at version 0.4, so no tag matches it yet.
+- Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`. `docs/02-design.md` is at version 0.5 and `v0.5-design` is roadmap item 4, to be tagged on the commit that merges sections 4.7 and 6. 0.4 was deliberately never tagged: the file changed twice while it carried that number, so the tag would have matched no state of it.
 - Tests, measured. Two things move the counts: whether `data/` is present, and whether the process may create symlinks.
 
 | Environment | passed | skipped | xfailed |
 | --- | --- | --- | --- |
-| Abdul's Windows, `data/` present, symlinks refused | 411 | 1 | 24 |
-| Abdul's Windows, no `data/`, symlinks refused | 410 | 2 | 24 |
-| CI (Linux and Windows alike), no `data/`, symlinks permitted | 410 | 1 | 25 |
+| Abdul's Windows, `data/` present, symlinks refused | 414 | 1 | 27 |
+| Abdul's Windows, no `data/`, symlinks refused — **also any fresh clone** | 413 | 2 | 27 |
+| CI (Linux and Windows alike), no `data/`, symlinks permitted | 413 | 1 | 28 |
 
   The `data/` skip is `test_committed_manifest_matches_copied_data_when_present`. The other mover is `test_page_symlink_cannot_read_outside_its_department`: a strict `xfail` that calls `pytest.skip` from inside its body when `symlink_to` raises `OSError`, so it skips where symlinks are refused and xfails where they are not. It is a privilege, not a platform, so CI's two runners agree. It also means that gap never reaches its assertion on Abdul's machine. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
@@ -111,4 +111,4 @@ Verify both against `git log`, `git status` and `pytest -q` before trusting eith
 - `Chunk` has no `section`, `source_path` or `checksum` fields yet (design section 5 data model).
 - `eval/` is empty. `requirements.txt` holds pytest, groq and their dependencies.
 - The model is `openai/gpt-oss-120b` (`DEFAULT_MODEL` in `src/generation/groq_client.py`), not the Llama 3.3 70B originally planned, which Groq does not serve to this key. Confirmed working end to end on 19 Dec 2026. No test can catch a wrong model id, since the suite makes no network calls, so after changing it run one real `ask --answer` query.
-- The gaps recorded in `tests/test_known_gaps*.py` are not yet written up in `docs/known-limits.md`.
+- `.github/workflows/secrets.yml`: Gitleaks scans every pull request and every branch push, and fails the build on a detection (NFR-07). It scans git history, not the working tree, so gitignored paths are never examined. A real leak is remedied by **rotating the key**, never by rewriting history.
