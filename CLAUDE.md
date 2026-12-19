@@ -74,9 +74,10 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 
 ## Verified snapshot (12 Dec 2026)
 
-- `main` is at `fc83fc7` (PR #28, iteration 1). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
+- `main` is at `046f748` (PR #32). Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`.
 - Iteration 1 is merged: BM25 index, manifest ingest, and the CLI commands `ingest` and `ask`.
-- Tests: 225 pass locally with `data/`. On a fresh clone: 224 passed, 1 skipped (the local-data check).
+- Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged.
+- Tests, measured on Windows: 395 passed, 1 skipped, 24 xfailed with `data/`; 394 passed, 2 skipped, 24 xfailed without it. The skips are the Windows-only symlink test and, without `data/`, the local-data check. The 24 xfails are strict records of known gaps, so an unexpected pass means a gap was fixed and its marker should go.
 
 ### What exists in code
 
@@ -89,10 +90,13 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - `src/retrieval/tokenizer.py`: `tokenize(text)` lowercases and keeps `[a-z0-9]+` runs.
 - `src/retrieval/bm25.py`: `BM25Index(chunks, k1=1.5, b=0.75)` with `score(query, chunk_id)` and `search(query, departments, k=20)`.
 - `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
-- `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 3] "question"`.
+- `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 3] [--answer] "question"`. Without `--answer` it lists the permitted chunks; with it, those same chunks go to the model and the answer is printed with one citation line each. A missing key exits 2, a provider failure exits 1, and neither is ever reported as "not found".
+- `src/generation/`: `prompt.py` (build the prompt), `citations.py` (validate the reply's chunk IDs, fail closed), `answer.py` (`answer_question` plus the `LLMClient` protocol), `groq_client.py` (`GroqClient`, key from `GROQ_API_KEY` only).
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 
 - Unbuilt pieces and their effects are listed in `docs/known-limits.md`.
 - `Chunk` has no `section`, `source_path` or `checksum` fields yet (design section 5 data model).
-- `eval/` is empty; `requirements.txt` holds only pytest and its dependencies.
+- `eval/` is empty. `requirements.txt` holds pytest, groq and their dependencies.
+- The design names Groq's Llama 3.3 70B, but that model is not available to the project's API key, so the default model id in the code cannot match the design. Raise this with Abdul before changing either.
+- The gaps recorded in `tests/test_known_gaps*.py` are not yet written up in `docs/known-limits.md`.

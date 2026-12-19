@@ -56,7 +56,7 @@ Python 3.12, FastAPI, ChromaDB behind a `VectorStore` interface, BM25 keyword se
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). 225 tests pass locally with `data/`; on a fresh clone, 224 pass and 1 skips. Check `git log` for what is already merged.
+Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28); `main` is now at `046f748` (PR #32). Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged; put its merge commit in this paragraph once it lands. 395 tests pass on Windows with `data/`; without `data/`, 394 pass and 2 skip, one of those skips being Windows-only (symlink creation). 24 tests are strict `xfail` records of known gaps. Check `git log` for what is already merged.
 
 Done:
 
@@ -68,7 +68,11 @@ Done:
 - `src/core/chunk_store.py`: SQLite chunk store, the single source of truth. Replaces one document's chunks atomically and filters by department.
 - `src/retrieval/tokenizer.py` and `src/retrieval/bm25.py`: BM25 keyword search. Statistics cover all chunks; disallowed departments are masked before top-k.
 - `src/ingestion/ingest.py`: loads every manifest page from `data/` into the chunk store.
-- `src/cli.py`: `ingest` and `ask` commands.
+- `src/cli.py`: `ingest` and `ask` commands, plus `--answer` on `ask` (iteration 2).
+- `src/generation/prompt.py`: `build_prompt(question, chunks)`. Fails on no chunks or a duplicate `chunk_id`; strips the closing document marker out of chunk text so a page cannot end the fence early; asks for one JSON object with `answer` and `citations`.
+- `src/generation/citations.py`: `check_reply(reply, supplied_ids) -> Answer`. Fails closed on anything unparseable, drops citation IDs that were not supplied, and returns "not found" when none survive. Never re-prompts (design rule 7).
+- `src/generation/answer.py`: `answer_question(question, chunks, client)` and the `LLMClient` protocol. No permitted chunk means the model is never called; a provider failure propagates instead of becoming "not found".
+- `src/generation/groq_client.py`: `GroqClient`, reading `GROQ_API_KEY` from the environment only. Refuses to build without a key, never stores the key on the object, and sends `temperature=0`.
 - Tests cover all of the above, including guards that keep the mapping and the role table in agreement.
 - `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
 
@@ -91,7 +95,8 @@ From ingesting the 190 manifest pages into an empty store. Words are whitespace-
 
 ### Next
 
-1. Iteration 2: Groq answers with citations, behind `LLMClient`, with citation ID validation.
+1. Iteration 3: FastAPI endpoint with signed-token auth, a generic "not found" reply, and query logging (truncate and sanitize logged role values).
+2. Decide the gaps recorded as strict `xfail` in `tests/test_known_gaps*.py`: each is a runnable specification, so fixing one makes its test pass and the marker comes off. Some encode design decisions that have not been made (a checksum mismatch raising, a symlink out of its department raising) and need Abdul's call before anyone implements them.
 
 ### Later
 
@@ -134,7 +139,7 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. With the local `data/` folder it should show 225 passed; on a fresh clone, 224 passed and 1 skipped.
+2. Activate `.venv` and run `pytest -q`. On Windows with the local `data/` folder it should show 395 passed, 1 skipped and 24 xfailed; without `data/`, 394 passed and 2 skipped. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
 3. Read `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 
