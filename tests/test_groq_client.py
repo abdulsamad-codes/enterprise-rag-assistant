@@ -10,8 +10,11 @@ KEY = "gsk-test-key-not-real"
 class FakeCompletions:
     """Mimics groq's chat.completions.create, verified against the installed SDK."""
 
-    def __init__(self, content="{}"):
+    def __init__(self, content="{}", usage=None):
         self.content = content
+        # None means the reply carries no usage attribute at all, which is what a
+        # provider that does not report token counts looks like to us.
+        self.usage = usage
         self.calls = []
 
     def create(self, **kwargs):
@@ -23,26 +26,41 @@ class FakeCompletions:
 
         # Two choices on purpose: with only one, reading the wrong index would look
         # identical. The answer must come from the first.
-        return type(
-            "Completion", (), {"choices": [choice(self.content), choice("second choice")]}
-        )()
+        fields = {"choices": [choice(self.content), choice("second choice")]}
+        if self.usage is not None:
+            fields["usage"] = self.usage
+        return type("Completion", (), fields)()
 
 
 class FakeSDK:
     """Stands in for groq.Groq so no key and no network are needed."""
 
-    def __init__(self, content="{}"):
-        self.completions = FakeCompletions(content)
+    def __init__(self, content="{}", usage=None):
+        self.completions = FakeCompletions(content, usage)
         self.chat = type("Chat", (), {"completions": self.completions})()
         self.api_key = None
 
 
-def fake_factory(content="{}"):
+def usage(prompt_tokens=None, completion_tokens=None):
+    """A usage object shaped like the SDK's, with only the fields named present.
+
+    A field the provider omits must be absent here too, not zero: absent and zero are
+    different facts, and only one of them can be added up into a cost (NFR-04).
+    """
+    fields = {}
+    if prompt_tokens is not None:
+        fields["prompt_tokens"] = prompt_tokens
+    if completion_tokens is not None:
+        fields["completion_tokens"] = completion_tokens
+    return type("Usage", (), fields)()
+
+
+def fake_factory(content="{}", usage=None):
     """Returns a factory that records how the SDK was constructed."""
     made = []
 
     def factory(**kwargs):
-        sdk = FakeSDK(content)
+        sdk = FakeSDK(content, usage)
         sdk.api_key = kwargs.get("api_key")
         made.append(kwargs)
         return sdk
@@ -119,20 +137,13 @@ def test_sampling_is_switched_off_so_runs_are_reproducible(monkeypatch):
     assert client._sdk.chat.completions.calls[0]["temperature"] == 0
 
 
-def test_the_reply_text_is_returned_as_a_string(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", KEY)
-    client = GroqClient(model="m", client_factory=fake_factory('{"answer": "yes"}'))
-
-    assert client.generate("prompt") == '{"answer": "yes"}'
-
-
 def test_an_empty_reply_becomes_an_empty_string(monkeypatch):
-    # The SDK types content as optional. Returning None would break the citation
+    # The SDK types content as optional. Carrying None through would break the citation
     # check's own contract, which reads a string and refuses what it cannot parse.
     monkeypatch.setenv("GROQ_API_KEY", KEY)
     client = GroqClient(model="m", client_factory=fake_factory(None))
 
-    assert client.generate("prompt") == ""
+    assert client.generate("prompt").text == ""
 
 
 def test_it_works_as_the_llm_client_that_answer_question_expects(monkeypatch):
@@ -145,7 +156,9 @@ def test_it_works_as_the_llm_client_that_answer_question_expects(monkeypatch):
         text="Request leave in the HR system.",
         title="Leave",
     )
-    reply = '{"answer": "Use the HR system.", "citations": ["people-group/leave.md#000"]}'
+    reply = (
+        '{"answer": "Use the HR system.", "citations": ["people-group/leave.md#000"]}'
+    )
     client = GroqClient(model="m", client_factory=fake_factory(reply))
 
     answer = answer_question("How do I request leave?", [chunk], client)
@@ -158,8 +171,69 @@ def test_the_default_model_is_the_one_sent_when_none_is_given(monkeypatch):
     # The default has to reach the request: a client that sent some other id would
     # work in tests and fail in production with a NotFoundError from the provider.
     monkeypatch.setenv("GROQ_API_KEY", KEY)
-    client = GroqClient(client_factory=fake_factory('{"answer": "yes", "citations": []}'))
+    client = GroqClient(
+        client_factory=fake_factory('{"answer": "yes", "citations": []}')
+    )
 
     client.generate("question")
 
     assert client._sdk.chat.completions.calls[0]["model"] == DEFAULT_MODEL
+
+
+# --- Roadmap item 12: generate must report token counts, not discard them ---------
+# completion.usage was dropped on the floor, so FR-08's token count and NFR-04's cost
+# figure could not be produced at all.
+
+
+def test_generate_returns_the_reply_text_on_a_completion():
+    client = GroqClient(api_key=KEY, client_factory=fake_factory('{"answer": "a"}'))
+
+    result = client.generate("prompt")
+
+    assert result.text == '{"answer": "a"}'
+
+
+def test_generate_carries_the_token_counts_the_provider_reported():
+    factory = fake_factory("{}", usage(prompt_tokens=1200, completion_tokens=64))
+    client = GroqClient(api_key=KEY, client_factory=factory)
+
+    result = client.generate("prompt")
+
+    assert result.prompt_tokens == 1200
+    assert result.completion_tokens == 64
+
+
+def test_a_provider_that_reports_no_usage_gives_no_counts():
+    # None, not zero. A provider that did not say is not a call that cost nothing,
+    # and only one of those two may be summed into a bill (NFR-04).
+    client = GroqClient(api_key=KEY, client_factory=fake_factory("{}"))
+
+    result = client.generate("prompt")
+
+    assert result.prompt_tokens is None
+    assert result.completion_tokens is None
+    # The reply itself is unaffected: a missing count is not a failed request.
+    assert result.text == "{}"
+
+
+def test_one_missing_count_does_not_zero_the_other():
+    factory = fake_factory("{}", usage(prompt_tokens=1200))
+    client = GroqClient(api_key=KEY, client_factory=factory)
+
+    result = client.generate("prompt")
+
+    assert result.prompt_tokens == 1200
+    assert result.completion_tokens is None
+
+
+def test_an_empty_reply_still_reports_what_it_cost():
+    # The tokens were spent whether or not the model said anything usable.
+    factory = fake_factory(None, usage(prompt_tokens=1200, completion_tokens=0))
+    client = GroqClient(api_key=KEY, client_factory=factory)
+
+    result = client.generate("prompt")
+
+    assert result.text == ""
+    assert result.prompt_tokens == 1200
+    # A reported zero is a real measurement and is kept as one.
+    assert result.completion_tokens == 0

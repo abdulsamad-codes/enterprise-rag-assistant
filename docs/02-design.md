@@ -123,10 +123,12 @@ The database and the LLM sit behind small interfaces:
 
 ```
 VectorStore:  add_chunks(...)  search(query, departments, k)  delete_document(id)
-LLMClient:    generate(prompt) → text
+LLMClient:    generate(prompt) → Completion(text, prompt_tokens, completion_tokens)
 ```
 
 ChromaDB and Groq are the first implementations. Moving to `pgvector` or Qdrant, or from Groq to Claude, means writing one new class and changing one config line.
+
+`Completion` carries what the call cost as well as what it said, because FR-08 logs the token count and NFR-04 reports a cost per query, and neither can be produced from the reply text alone. A count the provider does not report is `None`, never `0`: "nobody measured this" and "this call was free" are different facts, and only one of them may be added up. A provider that reports no usage at all is still a working provider, so a missing count is never an error.
 
 The interface is what this design fixes; which model a provider is asked for is configuration. `src/generation/groq_client.py` holds it in `DEFAULT_MODEL`, so a model that is withdrawn or renamed is a one-line change. A wrong model id cannot be caught by the test suite, because the suite makes no network calls: the provider answers `NotFoundError` only on a live request, so a model change needs one real call to confirm.
 

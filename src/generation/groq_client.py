@@ -1,5 +1,7 @@
 import os
 
+from src.generation.answer import Completion
+
 # Kept here so the model is changed in one place. The design names Groq behind an
 # LLMClient interface and does not fix a model; AGENTS.md section 3 planned Llama 3.3
 # 70B, but Groq serves no Llama model to this project's key, so the default is the
@@ -52,8 +54,8 @@ class GroqClient:
         # printed by an ordinary repr or dumped into a log line (rule 9).
         self._sdk = client_factory(api_key=key, timeout=timeout)
 
-    def generate(self, prompt: str) -> str:
-        """Send one prompt and return the model's reply text."""
+    def generate(self, prompt: str) -> Completion:
+        """Send one prompt and return the model's reply with what it cost."""
         completion = self._sdk.chat.completions.create(
             model=self.model,
             # One user message: the prompt already carries its own framing, and a
@@ -65,6 +67,18 @@ class GroqClient:
         )
 
         content = completion.choices[0].message.content
-        # The SDK types content as optional. An empty string travels on to the citation
-        # check, which refuses what it cannot parse, rather than raising here.
-        return content or ""
+
+        # Read with getattr: a provider that reports no usage at all is a missing
+        # attribute, not an error, and the reply is still a perfectly good reply.
+        usage = getattr(completion, "usage", None)
+
+        return Completion(
+            # The SDK types content as optional. An empty string travels on to the
+            # citation check, which refuses what it cannot parse, rather than raising.
+            text=content or "",
+            # getattr again per field, because a provider may report one and not the
+            # other. A field that is absent stays None; it is never defaulted to 0,
+            # which would claim a measurement nobody made (NFR-04).
+            prompt_tokens=getattr(usage, "prompt_tokens", None),
+            completion_tokens=getattr(usage, "completion_tokens", None),
+        )
