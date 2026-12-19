@@ -1,6 +1,6 @@
 # Design Document: Enterprise RAG Assistant
 
-**Author:** Abdul Samad | **Version:** 0.3 (draft) | **Depends on:** `01-requirements.md` v0.2
+**Author:** Abdul Samad | **Version:** 0.4 (draft) | **Depends on:** `01-requirements.md` v0.2
 
 ---
 
@@ -127,6 +127,8 @@ LLMClient:    generate(prompt) → text
 ```
 
 ChromaDB and Groq are the first implementations. Moving to `pgvector` or Qdrant, or from Groq to Claude, means writing one new class and changing one config line.
+
+The interface is what this design fixes; which model a provider is asked for is configuration. `src/generation/groq_client.py` holds it in `DEFAULT_MODEL`, so a model that is withdrawn or renamed is a one-line change. A wrong model id cannot be caught by the test suite, because the suite makes no network calls: the provider answers `NotFoundError` only on a live request, so a model change needs one real call to confirm.
 
 ### 4.6 Retrieved text is data, not instructions
 

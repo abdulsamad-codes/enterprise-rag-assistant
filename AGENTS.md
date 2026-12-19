@@ -39,7 +39,9 @@ A production-style RAG assistant that answers employee questions from company do
 
 ### Planned stack
 
-Python 3.12, FastAPI, ChromaDB behind a `VectorStore` interface, BM25 keyword search, small cross-encoder reranker, Groq (Llama 3.3 70B) behind an `LLMClient` interface, Streamlit UI, SQLite chunk store, Docker later.
+Python 3.12, FastAPI, ChromaDB behind a `VectorStore` interface, BM25 keyword search, small cross-encoder reranker, Groq behind an `LLMClient` interface, Streamlit UI, SQLite chunk store, Docker later.
+
+The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/groq_client.py`. This plan originally said Llama 3.3 70B, but Groq serves no Llama model to this project's API key, checked against the provider's own model list on 19 Dec 2026. The model id is configuration, not design: the interface is what the design fixes, so changing it is one line and no new class.
 
 ## 4. Non-negotiable design rules
 
@@ -56,7 +58,7 @@ Python 3.12, FastAPI, ChromaDB behind a `VectorStore` interface, BM25 keyword se
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28); `main` is now at `046f748` (PR #32). Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged; put its merge commit in this paragraph once it lands. 395 tests pass on Windows with `data/`; without `data/`, 394 pass and 2 skip, one of those skips being Windows-only (symlink creation). 24 tests are strict `xfail` records of known gaps. Check `git log` for what is already merged.
+Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28); `main` is now at `046f748` (PR #32). Iteration 2 (generation) is finished on `feat/llm-citations` and is waiting to be merged; put its merge commit in this paragraph once it lands. 396 tests pass on Windows with `data/`; without `data/`, 395 pass and 2 skip, one of those skips being Windows-only (symlink creation). 24 tests are strict `xfail` records of known gaps. Check `git log` for what is already merged.
 
 Done:
 
@@ -139,7 +141,7 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. On Windows with the local `data/` folder it should show 395 passed, 1 skipped and 24 xfailed; without `data/`, 394 passed and 2 skipped. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
+2. Activate `.venv` and run `pytest -q`. On Windows with the local `data/` folder it should show 396 passed, 1 skipped and 24 xfailed; without `data/`, 395 passed and 2 skipped. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
 3. Read `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 
