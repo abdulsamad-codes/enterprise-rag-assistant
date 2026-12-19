@@ -2,6 +2,10 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+# The words the prompt tells the model to use when it has no answer. Imported rather
+# than repeated, so rewording the prompt cannot leave this check behind.
+from src.generation.prompt import REFUSAL
+
 # One reply for every refusal, so a blocked document and a missing one look identical
 # to the user (design 4.4, FR-12).
 NOT_FOUND = "not found"
@@ -35,6 +39,14 @@ def _strip_code_fence(reply: str) -> str:
             lines = lines[:-1]
         return "\n".join(lines)
     return text
+
+
+def _is_refusal(answer: str) -> bool:
+    """Is this answer the model saying it has nothing, rather than an answer?"""
+    # The whole answer must be the refusal. A sentence that merely contains the words
+    # is a real answer, and suppressing it would swap a fail-open path for a fail-closed
+    # one. Case and a trailing stop are forgiven: models reformat their own instructions.
+    return answer.strip().casefold().rstrip(".!") == REFUSAL
 
 
 def check_reply(reply: str, supplied_ids: Iterable[str]) -> Answer:
@@ -76,6 +88,13 @@ def check_reply(reply: str, supplied_ids: Iterable[str]) -> Answer:
 
     # No surviving citation means no source, and an answer without a source is not shown.
     if not kept:
+        return _not_found(tuple(dropped))
+
+    # The citations survived; the answer itself still has to say something. An empty
+    # answer prints a blank line under a citation, and the refusal is the model stating
+    # it has no answer at all. Either one, shown because its citations happened to be
+    # valid, is this layer's one fail-open path (roadmap item 9).
+    if not answer.strip() or _is_refusal(answer):
         return _not_found(tuple(dropped))
 
     return Answer(

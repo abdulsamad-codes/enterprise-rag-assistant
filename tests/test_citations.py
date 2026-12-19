@@ -100,3 +100,79 @@ def test_a_reply_wrapped_in_a_code_fence_is_still_read():
     reply = '```json\n{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}\n```'
 
     assert check_reply(reply, SUPPLIED).found is True
+
+
+# --- Roadmap item 9: an answer with no usable text must fail closed ---------------
+# Everything else in this layer fails closed. These paths did not: a reply whose
+# citations are all valid was reported as found even when it said nothing, or said
+# the exact refusal our own prompt asks for.
+
+
+def test_an_empty_answer_is_not_found_even_with_a_valid_citation():
+    # Reported as found, the CLI prints a blank line with a citation under it.
+    reply = '{"answer": "", "citations": ["people-group/leave.md#000"]}'
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is False
+    assert result.text == NOT_FOUND
+    assert result.citations == ()
+
+
+def test_a_whitespace_only_answer_is_not_found():
+    # Whitespace is not text; it prints the same blank line an empty string does.
+    reply = '{"answer": "   \\n ", "citations": ["people-group/leave.md#000"]}'
+
+    assert check_reply(reply, SUPPLIED).found is False
+
+
+def test_the_refusal_phrase_with_a_valid_citation_is_not_found():
+    # The model was told to say this when the documents do not hold the answer
+    # (src/generation/prompt.py). A citation alongside it does not make it an answer.
+    reply = '{"answer": "insufficient context", "citations": ["people-group/leave.md#000"]}'
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is False
+    assert result.text == NOT_FOUND
+    assert result.citations == ()
+
+
+def test_the_refusal_phrase_is_matched_past_case_and_a_full_stop():
+    # Models reformat their own instructed strings; the refusal is still a refusal.
+    reply = '{"answer": "Insufficient context.", "citations": ["people-group/leave.md#001"]}'
+
+    assert check_reply(reply, SUPPLIED).found is False
+
+
+def test_the_refusal_phrase_is_matched_past_surrounding_whitespace():
+    reply = '{"answer": "  insufficient context  ", "citations": ["people-group/leave.md#000"]}'
+
+    assert check_reply(reply, SUPPLIED).found is False
+
+
+def test_an_answer_that_merely_uses_the_phrase_is_still_an_answer():
+    # Guard against matching too widely: only the whole answer counts as a refusal,
+    # never a sentence that happens to contain the words.
+    reply = (
+        '{"answer": "Managers have insufficient context to approve leave, so HR '
+        'decides.", "citations": ["people-group/leave.md#000"]}'
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is True
+    assert result.citations == ("people-group/leave.md#000",)
+
+
+def test_a_suppressed_answer_still_reports_ids_that_were_never_supplied():
+    # The query log (FR-08) records what was removed whether or not an answer survives.
+    reply = (
+        '{"answer": "", "citations": '
+        '["people-group/leave.md#000", "finance/secret.md#000"]}'
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is False
+    assert result.dropped == ("finance/secret.md#000",)
