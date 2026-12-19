@@ -4,14 +4,48 @@ Gaps in the current code (as of iteration 1). Design-level limitations of versio
 
 ## Ingestion
 
-- `ingest` does not verify the `sha256` column of the manifest, so a changed page is loaded without warning.
-- A missing page stops `ingest` partway. Pages processed before it are already stored. Re-running after the page is added completes the load.
-- `ingest` without a `data/` folder stops with a raw Python error, not a friendly message.
-- There is no `documents` table, `get_checksum` or `delete_document`, so every run re-reads every page.
-- A page removed from the manifest keeps its old chunks in the database.
+- A missing page stops `ingest` partway. Pages processed before it are already
+  stored. Re-running after the page is added completes the load.
+- There is no `documents` table, `get_checksum` or `delete_document`, so every
+  run re-reads every page.
+- Ingestion leaves chunks searchable for pages removed from the manifest. Removed pages should no longer be searchable. Recorded by `tests/test_known_gaps.py::test_removed_manifest_document_is_no_longer_searchable`.
+- A page changed to front matter only leaves its old chunks searchable. Its old chunks should be removed. Recorded by `tests/test_known_gaps.py::test_page_changed_to_metadata_only_removes_old_chunks`.
+- Ingestion accepts duplicate manifest paths. It should reject them before storing chunks. Recorded by `tests/test_known_gaps.py::test_duplicate_manifest_paths_are_rejected_before_storage`.
+- Ingestion chunks unchanged pages again on every run. It should reuse stored chunks for unchanged pages. Recorded by `tests/test_known_gaps.py::test_unchanged_page_is_not_chunked_again`.
+- A missing manifest can leave a new empty database behind. The command should leave no new database when the manifest is missing. Recorded by `tests/test_known_gaps_ingest_artifacts.py::test_missing_manifest_does_not_leave_a_new_database`.
+- A missing data folder raises a Python error through the CLI. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps.py::test_missing_data_folder_produces_a_cli_error`.
+- A later invalid manifest row can leave earlier documents changed. Rejected ingestion should preserve previously stored documents. Recorded by `tests/test_known_gaps_filesystem.py::test_invalid_manifest_does_not_change_previously_stored_documents`.
+- Manifest building tries to read directories whose names end in `.md`. It should select files and ignore such directories. Recorded by `tests/test_known_gaps_filesystem.py::test_directories_with_markdown_suffix_are_not_read_as_pages`.
 
 ## Chunking
 
-- Chunks under 20 words are not merged.
-- A paragraph longer than the 300-word soft limit is not split, because sections are split only at empty lines. Code fences are ignored there, so an empty line inside a long code block can split the block.
+- A short first section stays separate from the next section. It should join the next section. Recorded by `tests/test_known_gaps.py::test_short_first_section_joins_the_next_section`.
+- A short final section stays separate from the preceding section. It should join the preceding section. Recorded by `tests/test_known_gaps.py::test_short_final_section_joins_the_previous_section`.
+- An oversized multiline paragraph is kept whole. It should split between lines when needed. Recorded by `tests/test_known_gaps.py::test_oversized_multiline_paragraph_splits_between_lines`.
+- Paragraph packing can split a fenced code block at a blank line. The block should stay together even when it exceeds the soft limit. Recorded by `tests/test_known_gaps.py::test_code_fence_stays_whole_when_it_contains_blank_lines`.
+- CRLF paragraph breaks are not recognized by the paragraph splitter. Windows paragraphs should respect the same word limit as Unix paragraphs. Recorded by `tests/test_known_gaps_chunking_newlines.py::test_windows_paragraphs_respect_the_word_limit`.
 - Chunk titles are not searchable: BM25 indexes only the chunk text, not the `title` field.
+
+## Markdown
+
+- A quoted whitespace-only title is returned as a title. It should be treated as missing. Recorded by `tests/test_known_gaps_markdown.py::test_whitespace_only_quoted_title_is_missing`.
+- A shorter backtick fence can close a longer fence. A shorter fence inside the example should leave it open. Recorded by `tests/test_known_gaps_markdown.py::test_shorter_backtick_fence_inside_example_does_not_end_it`.
+- A fence with an info string can close an open fence. It should remain inside the example. Recorded by `tests/test_known_gaps_markdown.py::test_fence_with_info_string_does_not_close_an_open_example`.
+- A link-only line with parentheses in its URL counts as words. It should contribute no real words. Recorded by `tests/test_known_gaps_markdown_links.py::test_link_only_line_with_parentheses_in_url_has_no_real_words`.
+- Numbered link-only lines count toward the page minimum. They should contribute no real words. Recorded by `tests/test_known_gaps_numbered_links.py::test_numbered_link_only_line_does_not_count_toward_page_minimum`.
+
+## Command line
+
+- The CLI calls `reconfigure` on stdout even when it is a text buffer without that method. Search output should work with such buffers. Recorded by `tests/test_known_gaps.py::test_search_output_can_be_redirected_to_a_text_buffer`.
+- Ask help does not list supported roles. It should list them. Recorded by `tests/test_known_gaps_cli_help.py::test_ask_help_lists_supported_roles`.
+- An unknown role error does not list supported roles. It should suggest them. Recorded by `tests/test_known_gaps_cli_help.py::test_unknown_role_error_suggests_supported_roles`.
+
+## Storage
+
+- A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
+
+## Unclear - needs Abdul
+
+- Ingestion does not verify the manifest's `sha256` column. The test expects a mismatch to raise `ValueError` before storage. The mismatch policy needs a decision. Recorded by `tests/test_known_gaps.py::test_changed_page_is_rejected_when_its_manifest_hash_does_not_match`.
+- Ingestion follows symlinks outside the department directory. The test expects `ValueError` before storage. The rejection policy needs a decision. Recorded by `tests/test_known_gaps_filesystem.py::test_page_symlink_cannot_read_outside_its_department`.
+- An invalid database file raises an uncaught SQLite error. The test expects a nonzero CLI code and an error on stderr. The error handling policy needs a decision. Recorded by `tests/test_known_gaps_cli_failures.py::test_invalid_database_returns_a_clean_error`.
