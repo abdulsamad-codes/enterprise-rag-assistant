@@ -1,0 +1,169 @@
+"""Security contracts for the API. No live provider or credentials are used."""
+
+from datetime import datetime, timedelta, timezone
+
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.app import create_app
+from src.api.auth import TokenAuth
+from src.ingestion.chunking import Chunk
+
+
+SECRET = "test-only-signing-secret-at-least-32-bytes"
+
+
+class UnavailableProvider:
+    def generate(self, _prompt):
+        raise RuntimeError("provider failed with private details")
+
+
+@pytest.fixture
+def auth():
+    return TokenAuth(
+        secret=SECRET,
+        users={"alice": ("test-password", "finance"), "bob": ("test-password", "new_hire")},
+    )
+
+
+@pytest.fixture
+def client(auth):
+    chunks = [
+        Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement")
+    ]
+    return TestClient(create_app(chunks=chunks, client_factory=UnavailableProvider, auth=auth))
+
+
+def login(client, username):
+    response = client.post("/auth/login", json={"username": username, "password": "test-password"})
+    assert response.status_code == 200
+    return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+def test_restricted_and_missing_documents_have_identical_responses(client):
+    headers = login(client, "bob")
+
+    restricted = client.post("/ask", json={"question": "reimbursement"}, headers=headers)
+    missing = client.post("/ask", json={"question": "unmatchedxyz"}, headers=headers)
+
+    assert restricted.status_code == missing.status_code == 200
+    assert restricted.content == missing.content
+    assert restricted.json() == {"answer": "not found", "citations": [], "found": False}
+
+
+def test_invalid_signature_and_expired_token_are_indistinguishable(client):
+    expired = jwt.encode(
+        {"sub": "alice", "role": "finance", "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
+        SECRET,
+        algorithm="HS256",
+    )
+    invalid = jwt.encode(
+        {"sub": "alice", "role": "finance", "exp": datetime.now(timezone.utc) + timedelta(minutes=1)},
+        "different-test-signing-secret-at-least-32-bytes",
+        algorithm="HS256",
+    )
+
+    def ask(token):
+        return client.post(
+            "/ask", json={"question": "reimbursement"}, headers={"Authorization": "Bearer " + token}
+        )
+
+    expired_response, invalid_response = ask(expired), ask(invalid)
+    assert expired_response.status_code == invalid_response.status_code == 401
+    assert expired_response.content == invalid_response.content
+
+
+def test_provider_failure_is_service_unavailable(client):
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "service unavailable"}
+
+
+def test_successful_answer_returns_only_the_public_response_fields(auth):
+    from src.generation.answer import Completion
+
+    class Provider:
+        def generate(self, _prompt):
+            return Completion(
+                '{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}',
+                prompt_tokens=42,
+                completion_tokens=10,
+            )
+
+    chunks = [Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement")]
+    client = TestClient(create_app(chunks=chunks, client_factory=Provider, auth=auth))
+
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "answer": "Submit a receipt.", "citations": ["finance/expenses.md#000"], "found": True
+    }
+
+
+def test_question_cannot_override_the_token_role(client):
+    response = client.post(
+        "/ask", json={"question": "reimbursement", "role": "finance"}, headers=login(client, "bob")
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("question", ["", "   "])
+def test_blank_questions_are_rejected(client, question):
+    response = client.post("/ask", json={"question": question}, headers=login(client, "alice"))
+
+    assert response.status_code == 422
+
+
+def test_missing_token_is_rejected(client):
+    assert client.post("/ask", json={"question": "reimbursement"}).status_code == 401
+
+
+def test_health_reports_a_ready_index(client):
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_unavailable_index_returns_service_unavailable(auth, tmp_path):
+    client = TestClient(create_app(db_path=str(tmp_path / "missing.db"), auth=auth))
+
+    assert client.get("/health").status_code == 503
+    response = client.post("/ask", json={"question": "policy"}, headers=login(client, "alice"))
+    assert response.status_code == 503
+    assert response.json() == {"detail": "service unavailable"}
+
+
+
+def test_login_validation_does_not_echo_password(client):
+    response = client.post("/auth/login", json={"password": "private-test-password"})
+
+    assert response.status_code == 422
+    assert "private-test-password" not in response.text
+
+
+def test_index_is_loaded_from_the_chunk_store(auth, tmp_path):
+    from src.core.chunk_store import ChunkStore
+    from src.generation.answer import Completion
+
+    path = str(tmp_path / "chunks.db")
+    store = ChunkStore(path)
+    store.replace_document(
+        "finance/expenses.md",
+        [Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement")],
+    )
+    store.close()
+
+    class Provider:
+        def generate(self, _prompt):
+            return Completion('{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}')
+
+    client = TestClient(create_app(db_path=path, client_factory=Provider, auth=auth))
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
+
+    assert response.status_code == 200
+    assert response.json()["citations"] == ["finance/expenses.md#000"]
