@@ -58,7 +58,7 @@ The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/gr
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). Iteration 2 (generation) is merged: PR #33 (`3ac9d07`) landed it one commit short, and PR #34 (`d5e001b`) carried the missing model fix, so `main` is now at `d5e001b`. 403 tests pass on Windows with `data/`; without `data/`, 402 pass and 2 skip, one of those skips being Windows-only (symlink creation). 24 tests are strict `xfail` records of known gaps. Check `git log` for what is already merged.
+Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirements`, `v0.3-design`). Phase 3 (implementation) is in progress. Iteration 1 is merged (`fc83fc7`, PR #28). Iteration 2 (generation) is merged: PR #33 (`3ac9d07`) landed it one commit short, and PR #34 (`d5e001b`) carried the missing model fix, so `main` is now at `d5e001b`. Test counts depend on two things: whether the git-ignored `data/` folder is present, and whether the process may create symlinks. On Abdul's Windows machine, where symlinks are refused: 403 passed, 1 skipped, 24 xfailed with `data/`; 402 passed, 2 skipped, 24 xfailed without it. In CI, which has no `data/` and may create symlinks: 402 passed, 1 skipped, 25 xfailed, identical on Linux and Windows. The strict `xfail` records of known gaps are 24 or 25 for that reason; see section 9. Check `git log` for what is already merged.
 
 Done:
 
@@ -145,7 +145,7 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. On Windows with the local `data/` folder it should show 403 passed, 1 skipped and 24 xfailed; without `data/`, 402 passed and 2 skipped. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
+2. Activate `.venv` and run `pytest -q`. On Abdul's Windows machine with the local `data/` folder it should show 403 passed, 1 skipped and 24 xfailed; without `data/`, 402 passed, 2 skipped and 24 xfailed. CI reports 402 passed, 1 skipped and 25 xfailed on both Linux and Windows, and that is also correct: `test_page_symlink_cannot_read_outside_its_department` is a strict `xfail` that calls `pytest.skip` from inside its own body when the process may not create symlinks, so it skips locally and xfails wherever symlinks are permitted. The difference is a privilege, not a platform, and it means that gap is only ever exercised in CI. An `xfail` that turns into an unexpected pass (XPASS) is a failure: the gap it records has been fixed, so remove the marker.
 3. Read `docs/03-roadmap.md` for what is next, then `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 

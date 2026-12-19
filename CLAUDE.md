@@ -81,7 +81,15 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 Verify both against `git log`, `git status` and `pytest -q` before trusting either.
 
 - Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`. `docs/02-design.md` is at version 0.4, so no tag matches it yet.
-- Tests, measured on Windows: 403 passed, 1 skipped, 24 xfailed with `data/`; 402 passed, 2 skipped, 24 xfailed without it. The skips are the Windows-only symlink test and, without `data/`, the local-data check. The 24 xfails are strict records of known gaps, so an unexpected pass means a gap was fixed and its marker should go.
+- Tests, measured. Two things move the counts: whether `data/` is present, and whether the process may create symlinks.
+
+| Environment | passed | skipped | xfailed |
+| --- | --- | --- | --- |
+| Abdul's Windows, `data/` present, symlinks refused | 403 | 1 | 24 |
+| Abdul's Windows, no `data/`, symlinks refused | 402 | 2 | 24 |
+| CI (Linux and Windows alike), no `data/`, symlinks permitted | 402 | 1 | 25 |
+
+  The `data/` skip is `test_committed_manifest_matches_copied_data_when_present`. The other mover is `test_page_symlink_cannot_read_outside_its_department`: a strict `xfail` that calls `pytest.skip` from inside its body when `symlink_to` raises `OSError`, so it skips where symlinks are refused and xfails where they are not. It is a privilege, not a platform, so CI's two runners agree. It also means that gap never reaches its assertion on Abdul's machine. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
 ### What exists in code
 
