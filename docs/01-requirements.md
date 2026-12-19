@@ -50,7 +50,7 @@ The demo company is "Acme Corp"; its documents come from the public GitLab Handb
 | FR-01 | The system shall ingest Markdown and text-based PDF files from a configured data folder. |
 | FR-02 | The system shall tag every document with a department and source metadata at ingestion. |
 | FR-03 | The system shall answer a natural-language question using only content retrieved from the documents. |
-| FR-04 | The system shall include at least one citation (document title and section or page) in every answer. |
+| FR-04 | The system shall include at least one citation (document title and section or page) in every successful answer. |
 | FR-05 | The system shall retrieve only from documents the asking user's role is permitted to access. |
 | FR-06 | The system shall reply that the answer was not found when retrieved evidence is insufficient, instead of guessing. |
 | FR-07 | The system shall expose a REST API for asking questions and a simple chat interface. |
@@ -92,7 +92,7 @@ Questions and expected answers are written **from real handbook pages**, after t
 - No real client was interviewed; requirements are inferred from typical enterprise document-search problems. A real stakeholder interview is planned later for the case study.
 - Role-to-department mapping is simulated.
 - NFR targets are starting guesses, to be tuned after the first evaluation run.
-- Handbook version (date or commit) to be pinned at download time.
+- The GitLab Handbook is pinned to commit `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`.
 
 ## 8. Traceability (requirement to how it will be verified)
 
@@ -105,3 +105,11 @@ Questions and expected answers are written **from real handbook pages**, after t
 | NFR-01, NFR-04 | Query logs (FR-08)                       |
 | NFR-02         | Evaluation script (FR-09)                |
 | FR-11, FR-12, FR-13 | Login test, restricted-document test, invalid-citation test |
+| FR-01 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. PDF support not yet verified, roadmap item 21. |
+| FR-02 | `src/ingestion/ingest.py`, `src/ingestion/chunking.py`; `tests/test_ingest.py`, `tests/test_chunking.py` |
+| FR-07 | Not yet verified. REST API and chat are planned in roadmap items 14 and 27. |
+| FR-08 | `src/generation/answer.py`; token counts tested by `tests/test_answer.py`. Query logging not yet verified, roadmap item 15. |
+| FR-09 | Not yet verified. Evaluation is planned in roadmap item 26. |
+| NFR-05 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. Text-based PDF support not yet verified, roadmap item 21. |
+| NFR-06 | Not yet verified. Docker setup timing is planned in roadmap item 28. |
+| NFR-07 | Not yet verified. Secret scanning in CI is planned in roadmap item 29. |
