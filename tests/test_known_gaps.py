@@ -84,7 +84,6 @@ def test_removed_manifest_document_is_no_longer_searchable(tmp_path):
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="An emptied page leaves its old chunks searchable")
 def test_page_changed_to_metadata_only_removes_old_chunks(tmp_path):
     data_root = tmp_path / "data"
     source = "finance/expenses.md"
@@ -138,7 +137,6 @@ def test_search_output_can_be_redirected_to_a_text_buffer(tmp_path, monkeypatch)
     assert "a#000" in output.getvalue()
 
 
-@pytest.mark.xfail(strict=True, reason="Ingestion ignores the pinned manifest checksum")
 def test_changed_page_is_rejected_when_its_manifest_hash_does_not_match(tmp_path):
     data_root = tmp_path / "data"
     source = "finance/expenses.md"
@@ -155,7 +153,6 @@ def test_changed_page_is_rejected_when_its_manifest_hash_does_not_match(tmp_path
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Unchanged documents are chunked again on every ingestion")
 def test_unchanged_page_is_not_chunked_again(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
     source = "finance/expenses.md"

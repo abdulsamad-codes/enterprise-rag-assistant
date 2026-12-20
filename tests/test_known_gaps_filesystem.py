@@ -1,5 +1,7 @@
 """Strict specifications for filesystem and ingestion safety gaps."""
 
+import hashlib
+
 import pytest
 
 from src.core.chunk_store import ChunkStore
@@ -9,10 +11,19 @@ from src.ingestion.manifest import build_manifest
 
 
 def _manifest(path, rows):
-    # These examples use paths without CSV punctuation.
+    # Known pages get their actual hash so later invalid rows reach their own check.
+    data_root = path.parent / "data"
+    lines = ["source_path,department,sha256"]
+    for source, department in rows:
+        page = data_root / department / source
+        checksum = (
+            hashlib.sha256(page.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            if page.is_file()
+            else "0" * 64
+        )
+        lines.append(f"{source},{department},{checksum}")
     path.write_text(
-        "source_path,department,sha256\n"
-        + "".join(f"{source},{department},unused\n" for source, department in rows),
+        "\n".join(lines) + "\n",
         encoding="utf-8",
     )
 

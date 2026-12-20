@@ -1,4 +1,5 @@
 import csv
+import hashlib
 from pathlib import Path
 
 from src.core.chunk_store import ChunkStore
@@ -7,7 +8,7 @@ from src.ingestion.departments import department_for
 
 
 def ingest(manifest_path: Path, data_root: Path, store: ChunkStore) -> int:
-    """Chunk every page listed in the manifest into the store; return the chunk count."""
+    """Update listed pages and return the number of chunks stored on this run."""
     # newline="" is what the csv module expects, so line endings are handled by it.
     with manifest_path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -30,13 +31,23 @@ def ingest(manifest_path: Path, data_root: Path, store: ChunkStore) -> int:
         # Pages live at data/<department>/<source_path>. The source path is the handbook's
         # own path, so data/engineering/engineering/... is correct, not a doubled folder.
         # A listed page that is missing raises FileNotFoundError: never skip it silently.
-        # UTF-8 is explicit because Windows would otherwise decode with cp1252.
-        text = (data_root / department / source_path).read_text(encoding="utf-8")
-        chunks = chunk_document(source_path, department, text)
-        # A page with no searchable text has nothing to store, and the store rejects
-        # an empty replacement.
-        if not chunks:
+        # Read once so the bytes checked against the manifest are the bytes ingested.
+        page_bytes = (data_root / department / source_path).read_bytes()
+        # Manifest hashes normalize Windows line endings for portable comparisons.
+        actual_checksum = hashlib.sha256(page_bytes.replace(b"\r\n", b"\n")).hexdigest()
+        if actual_checksum != row["sha256"]:
+            raise ValueError(f"Manifest checksum mismatch for {source_path!r}")
+
+        # Match Path.read_text's UTF-8 and universal-newline decoding behavior.
+        text = page_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        if store.get_document_state(source_path) == (actual_checksum, department):
+            # Reuse chunks when content and its access department are unchanged.
             continue
-        store.replace_document(source_path, chunks)
+        chunks = chunk_document(source_path, department, text)
+        # An empty changed page must remove old searchable chunks instead of leaving stale text.
+        if not chunks:
+            store.delete_document(source_path)
+            continue
+        store.replace_document(source_path, chunks, checksum=actual_checksum)
         stored += len(chunks)
     return stored

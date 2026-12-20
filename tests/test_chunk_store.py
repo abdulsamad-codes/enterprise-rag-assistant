@@ -231,3 +231,54 @@ def test_replace_document_rejects_unknown_department(store):
         store.replace_document("finance/expenses.md", [unknown])
 
     assert store.count() == 0
+
+
+def test_document_state_is_saved_with_its_chunks(tmp_path):
+    path = str(tmp_path / "store.db")
+    chunk = Chunk("finance/a.md#000", "finance/a.md", "finance", "original")
+    store = ChunkStore(path)
+    try:
+        store.replace_document("finance/a.md", [chunk], checksum="abc")
+    finally:
+        store.close()
+
+    # Reopen to prove the fingerprint survives a process restart.
+    reopened = ChunkStore(path)
+    try:
+        assert reopened.get_document_state("finance/a.md") == ("abc", "finance")
+    finally:
+        reopened.close()
+
+
+def test_replacing_without_a_checksum_invalidates_old_document_state(store):
+    first = Chunk("a#000", "a", "finance", "original")
+    second = Chunk("a#000", "a", "people", "replacement")
+    store.replace_document("a", [first], checksum="old")
+    store.replace_document("a", [second])
+
+    # A legacy replacement must never make a later ingest skip stale content.
+    assert store.get_document_state("a") is None
+
+
+def test_deleting_a_document_removes_its_state(store):
+    chunk = Chunk("a#000", "a", "finance", "original")
+    store.replace_document("a", [chunk], checksum="abc")
+    store.delete_document("a")
+
+    assert store.get_document_state("a") is None
+
+
+def test_failed_replacement_preserves_document_state(store):
+    original = Chunk("a#000", "a", "finance", "original")
+    other = Chunk("b#000", "b", "people", "other")
+    store.replace_document("a", [original], checksum="old")
+    store.replace_document("b", [other], checksum="other")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        store.replace_document(
+            "a", [Chunk("b#000", "a", "finance", "collision")], checksum="new"
+        )
+
+    # The checksum must describe the chunks that survived the failed transaction.
+    assert store.get_document_state("a") == ("old", "finance")
+    assert store.get_chunks(frozenset({"finance"})) == [original]

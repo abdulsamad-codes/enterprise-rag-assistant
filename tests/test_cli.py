@@ -1,3 +1,4 @@
+import hashlib
 import io
 import subprocess
 import sys
@@ -158,9 +159,11 @@ def test_ingest_command_loads_the_manifest_into_the_database(tmp_path, monkeypat
     page = tmp_path / "data" / "people" / "people-group" / "leave.md"
     page.parent.mkdir(parents=True)
     page.write_text("Ask your manager for leave.\n", encoding="utf-8")
+    checksum = hashlib.sha256(page.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
-        "source_path,department,sha256\npeople-group/leave.md,people,unused\n",
+        "source_path,department,sha256\n"
+        f"people-group/leave.md,people,{checksum}\n",
         encoding="utf-8",
     )
     # Point the command at the tiny corpus so the test never touches the real data.
