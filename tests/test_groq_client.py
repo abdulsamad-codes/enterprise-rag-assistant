@@ -257,27 +257,22 @@ def test_the_client_caps_its_own_retries():
     assert factory.made[0]["max_retries"] == DEFAULT_MAX_RETRIES
 
 
-def test_the_default_worst_case_fits_the_latency_budget():
-    # The invariant, not the numbers: attempts times timeout must fit NFR-01's budget.
-    # Written this way so tuning either value stays free, while breaking their product
-    # fails. Asserting "timeout == 4.0" instead would fail on every harmless retune and
-    # pass on a retune that blows the budget, which is exactly backwards.
+def test_the_default_timeout_product_fits_the_budget_before_sdk_retry_delays():
+    # This checks only per-attempt timeouts; SDK backoff and Retry-After are additional.
+    # The benchmark measures their effect instead of treating this product as a deadline.
     attempts = DEFAULT_MAX_RETRIES + 1
 
     assert DEFAULT_TIMEOUT * attempts <= LATENCY_BUDGET
 
 
-def test_a_client_reports_the_worst_case_it_was_built_with():
-    # Read off the instance, not the module, so an override cannot quietly escape the
-    # budget: a caller who shortens the timeout but leaves the retries alone, or raises
-    # the retries, can see what the combination actually costs.
+def test_a_client_reports_its_timeout_product():
+    # Read off the instance so overrides are reflected; this excludes retry sleep.
     client = GroqClient(model="m", api_key=KEY, client_factory=fake_factory())
 
     assert client.worst_case_seconds == DEFAULT_TIMEOUT * (DEFAULT_MAX_RETRIES + 1)
-    assert client.worst_case_seconds <= LATENCY_BUDGET
 
 
-def test_an_override_changes_the_worst_case_it_reports():
+def test_an_override_changes_its_timeout_product():
     # An override is allowed rather than refused: the evaluation runner (roadmap item
     # 26) makes many calls where completeness matters and latency does not, and a hard
     # refusal would only be worked around. What it must not do is lie about the cost.
