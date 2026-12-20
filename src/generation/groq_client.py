@@ -17,11 +17,9 @@ LATENCY_BUDGET = 8.0
 # this to 2, which is three attempts, and we never set it.
 DEFAULT_MAX_RETRIES = 1
 
-# Seconds, per attempt. Chosen so that DEFAULT_MAX_RETRIES + 1 attempts fit inside
-# LATENCY_BUDGET. It spends the whole budget on the model call and leaves nothing for
-# retrieval, which is a guess, not a measurement: roadmap item 16 replaces it with a
-# measured figure. A guess visibly at the limit is preferable to one that looks
-# comfortable and is not.
+# Seconds, per attempt. The timeout product does not include SDK retry sleeps: Groq
+# 1.7.0 may honor Retry-After for up to 60 seconds, so these settings are not a hard
+# whole-request deadline. Keep them provisional until the live API benchmark has data.
 DEFAULT_TIMEOUT = 4.0
 
 
@@ -73,14 +71,14 @@ class GroqClient:
 
     @property
     def worst_case_seconds(self) -> float:
-        """How long one call may take, retries included.
+        """Timeout across attempts, excluding SDK retry delays.
 
         Read off the instance rather than the module constants, because an override is
         allowed: the evaluation runner (roadmap item 26) makes many calls where
         completeness matters and latency does not, and refusing one would only be worked
-        around with a subclass, putting the budget in two places. What this client must
-        not do is misreport the cost, so a caller who shortens the timeout while leaving
-        the retries alone can see what the combination actually comes to.
+        around with a subclass, putting the budget in two places. This product is not a
+        wall-clock upper bound: the SDK may sleep between attempts, including honoring
+        Retry-After, so the end-to-end benchmark must measure actual elapsed time.
         """
         # retries + 1, because max_retries counts the repeats, not the attempts.
         return self.timeout * (self.max_retries + 1)
