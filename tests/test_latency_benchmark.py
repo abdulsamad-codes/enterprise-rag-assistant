@@ -1,5 +1,9 @@
 import json
 
+from fastapi.testclient import TestClient
+from httpx import Response
+import pytest
+
 from src.api.app import create_app
 from src.api.auth import TokenAuth
 from src.generation.answer import Completion
@@ -142,6 +146,98 @@ def test_benchmark_counts_failed_requests_in_latency_and_failures(tmp_path):
     assert report["p95_ms"] is not None
     assert report["samples"][0]["status_code"] == 503
     assert report["llm_invocations"] == 1
+
+
+@pytest.mark.parametrize(
+    "malformed_body",
+    [
+        pytest.param(["private response contents"], id="array"),
+        pytest.param(None, id="null"),
+        pytest.param("private response contents", id="string"),
+        pytest.param(17, id="number"),
+        pytest.param({}, id="missing-found"),
+        pytest.param({"found": None}, id="null-found"),
+        pytest.param({"found": "private response contents"}, id="non-boolean-found"),
+        pytest.param(b"private response contents", id="invalid-json"),
+    ],
+)
+def test_malformed_ask_response_is_failed_and_later_samples_continue(
+    tmp_path, monkeypatch, malformed_body
+):
+    users = {"alice": ("test-password", "finance")}
+    auth = TokenAuth(secret=SECRET, users=users)
+    chunks = [
+        Chunk(
+            "finance/expenses.md#000",
+            "finance/expenses.md",
+            "finance",
+            "submit an expense reimbursement with receipts",
+        )
+    ]
+    calls = []
+
+    class FakeProvider:
+        def generate(self, _prompt):
+            calls.append("called")
+            return Completion(
+                json.dumps(
+                    {
+                        "answer": "Submit the expense with receipts.",
+                        "citations": ["finance/expenses.md#000"],
+                    }
+                ),
+                prompt_tokens=17,
+                completion_tokens=5,
+            )
+
+    class MalformedFirstAskClient(TestClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.ask_count = 0
+
+        def post(self, url, *args, **kwargs):
+            if url == "/ask":
+                self.ask_count += 1
+                if self.ask_count == 1:
+                    if isinstance(malformed_body, bytes):
+                        return Response(200, content=malformed_body)
+                    return Response(200, json=malformed_body)
+            return super().post(url, *args, **kwargs)
+
+    monkeypatch.setattr("eval.benchmark_latency.TestClient", MalformedFirstAskClient)
+    app = create_app(chunks=chunks, client_factory=FakeProvider, auth=auth)
+    cases = (
+        BenchmarkCase(
+            "finance-malformed",
+            "finance",
+            "How do I submit an expense reimbursement?",
+            True,
+        ),
+        BenchmarkCase(
+            "finance-valid-after-malformed",
+            "finance",
+            "How do I submit an expense reimbursement?",
+            True,
+        ),
+    )
+
+    report = run_benchmark(
+        app,
+        users,
+        cases,
+        query_log_path=tmp_path / "queries.jsonl",
+        provider_call_count=lambda: len(calls),
+    )
+
+    assert report["request_count"] == 2
+    assert report["measured_request_count"] == 2
+    assert report["failure_count"] == 1
+    assert report["failures"][0]["sample_id"] == "finance-malformed"
+    assert report["samples"][0]["found"] is None
+    assert report["samples"][0]["latency_ms"] is not None
+    assert report["samples"][1]["failure"] is None
+    assert report["samples"][1]["found"] is True
+    assert "private response contents" not in json.dumps(report)
 
 
 def test_missing_role_credentials_remain_visible_as_sample_failures(tmp_path):

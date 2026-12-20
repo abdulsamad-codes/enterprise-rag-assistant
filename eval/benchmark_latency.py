@@ -252,12 +252,19 @@ def run_benchmark(
                         failure = f"ask failed (HTTP {response.status_code})"
                     else:
                         try:
-                            found = response.json().get("found")
+                            body = response.json()
                         except (ValueError, TypeError):
                             failure = "ask returned invalid JSON"
-                        if failure is None and type(found) is not bool:
-                            failure = "ask response omitted a boolean found value"
-                        elif failure is None and found is not case.answerable:
+                        else:
+                            if not isinstance(body, dict):
+                                failure = "ask returned a non-object JSON response"
+                            else:
+                                candidate = body.get("found")
+                                if type(candidate) is bool:
+                                    found = candidate
+                                else:
+                                    failure = "ask response omitted a boolean found value"
+                        if failure is None and found is not case.answerable:
                             failure = "answerability did not match the benchmark case"
 
                     samples.append(
