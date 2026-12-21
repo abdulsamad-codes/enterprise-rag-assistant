@@ -53,7 +53,7 @@ signatures they change.
 | 17 | Write the `tests/test_known_gaps*.py` gaps into `docs/known-limits.md` | done (`9e3ed82`) | All 27 strict `xfail` records are now written up, with three undecided policies filed separately. Item 18 decided those. |
 | 18 | Decide the four gaps that encode undecided design | decided, not built | **All four raise.** A checksum mismatch, a symlink out of its department, an invalid `--db` file, and a malformed manifest header. One principle settles all four: this project fails closed, and each of them currently fails open or fails with an uncaught traceback. The counter-argument for the manifest header, that a zero-row manifest may be legitimately empty, loses because `ingest` returning `0` already says that. Implementing each removes its `xfail` marker. |
 | 19 | Collapse the duplicated path/department tests | later | The same rule is asserted in four files. |
-| 20 | `ChunkStore.delete_document` and per-document updates by checksum | part done (`bd0e8ae`) | `delete_document` landed in PR #44: an exact-match delete inside the same transaction `replace_document` uses, so a part-way failure rolls back. The checksum half is still open. A document can keep its content checksum while its *department* changes, which would preserve outdated permissions, so compare department alongside the checksum. |
+| 20 | `ChunkStore.delete_document` and per-document updates by checksum | done (this PR) | `delete_document` landed in PR #44. Ingestion verifies each page against its manifest checksum, skips pages whose checksum and department are unchanged, and atomically replaces changed pages. If changed content has no chunks, old chunks are deleted. |
 
 ## Phase 4: the rest of the build
 

@@ -20,6 +20,17 @@ class ChunkStore:
             )
             """
         )
+        # Keep ingestion fingerprints separate from chunks so a legacy store can be
+        # upgraded without inventing checksums for existing content.
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS documents (
+                document_id TEXT PRIMARY KEY,
+                checksum TEXT NOT NULL,
+                department TEXT NOT NULL
+            )
+            """
+        )
         # Commit the schema creation so the database is ready for later operations.
         self._connection.commit()
 
@@ -29,7 +40,17 @@ class ChunkStore:
         # SQLite always returns one count row for this query.
         return int(row[0])
 
-    def replace_document(self, document_id: str, chunks: list[Chunk]) -> None:
+    def get_document_state(self, document_id: str) -> tuple[str, str] | None:
+        # Missing metadata means the document must be processed again.
+        row = self._connection.execute(
+            "SELECT checksum, department FROM documents WHERE document_id = ?",
+            (document_id,),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def replace_document(
+        self, document_id: str, chunks: list[Chunk], *, checksum: str | None = None
+    ) -> None:
         # Prevent an accidental empty replacement from deleting a document's stored content.
         if not chunks:
             raise ValueError("Cannot replace a document with an empty chunk list")
@@ -56,6 +77,13 @@ class ChunkStore:
             raise ValueError(
                 "Unknown departments: " + ", ".join(unknown_departments)
             )
+
+        # A fingerprint must describe one department and a real checksum.
+        if checksum is not None:
+            if not isinstance(checksum, str) or not checksum:
+                raise ValueError("Checksum must be a non-empty string")
+            if len({chunk.department for chunk in chunks}) != 1:
+                raise ValueError("A fingerprint requires one document department")
 
         # Keep deletion and insertion atomic so a failed replacement preserves old chunks.
         with self._connection:
@@ -84,6 +112,15 @@ class ChunkStore:
                 """,
                 rows,
             )
+            # Clear stale metadata even when a caller replaces chunks without a checksum.
+            self._connection.execute(
+                "DELETE FROM documents WHERE document_id = ?", (document_id,)
+            )
+            if checksum is not None:
+                self._connection.execute(
+                    "INSERT INTO documents (document_id, checksum, department) VALUES (?, ?, ?)",
+                    (document_id, checksum, chunks[0].department),
+                )
 
     def delete_document(self, document_id: str) -> None:
         # Match replace_document's transaction so a failed deletion rolls back.
@@ -91,6 +128,10 @@ class ChunkStore:
             self._connection.execute(
                 "DELETE FROM chunks WHERE document_id = ?",
                 (document_id,),
+            )
+            # A deleted document must never be treated as unchanged on the next ingest.
+            self._connection.execute(
+                "DELETE FROM documents WHERE document_id = ?", (document_id,)
             )
 
     def get_chunks(self, departments: frozenset[str]) -> list[Chunk]:

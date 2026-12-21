@@ -1,19 +1,18 @@
 # Known Limits
 
-Gaps in the current code (as of iteration 1). Design-level limitations of version 1 are in [section 11 of the design](02-design.md#11-known-limitations-and-version-2-roadmap).
+Gaps that remain in the current code. Design-level limitations of version 1 are in [section 11 of the design](02-design.md#11-known-limitations-and-version-2-roadmap).
 
 ## Ingestion
 
 - A missing page stops `ingest` partway. Pages processed before it are already
   stored. Re-running after the page is added completes the load.
-- There is no `documents` table, `get_checksum` or `delete_document`, so every
-  run re-reads every page.
 - Ingestion leaves chunks searchable for pages removed from the manifest. Removed pages should no longer be searchable. Recorded by `tests/test_known_gaps.py::test_removed_manifest_document_is_no_longer_searchable`.
-- A page changed to front matter only leaves its old chunks searchable. Its old chunks should be removed. Recorded by `tests/test_known_gaps.py::test_page_changed_to_metadata_only_removes_old_chunks`.
 - Ingestion accepts duplicate manifest paths. It should reject them before storing chunks. Recorded by `tests/test_known_gaps.py::test_duplicate_manifest_paths_are_rejected_before_storage`.
-- Ingestion chunks unchanged pages again on every run. It should reuse stored chunks for unchanged pages. Recorded by `tests/test_known_gaps.py::test_unchanged_page_is_not_chunked_again`.
+- Ingestion follows symlinks outside the department directory. It should reject the page with `ValueError` before storage. Recorded by `tests/test_known_gaps_filesystem.py::test_page_symlink_cannot_read_outside_its_department`.
+- A malformed manifest header is accepted as an empty manifest. It should raise `ValueError` and preserve the existing store. Recorded by `tests/test_known_gaps_manifest_schema.py::test_malformed_manifest_is_rejected_without_changing_the_store`.
 - A missing manifest can leave a new empty database behind. The command should leave no new database when the manifest is missing. Recorded by `tests/test_known_gaps_ingest_artifacts.py::test_missing_manifest_does_not_leave_a_new_database`.
 - A missing data folder raises a Python error through the CLI. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps.py::test_missing_data_folder_produces_a_cli_error`.
+- An invalid database file raises an uncaught SQLite error. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps_cli_failures.py::test_invalid_database_returns_a_clean_error`.
 - A later invalid manifest row can leave earlier documents changed. Rejected ingestion should preserve previously stored documents. Recorded by `tests/test_known_gaps_filesystem.py::test_invalid_manifest_does_not_change_previously_stored_documents`.
 - Manifest building tries to read directories whose names end in `.md`. It should select files and ignore such directories. Recorded by `tests/test_known_gaps_filesystem.py::test_directories_with_markdown_suffix_are_not_read_as_pages`.
 
@@ -43,9 +42,3 @@ Gaps in the current code (as of iteration 1). Design-level limitations of versio
 ## Storage
 
 - A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
-
-## Unclear - needs Abdul
-
-- Ingestion does not verify the manifest's `sha256` column. The test expects a mismatch to raise `ValueError` before storage. The mismatch policy needs a decision. Recorded by `tests/test_known_gaps.py::test_changed_page_is_rejected_when_its_manifest_hash_does_not_match`.
-- Ingestion follows symlinks outside the department directory. The test expects `ValueError` before storage. The rejection policy needs a decision. Recorded by `tests/test_known_gaps_filesystem.py::test_page_symlink_cannot_read_outside_its_department`.
-- An invalid database file raises an uncaught SQLite error. The test expects a nonzero CLI code and an error on stderr. The error handling policy needs a decision. Recorded by `tests/test_known_gaps_cli_failures.py::test_invalid_database_returns_a_clean_error`.

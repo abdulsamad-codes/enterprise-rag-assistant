@@ -1,3 +1,4 @@
+import hashlib
 import io
 from pathlib import Path
 
@@ -13,7 +14,10 @@ def _write_corpus(root: Path, pages: list[tuple[str, str, str]]) -> tuple[Path, 
     data_root = root / "data"
     lines = ["source_path,department,sha256"]
     for source_path, department, text in pages:
-        lines.append(f"{source_path},{department},unused")
+        checksum = hashlib.sha256(
+            text.encode("utf-8").replace(b"\r\n", b"\n")
+        ).hexdigest()
+        lines.append(f"{source_path},{department},{checksum}")
         page = data_root / department / source_path
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text(text, encoding="utf-8")
@@ -62,7 +66,92 @@ def test_ingest_twice_replaces_instead_of_duplicating(tmp_path):
     first = ingest(manifest, data_root, store)
     second = ingest(manifest, data_root, store)
 
-    assert first == second == store.count() == 2
+    # The first run stores two chunks. The unchanged second run stores none.
+    assert first == store.count() == 2
+    assert second == 0
+
+
+def test_ingest_rejects_manifest_checksum_mismatch_without_replacing_chunks(tmp_path):
+    manifest, data_root = _write_corpus(tmp_path, PAGES[:1])
+    source_path = "engineering/oncall.md"
+    page = data_root / "engineering" / source_path
+    checksum = hashlib.sha256(page.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    manifest.write_text(
+        "source_path,department,sha256\n"
+        f"{source_path},engineering,{checksum}\n",
+        encoding="utf-8",
+    )
+    store = ChunkStore(":memory:")
+    try:
+        ingest(manifest, data_root, store)
+        original = store.get_chunks(frozenset({"engineering"}))
+
+        manifest.write_text(
+            "source_path,department,sha256\n"
+            "engineering/oncall.md,engineering," + "0" * 64 + "\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="checksum"):
+            ingest(manifest, data_root, store)
+
+        assert store.get_chunks(frozenset({"engineering"})) == original
+    finally:
+        store.close()
+
+
+def test_ingest_replaces_chunks_when_page_content_changes(tmp_path):
+    manifest, data_root = _write_corpus(tmp_path, PAGES[:1])
+    source_path = "engineering/oncall.md"
+    page = data_root / "engineering" / source_path
+    store = ChunkStore(":memory:")
+    try:
+        ingest(manifest, data_root, store)
+        page.write_text("The updated on-call policy is documented here.", encoding="utf-8")
+        checksum = hashlib.sha256(page.read_bytes()).hexdigest()
+        manifest.write_text(
+            "source_path,department,sha256\n"
+            f"{source_path},engineering,{checksum}\n",
+            encoding="utf-8",
+        )
+
+        stored = ingest(manifest, data_root, store)
+
+        chunks = store.get_chunks(frozenset({"engineering"}))
+        assert stored == len(chunks) == 1
+        assert "updated on-call policy" in chunks[0].text
+    finally:
+        store.close()
+
+
+def test_ingest_reprocesses_same_content_when_department_changes(tmp_path, monkeypatch):
+    manifest, data_root = _write_corpus(
+        tmp_path, [("finance/expenses.md", "finance", "Expense policy.")]
+    )
+    store = ChunkStore(":memory:")
+    try:
+        ingest(manifest, data_root, store)
+        content = "Expense policy."
+        new_page = data_root / "people" / "finance" / "expenses.md"
+        new_page.parent.mkdir(parents=True, exist_ok=True)
+        new_page.write_text(content, encoding="utf-8")
+        checksum = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        manifest.write_text(
+            "source_path,department,sha256\nfinance/expenses.md,people,"
+            f"{checksum}\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("src.ingestion.ingest.department_for", lambda _path: "people")
+
+        stored = ingest(manifest, data_root, store)
+
+        assert stored == 1
+        assert store.get_chunks(frozenset({"finance"})) == []
+        assert [chunk.department for chunk in store.get_chunks(frozenset({"people"}))] == [
+            "people"
+        ]
+    finally:
+        store.close()
 
 
 def test_ingest_skips_a_page_that_has_no_chunks(tmp_path):
