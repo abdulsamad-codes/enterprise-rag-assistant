@@ -65,21 +65,23 @@ def test_code_fence_stays_whole_when_it_contains_blank_lines():
     assert "\n\n".join(pieces) == text
 
 
-@pytest.mark.xfail(strict=True, reason="Ingestion leaves chunks for documents removed from the manifest")
 def test_removed_manifest_document_is_no_longer_searchable(tmp_path):
     data_root = tmp_path / "data"
     source = "finance/expenses.md"
     checksum = _write_page(data_root, "finance", source, "Expense policy")
     manifest = tmp_path / "manifest.csv"
-    _write_manifest(manifest, [(source, "finance", checksum)])
+    # A second page stays listed, because a manifest that lists nothing is refused.
+    kept = ("finance/travel.md", "finance", _write_page(data_root, "finance", "finance/travel.md", "Travel"))
+    _write_manifest(manifest, [(source, "finance", checksum), kept])
     store = ChunkStore(":memory:")
     try:
         ingest(manifest, data_root, store)
-        _write_manifest(manifest, [])
+        _write_manifest(manifest, [kept])
 
-        ingest(manifest, data_root, store)
+        ingest(manifest, data_root, store, max_removed_share=0.5)
 
-        assert store.get_chunks(frozenset({"finance"})) == []
+        remaining = store.get_chunks(frozenset({"finance"}))
+        assert [chunk.document_id for chunk in remaining] == ["finance/travel.md"]
     finally:
         store.close()
 

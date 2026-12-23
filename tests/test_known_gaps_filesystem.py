@@ -51,7 +51,6 @@ def test_page_symlink_cannot_read_outside_its_department(tmp_path):
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="A later invalid row leaves earlier documents changed")
 def test_invalid_manifest_does_not_change_previously_stored_documents(tmp_path):
     source = "finance/expenses.md"
     page = tmp_path / "data" / "finance" / source

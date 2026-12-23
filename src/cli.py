@@ -10,7 +10,7 @@ from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
 from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
-from src.ingestion.ingest import ingest
+from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
 from src.retrieval.bm25 import BM25Index
 
 # Paths are relative to the repo root, where these commands are run from.
@@ -46,14 +46,18 @@ def _ingest(args: argparse.Namespace) -> int:
         return _fail(f"{args.db} is not a readable database", 1)
 
     try:
-        count = ingest(MANIFEST_PATH, DATA_ROOT, store)
+        before = store.document_ids()
+        count = ingest(
+            MANIFEST_PATH, DATA_ROOT, store, max_removed_share=args.max_removed_share
+        )
+        removed = len(before - store.document_ids())
     except sqlite3.Error:
         # SQLite validates lazily, so a damaged file can open and fail on first write.
         return _fail(f"{args.db} is not a readable database", 1)
     except ValueError as error:
         # ingest() raises ValueError for a manifest it refuses: a missing header, a
-        # missing column, a row whose department disagrees with its path, or a checksum
-        # that does not match the bytes on disk. Each message is ours and names the row at
+        # missing column, no rows, a row whose department disagrees with its path, more
+        # removals than the limit, or a checksum that does not match the bytes on disk. Each message is ours and names the row at
         # fault, which is the whole diagnostic value of the command, so it is printed.
         return _fail(str(error), 1)
     except OSError:
@@ -65,6 +69,8 @@ def _ingest(args: argparse.Namespace) -> int:
         store.close()
 
     print(f"ingested {count} chunks into {args.db}")
+    if removed:
+        print(f"removed {removed} documents")
     return 0
 
 
@@ -164,6 +170,12 @@ def main(argv: list[str] | None = None, client_factory=_default_client_factory) 
 
     ingest_parser = commands.add_parser("ingest", help="load the manifest pages")
     ingest_parser.add_argument("--db", default=DEFAULT_DB)
+    ingest_parser.add_argument(
+        "--max-removed-share",
+        type=float,
+        default=DEFAULT_MAX_REMOVED_SHARE,
+        help="largest share of stored documents this run may remove, from 0 to 1 (default: %(default)s)",
+    )
     ingest_parser.set_defaults(handler=_ingest)
 
     ask_parser = commands.add_parser("ask", help="show the best matching chunks")
