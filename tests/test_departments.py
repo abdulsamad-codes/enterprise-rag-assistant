@@ -104,6 +104,40 @@ def test_invalid_or_excluded_paths_raise_value_error(invalid_path: str):
         department_for(invalid_path)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        # The strict rule is "people". The folder's own rule is "onboarding", which every role reads.
+        "people-group/general-onboarding/Tanewki-tips.md",
+        "people-group/general-onboarding/_INDEX.md",
+        # A different case earlier in the path must not hide the rule either.
+        "people-group/General-Onboarding/tanewki-tips.md",
+        "people-group/General-Onboarding/mr-buddies.md",
+        "People-Group/general-onboarding/mr-buddies.md",
+        "eta/corporate-it/end-user-services/Onboarding101/x.md",
+    ],
+)
+def test_a_rule_matched_only_by_ignoring_case_refuses_the_path(path: str):
+    """A near-miss on the strict rule must never fall back to a wider one."""
+    with pytest.raises(ValueError, match="case"):
+        department_for(path)
+
+
+@pytest.mark.parametrize(
+    "path, expected",
+    [
+        # Only the part a rule spells out is compared. Page names may use any case.
+        ("people-group/general-onboarding/Mr-Buddies.md", "onboarding"),
+        ("people-group/Time-Off/Policy.md", "people"),
+        ("engineering/README.md", "engineering"),
+        # Not the same folder, whatever the case, so the wider rule is the right one.
+        ("people-group/General-Onboardingx/x.md", "people"),
+    ],
+)
+def test_case_outside_the_matched_rule_does_not_matter(path: str, expected: str):
+    assert department_for(path) == expected
+
+
 def test_every_mapped_department_is_a_known_department():
     # Catch mapping typos before they produce labels the access policy does not recognize.
     mapped_departments = set(DEPARTMENT_MAPPINGS.values())
