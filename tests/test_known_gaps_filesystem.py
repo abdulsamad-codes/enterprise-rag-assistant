@@ -71,15 +71,13 @@ def test_invalid_manifest_does_not_change_previously_stored_documents(tmp_path):
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Manifest building tries to read directories ending in .md")
 def test_directories_with_markdown_suffix_are_not_read_as_pages(tmp_path):
     root = tmp_path / "handbook"
     page = root / "finance" / "folder.md" / "page.md"
     page.parent.mkdir(parents=True)
     page.write_text("Expense policy", encoding="utf-8")
 
-    selected = build_manifest(
-        root, tmp_path / "manifest.csv", targets={"finance": 1}, minimum_words=1
-    )
+    targets = {"finance": 1, "engineering": 0, "general": 0, "onboarding": 0, "people": 0}
+    selected = build_manifest(root, tmp_path / "manifest.csv", targets=targets, minimum_words=1)
 
     assert [candidate.source_path for candidate in selected] == ["finance/folder.md/page.md"]

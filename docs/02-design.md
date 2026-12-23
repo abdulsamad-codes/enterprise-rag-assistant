@@ -75,7 +75,7 @@ Ingestion may run while the API is serving (FR-15). The API checks the database 
 
 The service starts only when it is ready. Before it accepts traffic it checks the sign-in settings and the model key, and builds the index once. If a setting is wrong, or the database is missing, damaged or empty, it stops and names the setting, never its value.
 
-Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. To change the path rules, stop the service, change them, ingest, then start it again.
+Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. To change the path rules, follow the order in [Data Sources](data-sources.md#change-the-access-rules-later): stop the service, change the file, rebuild the manifest, ingest, start.
 
 Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settings.py`).
 
@@ -204,7 +204,7 @@ Every chunk carries:
 | checksum       | `a8f5f1...`               | Detects changed documents             |
 | text           | `...`                     | The content itself                    |
 
-**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
+**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25); without a file, the demo tables apply. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
 
 ## 6. API Design
 
@@ -340,6 +340,7 @@ docs/
 | FR-07         | Section 6                           |
 | FR-08, FR-09  | Section 7                           |
 | FR-10         | 4.6                                 |
+| FR-25         | 3.1 Ingestion, section 5            |
 | NFR-01        | Reranker cap and timeout, section 8 |
 | NFR-04        | Token count in the log              |
 | NFR-06        | Docker (Phase 4)                    |

@@ -105,7 +105,8 @@ def test_manifest_build_skips_excluded_paths_and_non_markdown_files(tmp_path):
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text("word " * 150, encoding="utf-8")
 
-    selected = build_manifest(root, tmp_path / "manifest.csv", targets={"finance": 1})
+    targets = {"finance": 1, "engineering": 0, "general": 0, "onboarding": 0, "people": 0}
+    selected = build_manifest(root, tmp_path / "manifest.csv", targets=targets)
 
     assert [page.source_path for page in selected] == ["finance/valid.md"]
 
@@ -113,8 +114,9 @@ def test_manifest_build_skips_excluded_paths_and_non_markdown_files(tmp_path):
 def test_manifest_build_does_not_write_when_quota_cannot_be_met(tmp_path):
     output = tmp_path / "manifest.csv"
 
-    with pytest.raises(ValueError):
-        build_manifest(tmp_path / "missing", output, targets={"finance": 1})
+    targets = {"finance": 1, "engineering": 0, "general": 0, "onboarding": 0, "people": 0}
+    with pytest.raises(ValueError, match="Not enough eligible pages"):
+        build_manifest(tmp_path / "missing", output, targets=targets)
 
     assert not output.exists()
 

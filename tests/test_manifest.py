@@ -233,7 +233,7 @@ def test_build_manifest_uses_mapped_eligible_pages(tmp_path):
     selected = build_manifest(
         source_root,
         output_path,
-        targets={"people": 1},
+        targets={"people": 1, "engineering": 0, "finance": 0, "general": 0, "onboarding": 0},
     )
 
     assert [candidate.source_path for candidate in selected] == ["people-group/page.md"]
