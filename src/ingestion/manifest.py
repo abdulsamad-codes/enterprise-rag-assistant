@@ -1,13 +1,15 @@
 import csv
 import hashlib
 import re
-from collections import deque
+import sys
+from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from itertools import islice
 from types import MappingProxyType
 
+from src.core.config import ACCESS_CONFIG, KNOWN_DEPARTMENTS
 from src.ingestion.departments import department_for
 
 
@@ -28,6 +30,10 @@ class PageCandidate:
     sha256: str
 
 
+# How many paths the report lists for each reason. The count is always complete.
+_PATHS_PER_REASON = 5
+
+# The demo's sample sizes. They never apply once a customer file is set.
 DEFAULT_SELECTION_TARGETS: Mapping[str, int] = MappingProxyType(
     {
         "engineering": 60,
@@ -144,25 +150,89 @@ def write_manifest(rows: Iterable[PageCandidate], output_path: Path) -> None:
         )
 
 
+def _check_targets(targets: Mapping[str, int]) -> None:
+    """Refuse quotas that leave a department out, because its pages would vanish unnoticed."""
+    missing = sorted(KNOWN_DEPARTMENTS - targets.keys())
+    unknown = sorted(targets.keys() - KNOWN_DEPARTMENTS)
+    if missing or unknown:
+        raise ValueError(
+            f"Quotas must name every department exactly. Missing: {missing}. Unknown: {unknown}."
+        )
+
+
+def _report(selected: int, skipped: Mapping[str, list[str]]) -> None:
+    """Print to stderr how many pages were left out, and why."""
+    left_out = sum(len(paths) for paths in skipped.values())
+    lines = [f"{selected} of {selected + left_out} pages selected, {left_out} skipped"]
+    for reason, paths in sorted(skipped.items()):
+        lines.append(f"  {len(paths)} skipped: {reason}")
+        # ascii() escapes control and text-reversing characters, so a file name cannot
+        # disguise itself or change the terminal.
+        lines.extend(f"      {ascii(path)}" for path in sorted(paths)[:_PATHS_PER_REASON])
+        if len(paths) > _PATHS_PER_REASON:
+            lines.append(f"      and {len(paths) - _PATHS_PER_REASON} more")
+    print("\n".join(lines), file=sys.stderr)
+
+
 def build_manifest(
     source_root: Path,
     output_path: Path,
-    targets: Mapping[str, int] = DEFAULT_SELECTION_TARGETS,
+    targets: Mapping[str, int] | None = None,
     minimum_words: int = 150,
 ) -> tuple[PageCandidate, ...]:
+    """Choose the pages to ingest, write the manifest and report every page left out.
+
+    Without targets, the demo takes its sample and a customer file takes every eligible page.
+    Any error leaves an existing manifest as it was.
+    """
+    if targets is None and ACCESS_CONFIG is None:
+        targets = DEFAULT_SELECTION_TARGETS
+    if targets is not None:
+        _check_targets(targets)
+
     candidates: list[PageCandidate] = []
-    for path in source_root.rglob("*.md"):
+    skipped: dict[str, list[str]] = {}
+    # Without case_sensitive=False, Linux would leave out "PAGE.MD" without a word.
+    for path in source_root.rglob("*.md", case_sensitive=False):
+        # Not "is_file()": that is also false for a broken link, which must stop the build.
+        if path.is_dir():
+            continue
         source_path = path.relative_to(source_root).as_posix()
         try:
             department = department_for(source_path)
-        except ValueError:
+        except ValueError as error:
+            # The message ends with the path. Without it, equal reasons can be counted together.
+            reason = str(error).removesuffix(f": {source_path!r}")
+            skipped.setdefault(reason, []).append(source_path)
             continue
 
         words = real_word_count(path.read_text(encoding="utf-8"))
         if words < minimum_words:
+            skipped.setdefault(f"Fewer than {minimum_words} words", []).append(source_path)
             continue
         candidates.append(PageCandidate(source_path, department, words, file_sha256(path)))
 
-    selected = select_pages(candidates, targets=targets, minimum_words=minimum_words)
+    if targets is None:
+        # Every eligible page: each department's quota is the number of pages it has.
+        targets = Counter(candidate.department for candidate in candidates)
+
+    try:
+        selected = select_pages(candidates, targets=targets, minimum_words=minimum_words)
+    except ValueError:
+        # The skipped pages usually explain why a quota cannot be met.
+        if candidates:
+            skipped["Eligible, but a quota could not be met"] = [page.source_path for page in candidates]
+        _report(0, skipped)
+        raise
+
+    chosen = {page.source_path for page in selected}
+    not_needed = [page.source_path for page in candidates if page.source_path not in chosen]
+    if not_needed:
+        skipped["Not needed for the department's quota"] = not_needed
+    _report(len(selected), skipped)
+
+    if not selected:
+        # Ingestion refuses an empty manifest, so do not replace a good one with it.
+        raise ValueError("No eligible pages were selected; the manifest was not written")
     write_manifest(selected, output_path)
     return selected

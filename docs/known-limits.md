@@ -13,7 +13,6 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - A missing manifest can leave a new empty database behind. The command should leave no new database when the manifest is missing. Recorded by `tests/test_known_gaps_ingest_artifacts.py::test_missing_manifest_does_not_leave_a_new_database`.
 - A missing data folder raises a Python error through the CLI. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps.py::test_missing_data_folder_produces_a_cli_error`.
 - An invalid database file raises an uncaught SQLite error. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps_cli_failures.py::test_invalid_database_returns_a_clean_error`.
-- Manifest building tries to read directories whose names end in `.md`. It should select files and ignore such directories. Recorded by `tests/test_known_gaps_filesystem.py::test_directories_with_markdown_suffix_are_not_read_as_pages`.
 
 ## Chunking
 
