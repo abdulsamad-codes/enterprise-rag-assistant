@@ -11,13 +11,14 @@ from src.api.app import create_app
 from src.api.auth import AUDIENCE, ISSUER, TokenAuth
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
+from tests.hashes import hashed
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 CHUNK = "general/a.md#000"
 
 
 def new_auth(password="test-password", role="new_hire"):
-    return TokenAuth(SECRET, {"alice": (password, role), "bob": ("test-password", "new_hire")})
+    return TokenAuth(SECRET, {"alice": (hashed(password), role), "bob": (hashed("test-password"), "new_hire")})
 
 
 def claims_of(token):
@@ -98,7 +99,7 @@ def test_a_live_token_without_an_expiry_is_rejected(auth):
 
 def test_an_expired_token_is_rejected_while_still_remembered():
     earlier = datetime.now(timezone.utc) - timedelta(minutes=31)
-    auth = TokenAuth(SECRET, {"alice": ("test-password", "new_hire")}, now=lambda: earlier)
+    auth = TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")}, now=lambda: earlier)
     token = auth.login("alice", "test-password")
     assert auth.live_tokens() == 1
 
@@ -158,7 +159,7 @@ def test_a_restart_ends_every_earlier_token(auth, change):
 
 def test_expired_tokens_are_forgotten():
     now = [datetime.now(timezone.utc)]
-    auth = TokenAuth(SECRET, {"alice": ("test-password", "new_hire")}, now=lambda: now[0])
+    auth = TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")}, now=lambda: now[0])
     for _ in range(5):
         auth.login("alice", "test-password")
     assert auth.live_tokens() == 5

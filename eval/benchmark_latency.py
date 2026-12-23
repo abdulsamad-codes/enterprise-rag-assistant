@@ -358,18 +358,20 @@ def _load_users() -> dict[str, tuple[str, str]]:
         configured = json.loads(os.environ["API_USERS_JSON"])
         if not isinstance(configured, dict):
             raise ValueError("user config must be an object")
+        # The service only holds hashes, so the benchmark needs the passwords separately.
+        passwords = json.loads(os.environ["BENCHMARK_PASSWORDS_JSON"])
         return {
-            username: (entry["password"], entry["role"])
+            username: (passwords[username], entry["role"])
             for username, entry in configured.items()
         }
     except (KeyError, TypeError, ValueError, AttributeError):
-        raise ValueError("API_USERS_JSON is missing or invalid") from None
+        raise ValueError("API_USERS_JSON or BENCHMARK_PASSWORDS_JSON is missing or invalid") from None
 
 
 def main() -> int:
     missing = [
         name
-        for name in ("GROQ_API_KEY", "API_TOKEN_SECRET", "API_USERS_JSON")
+        for name in ("GROQ_API_KEY", "API_TOKEN_SECRET", "API_USERS_JSON", "BENCHMARK_PASSWORDS_JSON")
         if not os.environ.get(name)
     ]
     database = Path(os.environ.get("CHUNK_DB_PATH", "data/chunks.db"))

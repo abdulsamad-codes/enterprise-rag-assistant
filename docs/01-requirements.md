@@ -201,7 +201,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-23 | `src/generation/answer.py` (`LLMClient`) | `tests/test_answer.py` | Partly met. The provider can be replaced, but only by changing code. |
 | FR-24 | `src/core/chunk_store.py` | `tests/test_chunk_store.py` | Partly met. Each document is replaced as a whole, but a failed run can leave a mix of old and new documents. |
 | FR-25 | `src/core/config.py`, `src/ingestion/departments.py` | `tests/test_config.py`, `tests/test_departments.py` | Not met. Both tables are fixed in code; the tests cover the demo values. |
-| NFR-08 | Nothing. | Nothing. | Not met. Passwords are configured and compared as plain text. |
+| NFR-08 | `src/api/passwords.py`, `src/api/auth.py`, `src/cli.py` (`hash-password`) | `tests/test_passwords.py` | Met. If the settings hold a plain password or a weaker hash, nobody can sign in until it is fixed. |
 | NFR-09 | Nothing. | Nothing. | Not met. |
 | NFR-10 | Nothing. | Nothing. | Not met. |
 | NFR-11 | `src/core/query_log.py` | Nothing. | Partly met. Logs rotate, but the retention period is fixed in code. |
@@ -217,4 +217,4 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 
 ### What the matrix shows
 
-Of the 45 requirements, 11 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07), 18 are partly met and 16 are not met. The State column says what each one is missing.
+Of the 45 requirements, 12 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07, NFR-08), 18 are partly met and 15 are not met. The State column says what each one is missing.
