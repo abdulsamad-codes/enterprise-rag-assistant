@@ -192,12 +192,18 @@ def build_manifest(
 
     candidates: list[PageCandidate] = []
     skipped: dict[str, list[str]] = {}
-    # Without case_sensitive=False, Linux would leave out "PAGE.MD" without a word.
-    for path in source_root.rglob("*.md", case_sensitive=False):
+    # Look at every file, not only Markdown, so that no file is left out without a word.
+    for path in source_root.rglob("*"):
         # Not "is_file()": that is also false for a broken link, which must stop the build.
         if path.is_dir():
             continue
         source_path = path.relative_to(source_root).as_posix()
+        # Compared in lower case, so "PAGE.MD" is a page on Linux as well as Windows.
+        if not path.name.lower().endswith(".md"):
+            # Escaped like the paths in the report, because the ending is printed too.
+            ending = ascii(path.suffix.lower())[1:-1] or "no ending"
+            skipped.setdefault(f"Not a Markdown file ({ending})", []).append(source_path)
+            continue
         try:
             department = department_for(source_path)
         except ValueError as error:
