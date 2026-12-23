@@ -22,7 +22,14 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - An oversized multiline paragraph is kept whole. It should split between lines when needed. Recorded by `tests/test_known_gaps.py::test_oversized_multiline_paragraph_splits_between_lines`.
 - Paragraph packing can split a fenced code block at a blank line. The block should stay together even when it exceeds the soft limit. Recorded by `tests/test_known_gaps.py::test_code_fence_stays_whole_when_it_contains_blank_lines`.
 - CRLF paragraph breaks are not recognized by the paragraph splitter. Windows paragraphs should respect the same word limit as Unix paragraphs. Recorded by `tests/test_known_gaps_chunking_newlines.py::test_windows_paragraphs_respect_the_word_limit`.
-- Chunk titles are not searchable: BM25 indexes only the chunk text, not the `title` field.
+
+## Search
+
+Search compares words by a shortened form, so "policies" finds "policy". The rules are in `word_form` in `src/retrieval/tokenizer.py`. They work on spelling, not meaning, which leaves these limits.
+
+- Some unrelated words share a form, so a question about one also finds the other. Found in the handbook pages: new/news, past/paste, main/Maine, state/stats, unit/united, plan/plane, human/humane, moral/morale, rational/rationale, suit/suite, strip/stripe, them/theme, globe/glob and income/incoming. Some French words are joined too, such as intern/interne and fair/faire.
+- Some related words do not match each other: "use", "using" and "used" are three different words to search, as are "control" and "controlled", and "box" and "boxes".
+- A page title is searched together with every chunk of its page, but other front matter fields, such as `description:`, are not searchable.
 
 ## Generation
 

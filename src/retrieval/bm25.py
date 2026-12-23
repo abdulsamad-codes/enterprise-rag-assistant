@@ -6,14 +6,23 @@ from collections import Counter
 
 from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
-from src.retrieval.tokenizer import tokenize
+from src.retrieval.tokenizer import tokenize, word_form
 
 
 def _query_terms(query: str) -> list[str]:
-    # Each distinct term counts once, so repeating a word in the question does not inflate
-    # the score. Sorted because adding the same decimals in another order can change the
-    # last digit, and a set's order differs between runs: near-ties could swap places.
-    return sorted(set(tokenize(query)))
+    # Each distinct term counts once, so repeating a word in the question, or using two
+    # forms of it, does not inflate the score. Sorted because adding the same decimals in
+    # another order can change the last digit, and a set's order differs between runs:
+    # near-ties could swap places.
+    return sorted({word_form(word) for word in tokenize(query)})
+
+
+class _Forms(dict):
+    """word -> its form, worked out the first time the word is looked up."""
+
+    def __missing__(self, word: str) -> str:
+        form = self[word] = word_form(word)
+        return form
 
 
 class BM25Index:
@@ -30,6 +39,11 @@ class BM25Index:
         # term -> (positions of the chunks containing it, how often it occurs in each).
         # Arrays hold plain numbers, a fraction of the memory of a list of Python objects.
         counts: dict[str, tuple[array, array]] = {}
+        # A corpus repeats few words very often, and all chunks of a page share its title, so
+        # each is worked out once. Both are dropped after the build: kept, they would grow
+        # with every new word asked and be shared between threads.
+        forms = _Forms()
+        titles: dict[str, list[str]] = {"": []}
 
         for position, chunk in enumerate(chunks):
             # A repeated ID would overwrite another chunk's statistics without any error.
@@ -38,7 +52,12 @@ class BM25Index:
             self._positions[chunk.chunk_id] = position
             self._chunk_ids.append(chunk.chunk_id)
             self._departments.append(chunk.department)
-            tokens = tokenize(chunk.text)
+            # The title is searched as if it were the first line of every chunk of its page,
+            # because a chunk often leaves out the subject that its title names.
+            title = chunk.title or ""
+            if title not in titles:
+                titles[title] = [forms[word] for word in tokenize(title)]
+            tokens = titles[title] + [forms[word] for word in tokenize(chunk.text)]
             lengths.append(len(tokens))
             for term, tf in Counter(tokens).items():
                 if term not in counts:

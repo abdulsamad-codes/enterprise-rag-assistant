@@ -16,23 +16,32 @@ from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
 from src.retrieval import bm25
 from src.retrieval.bm25 import BM25Index
-from src.retrieval.tokenizer import tokenize
+from src.retrieval.tokenizer import tokenize, word_form
 
 DEPARTMENTS = sorted(KNOWN_DEPARTMENTS)
+
+
+def _terms(text):
+    return [word_form(word) for word in tokenize(text)]
+
+
+def _chunk_terms(chunk):
+    return _terms(chunk.title or "") + _terms(chunk.text)
 
 
 class ReferenceIndex:
     """The original method: score every chunk in full, mask, sort, then cut.
 
-    Kept slow and obvious on purpose. It differs from the original in one way: terms are
-    added in sorted order. The original looped over a set, whose order changes between
-    runs, so its last digits did too.
+    Kept slow and obvious on purpose. It differs from the original in two ways. Terms are
+    added in sorted order: the original looped over a set, whose order changes between
+    runs, so its last digits did too. And it follows the newer rules: the page title is
+    searched with the text, and words are compared by their form.
     """
 
     def __init__(self, chunks, k1=1.5, b=0.75):
         self.k1, self.b = k1, b
-        self.counts = {c.chunk_id: Counter(tokenize(c.text)) for c in chunks}
-        self.lengths = {c.chunk_id: len(tokenize(c.text)) for c in chunks}
+        self.counts = {c.chunk_id: Counter(_chunk_terms(c)) for c in chunks}
+        self.lengths = {c.chunk_id: len(_chunk_terms(c)) for c in chunks}
         self.departments = {c.chunk_id: c.department for c in chunks}
         self.n = len(chunks)
         self.avg_len = sum(self.lengths.values()) / self.n if self.n else 0.0
@@ -42,7 +51,7 @@ class ReferenceIndex:
         counts = self.counts[chunk_id]
         ratio = self.lengths[chunk_id] / self.avg_len if self.avg_len else 0.0
         total = 0.0
-        for term in sorted(set(tokenize(query))):
+        for term in sorted(set(_terms(query))):
             tf = counts[term]
             if tf == 0:
                 continue
@@ -63,10 +72,16 @@ class ReferenceIndex:
         return allowed[:k]
 
 
+# Real words with endings, so forms are joined, and two codes that must stay as they are.
+INFLECTED = "plan plans planning policy policies police approved approves sox 401k".split()
+
+
 def _corpus(rng: random.Random) -> list[Chunk]:
     # Few words and short chunks, so equal scores are common. Some chunks are empty, and
     # some repeat another chunk's text exactly.
     words = [f"w{number}" for number in range(rng.choice([2, 5, 30]))]
+    words += rng.sample(INFLECTED, rng.choice([0, 3, len(INFLECTED)]))
+    titles = [None, "", "Planning Policies", " ".join(rng.choices(words, k=3))]
     texts: list[str] = []
     for _ in range(rng.randint(1, 60)):
         if texts and rng.random() < 0.3:
@@ -76,14 +91,23 @@ def _corpus(rng: random.Random) -> list[Chunk]:
     # Shuffled numbers, so loading order and ID order differ.
     numbers = rng.sample(range(1000), len(texts))
     return [
-        Chunk(f"page.md#{number:03d}", "page.md", rng.choice(DEPARTMENTS), text)
+        Chunk(
+            f"page.md#{number:03d}",
+            "page.md",
+            rng.choice(DEPARTMENTS),
+            text,
+            rng.choice(titles),
+        )
         for number, text in zip(numbers, texts)
     ]
 
 
 def _question(rng: random.Random) -> str:
     # w30 to w34 are in no chunk. Repeats, capitals and punctuation are all included.
-    words = [f"w{rng.randrange(35)}" for _ in range(rng.randint(0, 15))]
+    words = [
+        rng.choice(INFLECTED) if rng.random() < 0.3 else f"w{rng.randrange(35)}"
+        for _ in range(rng.randint(0, 15))
+    ]
     return " ".join(rng.choice([word, word.upper(), f"{word}?"]) for word in words)
 
 
