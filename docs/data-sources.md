@@ -1,5 +1,7 @@
 # Data Sources
 
+The sections from "GitLab Handbook" to "Reproduce" describe the demo. A customer's own documents are covered in [Using a customer's documents](#using-a-customers-documents).
+
 ## GitLab Handbook
 
 - Source: https://gitlab.com/gitlab-com/content-sites/handbook
@@ -50,7 +52,7 @@
 
 ## Path rules
 
-Paths must be relative and use forward slashes. Each segment permits only ASCII letters, digits, `.`, `_`, and `-`; empty segments, `.` and `..`, and segments ending in a dot or space are refused. Mapping is case-sensitive; excluded prefixes are checked case-insensitively.
+Paths must be relative and use forward slashes. Each segment permits only ASCII letters, digits, `.`, `_`, and `-`; empty segments, `.` and `..`, and segments ending in a dot or space are refused. Excluded prefixes are checked case-insensitively. The most specific mapping row is found the same way, but a path that differs from that row in upper or lower case is refused. It never falls back to a wider row.
 
 ## Excluded paths
 
@@ -67,3 +69,34 @@ These are refused even though their parent folder is mapped.
 2. `git -C handbook-source fetch --depth 1 origin 2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb` then `git -C handbook-source checkout FETCH_HEAD` (needed only if the clone has moved on)
 3. From the assistant project root, regenerate the manifest with `.\.venv\Scripts\python.exe -c "from pathlib import Path; from src.ingestion.manifest import build_manifest; build_manifest(Path('../handbook-source/content/handbook'), Path('docs/data-manifest.csv'))"`.
 4. Copy each manifest page unmodified into `data/<department>/<source_path>`, then run `pytest -q` to verify the copied dataset.
+
+## Using a customer's documents
+
+### Set the access rules
+
+1. Copy `config/access.example.toml` and change the departments, roles, path rules and excluded paths. The comments in the file explain each part.
+2. Set `ACCESS_CONFIG_PATH` to the copy, both for the commands below and for the service.
+
+The file replaces the demo tables completely. A mistake in it stops the program; the demo tables are never used instead.
+
+### Build the manifest
+
+Run the command from step 3 of [Reproduce](#reproduce) with the customer's folder in place of the handbook. It writes `docs/data-manifest.csv`, the file that ingestion reads.
+
+- Every page with at least 150 words is taken. The demo targets do not apply.
+- To take fewer pages, pass `targets` to `build_manifest`. It must name every department exactly; use `0` for a department you do not want.
+- The command prints how many pages were skipped and why, with up to five paths for each reason. Check this list: nobody can ask about a skipped page.
+- If something is wrong, the command stops and leaves the old manifest as it was.
+
+### Change the access rules later
+
+A page keeps the department it was ingested with, so a changed file alone does not move stored pages. Follow this order:
+
+1. Stop the service.
+2. Change the access file.
+3. Rebuild the manifest and read the list of skipped pages.
+4. Copy each manifest page into `data/<department>/<source_path>`, because the department is part of the folder.
+5. Ingest: `.\.venv\Scripts\python.exe -m src.cli ingest`.
+6. Start the service.
+
+What the service does when stored pages and rules disagree is described in [section 3.1 of the design](02-design.md#31-ingestion-run-from-the-command-line).

@@ -13,7 +13,6 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - A missing manifest can leave a new empty database behind. The command should leave no new database when the manifest is missing. Recorded by `tests/test_known_gaps_ingest_artifacts.py::test_missing_manifest_does_not_leave_a_new_database`.
 - A missing data folder raises a Python error through the CLI. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps.py::test_missing_data_folder_produces_a_cli_error`.
 - An invalid database file raises an uncaught SQLite error. The command should return a nonzero code and write a useful error to stderr. Recorded by `tests/test_known_gaps_cli_failures.py::test_invalid_database_returns_a_clean_error`.
-- Manifest building tries to read directories whose names end in `.md`. It should select files and ignore such directories. Recorded by `tests/test_known_gaps_filesystem.py::test_directories_with_markdown_suffix_are_not_read_as_pages`.
 
 ## Chunking
 
@@ -64,6 +63,12 @@ These are not recorded by any test. They were found by review, so there is no ru
 - `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.
 - A concurrent writer can make `/health/ready` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. Traffic may pause for a moment. A supervisor must use `/health/live` to decide on restarts, which this does not affect.
+
+## Build and supply chain
+
+Found by review; no test records it.
+
+- The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage
 

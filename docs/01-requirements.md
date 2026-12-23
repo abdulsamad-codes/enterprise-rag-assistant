@@ -200,7 +200,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-22 | Nothing. | Nothing. | Not met. Roadmap item 27. |
 | FR-23 | `src/generation/answer.py` (`LLMClient`) | `tests/test_answer.py` | Partly met. The provider can be replaced, but only by changing code. |
 | FR-24 | `src/core/chunk_store.py` | `tests/test_chunk_store.py` | Partly met. Each document is replaced as a whole, but a failed run can leave a mix of old and new documents. |
-| FR-25 | `src/core/config.py`, `src/ingestion/departments.py` | `tests/test_config.py`, `tests/test_departments.py` | Not met. Both tables are fixed in code; the tests cover the demo values. |
+| FR-25 | `src/core/config.py` (`load_access_config`), `src/ingestion/departments.py`, `src/ingestion/manifest.py`, `config/access.example.toml` | `tests/test_access_config.py`, `tests/test_departments.py`, `tests/test_customer_manifest.py`, `tests/test_startup.py`, `tests/test_stored_labels.py` | Met. The file named by `ACCESS_CONFIG_PATH` replaces the demo tables, and a wrong file stops the service. |
 | NFR-08 | `src/api/passwords.py`, `src/api/auth.py`, `src/cli.py` (`hash-password`) | `tests/test_passwords.py` | Met. If the settings hold a plain password or a weaker hash, nobody can sign in until it is fixed. |
 | NFR-09 | Nothing. | Nothing. | Not met. |
 | NFR-10 | Nothing. | Nothing. | Not met. |
@@ -211,10 +211,10 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_startup.py`, `tests/test_stored_labels.py`, `tests/test_live_index.py` | Partly met. The index is built before traffic is accepted, and missing or invalid configuration stops startup. The 30 second limit at 40,000 chunks has not been measured on server hardware. |
 | NFR-16 | Nothing. | Nothing. | Not met. |
 | NFR-17 | Nothing. | Nothing. | Not met. |
-| NFR-18 | `requirements.txt`, `.github/workflows/secrets.yml` | The workflow itself | Partly met. Versions are pinned and secrets are scanned. Hash checking, pinned actions and vulnerability scanning are missing. |
+| NFR-18 | `requirements.txt`, `requirements-audit.txt`, `.github/workflows/`, `docs/05-dependencies.md` | `tests/test_supply_chain.py`, `.github/workflows/audit.yml` | Met. Actions are pinned to full commit hashes, CI installs packages only when their hashes match, and `pip-audit` fails the build on a known vulnerable package. It blocks a merge only once `pip-audit` is a required check on `main`. The program that the Gitleaks action downloads is not hash-checked; see `docs/known-limits.md`. |
 | NFR-19 | Nothing. | Nothing. | Not met. |
 | NFR-20 | Nothing. | Nothing. | Not met. Roadmap item 27. |
 
 ### What the matrix shows
 
-Of the 45 requirements, 12 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07, NFR-08), 20 are partly met and 13 are not met. The State column says what each one is missing.
+Of the 45 requirements, 14 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, FR-25, NFR-07, NFR-08, NFR-18), 19 are partly met and 12 are not met. The State column says what each one is missing.
