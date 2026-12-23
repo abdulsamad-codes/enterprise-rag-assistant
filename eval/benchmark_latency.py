@@ -371,7 +371,10 @@ def _load_users() -> dict[str, tuple[str, str]]:
 def main() -> int:
     missing = [
         name
-        for name in ("GROQ_API_KEY", "API_TOKEN_SECRET", "API_USERS_JSON", "BENCHMARK_PASSWORDS_JSON")
+        for name in (
+            "GROQ_API_KEY", "API_TOKEN_SECRET", "API_LOCAL_ACCOUNTS", "API_USERS_JSON",
+            "BENCHMARK_PASSWORDS_JSON",
+        )
         if not os.environ.get(name)
     ]
     database = Path(os.environ.get("CHUNK_DB_PATH", "data/chunks.db"))

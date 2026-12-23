@@ -93,6 +93,7 @@ def test_an_error_does_not_repeat_the_stored_value():
 
 def test_users_are_configured_with_a_hash(monkeypatch):
     monkeypatch.setenv("API_TOKEN_SECRET", SECRET)
+    monkeypatch.setenv("API_LOCAL_ACCOUNTS", "1")
     entry = {"password_hash": hashed("test-password"), "role": "finance"}
     monkeypatch.setenv("API_USERS_JSON", json.dumps({"alice": entry}))
 
@@ -102,6 +103,7 @@ def test_users_are_configured_with_a_hash(monkeypatch):
 @pytest.mark.parametrize("keep_hash", [True, False])
 def test_a_plain_password_in_the_settings_is_refused(monkeypatch, keep_hash):
     monkeypatch.setenv("API_TOKEN_SECRET", SECRET)
+    monkeypatch.setenv("API_LOCAL_ACCOUNTS", "1")
     entry = {"password": "test-password", "role": "finance"}
     if keep_hash:
         entry["password_hash"] = hashed("test-password")

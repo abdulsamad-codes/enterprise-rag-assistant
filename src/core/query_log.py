@@ -118,13 +118,21 @@ class QueryLogger:
             return None
         return "".join(char if char.isprintable() else "_" for char in value)[:64]
 
-    def record_sign_in(self, *, user: str | None, status: str, request_id: str) -> None:
-        """Record an attempt to sign in. An unknown name is passed as None, never as typed."""
+    def record_sign_in(
+        self, *, user: str | None, status: str, request_id: str, method: str = "local",
+        reason: str | None = None,
+    ) -> None:
+        """Record an attempt to sign in. An unknown name is passed as None, never as typed.
+
+        The reason is one of our own codes, never text from the request or the provider.
+        """
         self._add({
             "event": "sign_in",
             "request_id": request_id,
             "user": self._safe(user),
             "status": status,
+            "method": method,
+            "reason": reason,
         })
 
     def record_sign_out(self, *, user: str, request_id: str) -> None:
