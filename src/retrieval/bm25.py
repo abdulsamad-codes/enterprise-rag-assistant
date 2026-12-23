@@ -1,4 +1,7 @@
+import heapq
 import math
+from array import array
+from bisect import bisect_left
 from collections import Counter
 
 from src.core.config import KNOWN_DEPARTMENTS
@@ -6,57 +9,82 @@ from src.ingestion.chunking import Chunk
 from src.retrieval.tokenizer import tokenize
 
 
+def _query_terms(query: str) -> list[str]:
+    # Each distinct term counts once, so repeating a word in the question does not inflate
+    # the score. Sorted because adding the same decimals in another order can change the
+    # last digit, and a set's order differs between runs: near-ties could swap places.
+    return sorted(set(tokenize(query)))
+
+
 class BM25Index:
+    """Keyword search over all chunks. Never modified once built, so threads can share it."""
+
     def __init__(self, chunks: list[Chunk], k1: float = 1.5, b: float = 0.75) -> None:
         # k1 caps how much repeated terms help; b sets how strongly long chunks are penalized.
-        self._k1 = k1
-        self._b = b
-        # Per-chunk term counts and lengths, keyed by chunk_id, tokenized once at build time.
-        self._term_counts: dict[str, Counter[str]] = {}
-        self._lengths: dict[str, int] = {}
-        self._departments: dict[str, str] = {}
+        # A chunk is known by its position in these lists, which is smaller than its ID.
+        self._chunk_ids: list[str] = []
+        self._positions: dict[str, int] = {}
+        # Kept for the department mask applied after scoring (design rule 5).
+        self._departments: list[str] = []
+        lengths: list[int] = []
+        # term -> (positions of the chunks containing it, how often it occurs in each).
+        # Arrays hold plain numbers, a fraction of the memory of a list of Python objects.
+        counts: dict[str, tuple[array, array]] = {}
 
-        for chunk in chunks:
+        for position, chunk in enumerate(chunks):
             # A repeated ID would overwrite another chunk's statistics without any error.
-            if chunk.chunk_id in self._term_counts:
+            if chunk.chunk_id in self._positions:
                 raise ValueError(f"Duplicate chunk_id: {chunk.chunk_id!r}")
+            self._positions[chunk.chunk_id] = position
+            self._chunk_ids.append(chunk.chunk_id)
+            self._departments.append(chunk.department)
             tokens = tokenize(chunk.text)
-            self._term_counts[chunk.chunk_id] = Counter(tokens)
-            self._lengths[chunk.chunk_id] = len(tokens)
-            # Kept for the department mask applied after scoring (design rule 5).
-            self._departments[chunk.chunk_id] = chunk.department
+            lengths.append(len(tokens))
+            for term, tf in Counter(tokens).items():
+                if term not in counts:
+                    counts[term] = (array("I"), array("I"))
+                positions, frequencies = counts[term]
+                positions.append(position)
+                frequencies.append(tf)
 
         # Corpus statistics come from ALL chunks, never from one role's subset, so a
         # chunk's score does not depend on who is asking.
-        self._n = len(self._term_counts)
-        self._avg_len = sum(self._lengths.values()) / self._n if self._n else 0.0
-        # Document frequency: in how many chunks each term appears at least once.
-        self._df: Counter[str] = Counter()
-        for counts in self._term_counts.values():
-            self._df.update(counts.keys())
+        n = len(lengths)
+        avg_len = sum(lengths) / n if n else 0.0
+        # Length normalization: the same count weighs less in a longer chunk. The guard is
+        # for a corpus of only empty chunks, where avg_len is zero.
+        norms = [
+            k1 * (1 - b + b * (length / avg_len if avg_len else 0.0)) for length in lengths
+        ]
 
-    def _idf(self, term: str) -> float:
-        df = self._df[term]
-        # The "1 +" keeps IDF positive even for a term found in most chunks.
-        return math.log(1 + (self._n - df + 0.5) / (df + 0.5))
+        # term -> (chunk positions in ascending order, what the term adds to each score).
+        # Nothing here depends on the question, so it is worked out once, at build time.
+        self._postings: dict[str, tuple[array, array]] = {}
+        for term, (positions, frequencies) in counts.items():
+            df = len(positions)
+            # The "1 +" keeps IDF positive even for a term found in most chunks.
+            idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+            weights = array(
+                "d",
+                (
+                    idf * tf * (k1 + 1) / (tf + norms[position])
+                    for position, tf in zip(positions, frequencies)
+                ),
+            )
+            self._postings[term] = (positions, weights)
 
     def score(self, query: str, chunk_id: str) -> float:
         # Unknown IDs raise KeyError here instead of quietly scoring as zero.
-        counts = self._term_counts[chunk_id]
-        length = self._lengths[chunk_id]
-        # Guard against a corpus of only empty chunks, where avg_len is zero.
-        length_ratio = length / self._avg_len if self._avg_len else 0.0
-
+        position = self._positions[chunk_id]
         total = 0.0
-        # Each distinct query term counts once, so repeating a word in the question
-        # does not inflate the score.
-        for term in set(tokenize(query)):
-            tf = counts[term]
-            if tf == 0:
+        for term in _query_terms(query):
+            if term not in self._postings:
                 continue
-            # Length normalization: the same count weighs less in a longer chunk.
-            denominator = tf + self._k1 * (1 - self._b + self._b * length_ratio)
-            total += self._idf(term) * tf * (self._k1 + 1) / denominator
+            positions, weights = self._postings[term]
+            # Positions are ascending, so the chunk is found without reading the whole list.
+            found = bisect_left(positions, position)
+            if found < len(positions) and positions[found] == position:
+                total += weights[found]
         return total
 
     def search(
@@ -72,18 +100,23 @@ class BM25Index:
         if unknown_departments:
             raise ValueError("Unknown departments: " + ", ".join(unknown_departments))
 
-        # Design rule 5: score every chunk first ...
-        scored = [
-            (chunk_id, self.score(query, chunk_id)) for chunk_id in self._term_counts
-        ]
-        # ... THEN mask departments the caller may not see. Zero scores are dropped
-        # because a chunk with no query term is not a match. An empty set allows nothing.
+        # Design rule 5: score every matching chunk first, whatever its department. A chunk
+        # with no query term is never reached and keeps the zero it starts with ...
+        totals = [0.0] * len(self._chunk_ids)
+        for term in _query_terms(query):
+            if term not in self._postings:
+                continue
+            for position, weight in zip(*self._postings[term]):
+                totals[position] += weight
+        # ... THEN mask departments the caller may not see. Zero scores are dropped because
+        # they are not matches. An empty set allows nothing.
+        # The score is negated so that the smallest pair is the best result, with chunk_id
+        # breaking ties so results never depend on load order.
         allowed = [
-            (chunk_id, score)
-            for chunk_id, score in scored
-            if self._departments[chunk_id] in departments and score > 0
+            (-score, self._chunk_ids[position])
+            for position, score in enumerate(totals)
+            if score > 0 and self._departments[position] in departments
         ]
-        # Best score first; chunk_id breaks ties so results never depend on load order.
-        allowed.sort(key=lambda result: (-result[1], result[0]))
         # The top-k cut comes last, so hidden chunks cannot use up any of the k places.
-        return allowed[:k]
+        # nsmallest gives the same result as sorting everything and keeping the first k.
+        return [(chunk_id, -score) for score, chunk_id in heapq.nsmallest(k, allowed)]
