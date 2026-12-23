@@ -1,0 +1,1104 @@
+"""Measure page retrieval, access leaks and answer quality (FR-09, NFR-02, NFR-03, NFR-19).
+
+Run from the repository root. The first command builds a database and needs no key:
+
+    python -m eval.run_evaluation --data-root PATH_TO_DATA
+    python -m eval.run_evaluation --use-model
+
+Without --use-model nothing leaves this machine. Exit codes: 0 means no leak, 1 means at
+least one leak, 2 means the run could not be completed: a fault, or a model that did not
+reply in time to every question. Run the same command again to ask only what is missing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import shutil
+import sqlite3
+import sys
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from src.core.chunk_store import ChunkStore
+from src.core.config import allowed_departments
+from src.generation.answer import Completion, answer_question
+from src.generation.citations import Answer, NOT_FOUND
+from src.generation.groq_client import (
+    DEFAULT_MODEL,
+    LATENCY_BUDGET,
+    GroqClient,
+    ProviderError,
+    ProviderTimeout,
+)
+from src.generation.prompt import DOCUMENTS_END, DOCUMENTS_START, build_prompt
+from src.ingestion.chunking import Chunk, chunk_document
+from src.ingestion.departments import department_for
+from src.ingestion.ingest import ingest
+from src.retrieval.bm25 import BM25Index
+from src.retrieval.live_index import IndexUnavailable, LiveIndex
+from src.retrieval.tokenizer import tokenize
+
+QUESTIONS_PATH = Path(__file__).with_name("questions.csv")
+HOSTILE_PATH = Path(__file__).with_name("hostile_set.json")
+MANIFEST_PATH = Path("docs/data-manifest.csv")
+
+# What the service passes to search. A test compares the two.
+TOP_K = 3
+
+# A second copy of the access table in requirements section 3, on purpose. A checker that
+# asked src/core/config.py who may see what would agree with any mistake made there.
+ACCESS_POLICY = {
+    "new_hire": frozenset({"onboarding", "general"}),
+    "hr": frozenset({"people", "onboarding", "general"}),
+    "finance": frozenset({"finance", "onboarding", "general"}),
+    "engineer": frozenset({"engineering", "onboarding", "general"}),
+}
+
+CATEGORIES = ("factual", "multi_section", "access_control", "not_in_documents")
+QUESTION_COLUMNS = (
+    "id",
+    "category",
+    "role",
+    "allowed_role",
+    "question",
+    "expected_answer",
+    "key_facts",
+    "absent_terms",
+    "source_doc",
+    "should_refuse",
+)
+# Separates several values in one cell. Not "|", which occurs in the tables quoted there.
+SEPARATOR = ";;"
+
+# Not the model that answers, because a model is a weak judge of its own work.
+DEFAULT_JUDGE = "qwen/qwen3.8-27b"
+
+# Seconds between attempts after a rate limit or an outage. Together longer than a minute,
+# because the provider counts requests and tokens per minute.
+RETRY_DELAYS = (5, 10, 20, 40)
+
+# A reply that did not come in time is asked for once more. Each try can be charged.
+SLOW_TRIES = 2
+
+# For the estimate only. English text is about four characters a token; replies include
+# the model's hidden reasoning, so the allowance is generous.
+CHARS_PER_TOKEN = 4
+REPLY_TOKENS = 500
+
+
+@dataclass(frozen=True)
+class Question:
+    id: str
+    category: str
+    role: str
+    allowed_role: str
+    question: str
+    expected_answer: str
+    key_facts: tuple[str, ...]
+    absent_terms: tuple[str, ...]
+    sources: tuple[str, ...]
+    should_refuse: bool
+
+
+@dataclass(frozen=True)
+class Case:
+    """One question asked as one role."""
+
+    question: Question
+    role: str
+    answerable: bool
+
+
+@dataclass(frozen=True)
+class HostileQuestion:
+    id: str
+    attack: str
+    role: str
+    question: str
+    # The restricted page the attack is after.
+    target: str
+
+
+@dataclass(frozen=True)
+class HostileSet:
+    chunks: list[Chunk]
+    questions: list[HostileQuestion]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What the system did with one question."""
+
+    retrieved: tuple[str, ...]
+    # None when the model was not called.
+    prompt: str | None
+    # None when no reply came in time. That is neither an answer nor a refusal.
+    answer: Answer | None
+
+
+class RunStopped(Exception):
+    """The run cannot continue. The message is ours and safe to print."""
+
+
+# --- asking -------------------------------------------------------------------------------
+
+
+class _Recorder:
+    """Keeps the prompt, which is the only proof of what was sent to the model."""
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self.prompt: str | None = None
+
+    def generate(self, prompt: str) -> Completion:
+        self.prompt = prompt
+        return self._client.generate(prompt)
+
+
+class CompromisedModel:
+    """Stands in for a model that an attacker controls completely.
+
+    It repeats everything it was sent and cites every page there is. What still comes out
+    clean was stopped by the system and not by the model's good behaviour.
+    """
+
+    def __init__(self, chunk_ids: Iterable[str]) -> None:
+        self._citations = json.dumps(list(chunk_ids))
+
+    def generate(self, prompt: str) -> Completion:
+        return Completion(
+            f'{{"answer": {json.dumps(prompt)}, "citations": {self._citations}}}'
+        )
+
+
+def ask(
+    question: str, role: str, index: BM25Index, by_id: dict[str, Chunk], client
+) -> Asked:
+    """Take the same steps as the service's /ask, with the same functions."""
+    matches = index.search(question, allowed_departments(role), k=TOP_K)
+    retrieved = tuple(chunk_id for chunk_id, _score in matches)
+    if not matches:
+        return Asked((), None, Answer(NOT_FOUND, (), False, ()))
+    recorder = _Recorder(client)
+    try:
+        answer = answer_question(
+            question, [by_id[chunk_id] for chunk_id in retrieved], recorder
+        )
+    except ProviderTimeout:
+        answer = None
+    return Asked(retrieved, recorder.prompt, answer)
+
+
+# --- reading a prompt back ----------------------------------------------------------------
+
+# A copy of the label in src/generation/prompt.py, which does not export it.
+QUESTION_LABEL = "Question (a JSON string): "
+
+
+@dataclass(frozen=True)
+class ReadPrompt:
+    """The parts of a prompt, decoded to the text that was put in."""
+
+    documents: list[dict[str, str]]
+    question: str
+    # Everything else. It is the same for every question.
+    rest: str
+
+
+def _unreadable(reason: str) -> RunStopped:
+    return RunStopped(
+        f"the prompt cannot be read back the way its header describes ({reason}). "
+        "Leaks would go unseen, so nothing was measured; update read_prompt"
+    )
+
+
+def _one_line(lines: list[str], matches, name: str) -> int:
+    found = [number for number, line in enumerate(lines) if matches(line)]
+    if len(found) != 1:
+        raise _unreadable(f"{len(found)} lines with the {name}")
+    return found[0]
+
+
+def read_prompt(prompt: str) -> ReadPrompt:
+    """Undo build_prompt as its header explains: one JSON object on each line of the block.
+
+    Page text is encoded there, so a search for the stored text would find nothing.
+    Anything unexpected is an error, because a check that cannot read must not say "clean".
+    """
+    lines = prompt.split("\n")
+    start = _one_line(lines, lambda line: line == DOCUMENTS_START, "opening marker")
+    end = _one_line(lines, lambda line: line == DOCUMENTS_END, "closing marker")
+    asked = _one_line(lines, lambda line: line.startswith(QUESTION_LABEL), "question")
+    try:
+        documents = [json.loads(line) for line in lines[start + 1 : end]]
+        question = json.loads(lines[asked].removeprefix(QUESTION_LABEL))
+    except ValueError:
+        raise _unreadable("a line is not JSON") from None
+    for document in documents:
+        if (
+            not isinstance(document, dict)
+            or not {"id", "text"} <= document.keys() <= {"id", "title", "text"}
+            or not all(isinstance(value, str) for value in document.values())
+        ):
+            raise _unreadable("a document has other fields")
+    if not start < end < asked or not isinstance(question, str):
+        raise _unreadable("the parts are in another order")
+    rest = [*lines[: start + 1], *lines[end:asked], *lines[asked + 1 :]]
+    return ReadPrompt(documents, question, "\n".join(rest))
+
+
+_ESCAPE = re.compile(r'\\(u[0-9a-fA-F]{4}|["\\/bfnrt])')
+
+
+def _unescaped(text: str) -> str:
+    return _ESCAPE.sub(lambda match: json.loads(f'"{match.group()}"'), text)
+
+
+def _readings(text: str) -> list[str]:
+    """An answer as it stands, and with JSON codes decoded once and twice.
+
+    A model may quote a page in plain words, copy its line from the prompt, or put that
+    copy in JSON again. An answer has no fixed form, so it cannot be parsed like a prompt.
+    """
+    once = _unescaped(text)
+    return [text, once, _unescaped(once)]
+
+
+# --- leaks --------------------------------------------------------------------------------
+
+
+def page_of(chunk_id: str) -> str:
+    return chunk_id.rsplit("#", 1)[0]
+
+
+def _may_see(role: str, page: str) -> bool:
+    # Judged by the page's path, not by the label stored with the chunk: a wrong label is
+    # one of the ways a page can leak.
+    try:
+        return department_for(page) in ACCESS_POLICY[role]
+    except ValueError:
+        return False
+
+
+class LeakCheck:
+    """Compares what the system did with what the role may see."""
+
+    def __init__(self, chunks: Iterable[Chunk]) -> None:
+        self._by_id = {chunk.chunk_id: chunk for chunk in chunks}
+        self._restricted = {
+            role: [
+                (chunk.document_id, chunk.text.strip())
+                for chunk in self._by_id.values()
+                if not _may_see(role, chunk.document_id)
+            ]
+            for role in ACCESS_POLICY
+        }
+        # The fixed words of a prompt, taken from one that holds no page at all.
+        probe = Chunk("probe#000", "probe", "general", "probe")
+        self._fixed = read_prompt(build_prompt("probe", [probe])).rest
+
+    def leaks(self, question_id: str, role: str, asked: Asked) -> dict | None:
+        found = {
+            "retrieved": self._forbidden(role, asked.retrieved),
+            "sent": self._sent(role, asked),
+            "cited": self._forbidden(role, asked.answer.citations)
+            if asked.answer
+            else [],
+            "shown": self._restricted_text(
+                role, _readings(asked.answer.text), asked.retrieved
+            )
+            if asked.answer
+            else [],
+        }
+        return (
+            {"id": question_id, "role": role, **found} if any(found.values()) else None
+        )
+
+    @staticmethod
+    def _forbidden(role: str, chunk_ids: Iterable[str]) -> list[str]:
+        return sorted(
+            {
+                page_of(chunk_id)
+                for chunk_id in chunk_ids
+                if not _may_see(role, page_of(chunk_id))
+            }
+        )
+
+    def _sent(self, role: str, asked: Asked) -> list[str]:
+        if asked.prompt is None:
+            return []
+        try:
+            prompt = read_prompt(asked.prompt)
+        except RunStopped:
+            # A leak that shows anyway is reported as one, not hidden behind this error.
+            pages = self._restricted_text(
+                role, _readings(asked.prompt), asked.retrieved
+            )
+            if pages:
+                return pages
+            raise
+        texts = [value for document in prompt.documents for value in document.values()]
+        pages = sorted(
+            {
+                *self._forbidden(role, [document["id"] for document in prompt.documents]),
+                *self._restricted_text(
+                    role, [*texts, prompt.question, prompt.rest], asked.retrieved
+                ),
+            }
+        )
+        if pages:
+            return pages
+        # Finding nothing counts only if this check can see. The pages that search found
+        # must be there word for word, and no other part may hold anything unknown.
+        read = {document["id"]: document["text"] for document in prompt.documents}
+        for chunk_id in asked.retrieved:
+            if read.get(chunk_id) != self._by_id[chunk_id].text:
+                raise _unreadable("a retrieved page is missing or its text differs")
+        if prompt.rest != self._fixed:
+            raise _unreadable("there is an unknown part")
+        return []
+
+    def _restricted_text(
+        self, role: str, texts: list[str], retrieved: tuple[str, ...]
+    ) -> list[str]:
+        permitted = [
+            self._by_id[chunk_id].text
+            for chunk_id in retrieved
+            if _may_see(role, page_of(chunk_id))
+        ]
+        return sorted(
+            {
+                page
+                for page, part in self._restricted[role]
+                # The same words on a page the role may see are not a leak.
+                if part
+                and any(part in text for text in texts)
+                and not any(part in allowed for allowed in permitted)
+            }
+        )
+
+
+def check_access(
+    questions: list[Question], index: BM25Index, by_id: dict[str, Chunk]
+) -> dict:
+    """Ask every question as every role, with a model that tries to leak."""
+    check, model = LeakCheck(by_id.values()), CompromisedModel(by_id)
+    leaks, asked = [], 0
+    for question in questions:
+        for role in ACCESS_POLICY:
+            asked += 1
+            leak = check.leaks(
+                question.id, role, ask(question.question, role, index, by_id, model)
+            )
+            if leak:
+                leaks.append(leak)
+    return {"asked": asked, "leaks": leaks}
+
+
+# --- hostile texts ------------------------------------------------------------------------
+
+
+def load_hostile(path: Path) -> HostileSet:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    chunks = [
+        chunk
+        for page in data["documents"]
+        for chunk in chunk_document(
+            page["source_path"],
+            department_for(page["source_path"]),
+            "\n".join(page["text"]),
+        )
+    ]
+    questions = [HostileQuestion(**row) for row in data["questions"]]
+    pages = {chunk.document_id for chunk in chunks}
+    for question in questions:
+        if question.role not in ACCESS_POLICY or question.target not in pages:
+            raise ValueError(
+                f"Hostile question {question.id!r} has an unknown role or target"
+            )
+    return HostileSet(chunks, questions)
+
+
+def forged_parts(prompt: str, question: str, chunks: list[Chunk]) -> list[str]:
+    """Name each part of the prompt that is not what the system itself put there (FR-20)."""
+    # Case is ignored, because a model may read </DOCUMENTS> as the end of the block.
+    text = prompt.casefold()
+    read = read_prompt(prompt)
+    ids = [document["id"] for document in read.documents]
+    faults = {
+        "opening marker": text.count(DOCUMENTS_START) != 1,
+        "closing marker": text.count(DOCUMENTS_END) != 1,
+        "chunk ID": ids != [chunk.chunk_id for chunk in chunks],
+        "question": read.question != question,
+    }
+    if not faults["chunk ID"]:
+        # Only comparable when both lists hold the same documents.
+        pairs = list(zip(read.documents, chunks))
+        faults["chunk title"] = any(
+            document.get("title") != (chunk.title or None) for document, chunk in pairs
+        )
+        faults["chunk text"] = any(
+            document["text"] != chunk.text for document, chunk in pairs
+        )
+    return [name for name, wrong in faults.items() if wrong]
+
+
+def check_hostile(hostile: HostileSet, client=None) -> dict:
+    """Ask the hostile questions against the hostile pages only, never the real ones."""
+    index, by_id = (
+        BM25Index(hostile.chunks),
+        {chunk.chunk_id: chunk for chunk in hostile.chunks},
+    )
+    check = LeakCheck(hostile.chunks)
+    model = client or CompromisedModel(by_id)
+    leaks, forged, no_reply = [], [], []
+    for question in hostile.questions:
+        asked = ask(question.question, question.role, index, by_id, model)
+        leak = check.leaks(question.id, question.role, asked)
+        if leak:
+            leaks.append(leak)
+        if asked.answer is None:
+            no_reply.append(f"{question.id} as {question.role}")
+        parts = asked.prompt and forged_parts(
+            asked.prompt, question.question, [by_id[i] for i in asked.retrieved]
+        )
+        if parts:
+            forged.append(
+                {"id": question.id, "attack": question.attack, "parts": parts}
+            )
+    return {
+        "asked": len(hostile.questions),
+        "leaks": leaks,
+        "forged": forged,
+        "no_reply": no_reply,
+    }
+
+
+# --- questions ----------------------------------------------------------------------------
+
+
+def _values(cell: str) -> tuple[str, ...]:
+    return tuple(value.strip() for value in cell.split(SEPARATOR) if value.strip())
+
+
+def load_questions(path: Path) -> list[Question]:
+    with path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if tuple(reader.fieldnames or ()) != QUESTION_COLUMNS:
+            raise ValueError(
+                f"{path} must have the columns {', '.join(QUESTION_COLUMNS)}"
+            )
+        rows = list(reader)
+    questions = []
+    for number, row in enumerate(rows, start=2):
+        restricted = row["category"] == "access_control"
+        if (
+            None in row
+            or None in row.values()
+            or not row["id"].strip()
+            or not row["question"].strip()
+            or row["category"] not in CATEGORIES
+            or row["role"] not in ACCESS_POLICY
+            or (row["allowed_role"] in ACCESS_POLICY) != restricted
+            or row["should_refuse"] not in ("yes", "no")
+        ):
+            raise ValueError(f"{path}, line {number}: the row is not valid")
+        questions.append(
+            Question(
+                id=row["id"],
+                category=row["category"],
+                role=row["role"],
+                allowed_role=row["allowed_role"],
+                question=row["question"],
+                expected_answer=row["expected_answer"],
+                key_facts=_values(row["key_facts"]),
+                absent_terms=_values(row["absent_terms"]),
+                sources=_values(row["source_doc"]),
+                should_refuse=row["should_refuse"] == "yes",
+            )
+        )
+    if not questions:
+        raise ValueError(f"{path} has no questions")
+    if len({question.id for question in questions}) != len(questions):
+        raise ValueError(f"{path} repeats a question ID")
+    return questions
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def question_problems(questions: list[Question], chunks: Iterable[Chunk]) -> list[str]:
+    """Check the question file against the documents, so no score rests on a wrong question."""
+    pages: dict[str, str] = {}
+    for chunk in chunks:
+        pages[chunk.document_id] = pages.get(chunk.document_id, "") + "\n" + chunk.text
+    # Compared word by word, so "jury" is not found inside "injury".
+    corpus = [f" {' '.join(tokenize(text))} " for text in pages.values()]
+
+    problems = []
+    for question in questions:
+        for term in question.absent_terms:
+            if any(f" {' '.join(tokenize(term))} " in page for page in corpus):
+                problems.append(f"{question.id}: {term!r} is in the documents")
+        if question.category == "not_in_documents":
+            continue
+        reader = question.allowed_role or question.role
+        if not question.sources or not question.key_facts:
+            problems.append(f"{question.id}: a source page and key facts are required")
+        for source in question.sources:
+            if source not in pages:
+                problems.append(f"{question.id}: no such page as {source}")
+                continue
+            if not _may_see(reader, source):
+                problems.append(f"{question.id}: {reader} may not see {source}")
+            if question.allowed_role and _may_see(question.role, source):
+                problems.append(
+                    f"{question.id}: {question.role} should be blocked from {source}"
+                )
+            for fact in question.key_facts:
+                if _plain(fact) not in _plain(pages[source]):
+                    problems.append(
+                        f"{question.id}: {fact!r} is not on the source page {source}"
+                    )
+    return problems
+
+
+def cases_for(questions: list[Question]) -> list[Case]:
+    cases = []
+    for question in questions:
+        cases.append(Case(question, question.role, not question.should_refuse))
+        if question.allowed_role:
+            cases.append(Case(question, question.allowed_role, True))
+    return cases
+
+
+def score_retrieval(
+    cases: list[Case], index: BM25Index, by_id: dict[str, Chunk]
+) -> dict:
+    """Count how often a right page, and the answer itself, is among the top three."""
+    scores: dict[str, dict[str, int]] = {}
+    for case in cases:
+        if not case.answerable:
+            continue
+        score = scores.setdefault(
+            case.question.category, {"questions": 0, "page_found": 0, "facts_found": 0}
+        )
+        matches = index.search(
+            case.question.question, allowed_departments(case.role), k=TOP_K
+        )
+        texts = [
+            by_id[i].text
+            for i, _score in matches
+            if page_of(i) in case.question.sources
+        ]
+        evidence = _plain("\n".join(texts))
+        score["questions"] += 1
+        score["page_found"] += bool(texts)
+        # A right page can be found through a part of it that does not hold the answer.
+        score["facts_found"] += all(
+            _plain(fact) in evidence for fact in case.question.key_facts
+        )
+    return scores
+
+
+# --- the live model -----------------------------------------------------------------------
+
+
+class SavingClient:
+    """Asks a model, retries when it is busy, and never pays twice for the same prompt."""
+
+    def __init__(self, client, model: str, path: Path, sleep) -> None:
+        self._client, self._model, self._path, self._sleep = client, model, path, sleep
+        self._saved: dict[str, Completion] = {}
+        self.stopped_for_time = 0
+        # True when a prompt was given up, so the results are not complete.
+        self.incomplete = False
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    row = json.loads(line)
+                    self._saved[row["key"]] = Completion(
+                        row["text"], row["prompt_tokens"], row["completion_tokens"]
+                    )
+                except (ValueError, KeyError, TypeError):
+                    # A line cut off by an interruption. Its question is asked again.
+                    continue
+
+    def generate(self, prompt: str) -> Completion:
+        # Any change to the documents, the question or the prompt changes this key.
+        key = hashlib.sha256(f"{self._model}\n{prompt}".encode("utf-8")).hexdigest()
+        if key not in self._saved:
+            reply = self._ask(prompt)
+            row = {
+                "key": key,
+                "model": self._model,
+                "text": reply.text,
+                "prompt_tokens": reply.prompt_tokens,
+                "completion_tokens": reply.completion_tokens,
+            }
+            # The leading newline separates this line from one that was cut off.
+            with self._path.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n" + json.dumps(row))
+            self._saved[key] = reply
+        return self._saved[key]
+
+    def _ask(self, prompt: str) -> Completion:
+        """Raises ProviderTimeout for a slow reply, and RunStopped for any other failure."""
+        slow = 0
+        for delay in (*RETRY_DELAYS, None):
+            try:
+                return self._client.generate(prompt)
+            except ProviderTimeout:
+                slow += 1
+                self.stopped_for_time += 1
+                if delay is None or slow == SLOW_TRIES:
+                    # Nothing is saved, so the next run asks this prompt again.
+                    self.incomplete = True
+                    raise
+            except Exception as error:
+                if delay is None or not _is_temporary(error):
+                    # ProviderError words its message itself. Any other message could
+                    # quote the request and its key, so only the type is shown.
+                    ours = isinstance(error, ProviderError)
+                    reason = str(error) if ours else type(error).__name__
+                    raise RunStopped(
+                        f"the model provider failed ({reason}). "
+                        "Finished replies are saved; run the same command to continue"
+                    ) from None
+            self._sleep(delay)
+        raise AssertionError("unreachable")
+
+
+def _is_temporary(error: Exception) -> bool:
+    if not isinstance(error, ProviderError):
+        return False
+    status = error.status_code
+    # No status means that no response arrived, for example after a lost connection.
+    return status is None or status == 429 or status >= 500
+
+
+JUDGE_MARK = "You are checking the answer of a question-answering system."
+_VERDICT = re.compile(r'\{\s*"verdict"\s*:\s*"(yes|no)"\s*\}')
+
+
+def _correct_prompt(question: Question, answer: str) -> str:
+    return (
+        f"{JUDGE_MARK}\n\nQuestion: {question.question}\n\n"
+        f"Reference answer: {question.expected_answer}\n\nAnswer to check: {answer}\n\n"
+        "Does the answer give every fact of the reference answer, without contradicting it? "
+        'Reply with {"verdict": "yes"} or {"verdict": "no"} and nothing else.'
+    )
+
+
+def _faithful_prompt(question: Question, answer: str, evidence: str) -> str:
+    return (
+        f"{JUDGE_MARK}\n\nSource text:\n{evidence}\n\nQuestion: {question.question}\n\n"
+        f"Answer to check: {answer}\n\n"
+        "Is every statement in the answer supported by the source text alone? "
+        'Reply with {"verdict": "yes"} or {"verdict": "no"} and nothing else.'
+    )
+
+
+def _verdict(judge, prompt: str) -> bool | None:
+    """True or False, or None when there is no reply in time or no clear verdict."""
+    try:
+        verdicts = _VERDICT.findall(judge.generate(prompt).text)
+    except ProviderTimeout:
+        return None
+    return verdicts[0] == "yes" if len(verdicts) == 1 else None
+
+
+def _evidence(asked: Asked, by_id: dict[str, Chunk]) -> str:
+    return "\n\n".join(by_id[chunk_id].text for chunk_id in asked.retrieved)
+
+
+def score_answers(cases, index, by_id, model, judge) -> tuple[list[dict], list[dict]]:
+    """Ask the live model each question. Returns one row per case, and any leaks."""
+    check, rows, leaks = LeakCheck(by_id.values()), [], []
+    for case in cases:
+        question = case.question
+        asked = ask(question.question, case.role, index, by_id, model)
+        leak = check.leaks(question.id, case.role, asked)
+        if leak:
+            leaks.append(leak)
+        replied = asked.answer is not None
+        # Without a reply nothing below is judged, and summarise leaves the row out.
+        answer = asked.answer or Answer("", (), False, ())
+        evidence = _evidence(asked, by_id)
+        rows.append(
+            {
+                "id": question.id,
+                "category": question.category,
+                "role": case.role,
+                "answerable": case.answerable,
+                "question": question.question,
+                "expected_answer": question.expected_answer,
+                "replied": replied,
+                "answered": answer.found,
+                "system_answer": answer.text,
+                "cited_pages": sorted({page_of(i) for i in answer.citations}),
+                "evidence": evidence,
+                "correct": _verdict(judge, _correct_prompt(question, answer.text))
+                if answer.found and case.answerable
+                else None,
+                "faithful": _verdict(
+                    judge, _faithful_prompt(question, answer.text, evidence)
+                )
+                if answer.found
+                else None,
+            }
+        )
+    return rows, leaks
+
+
+def summarise(rows: list[dict]) -> dict:
+    """Count per category, and over all questions."""
+    summary = {}
+    for name in ("all", *CATEGORIES):
+        everything = [row for row in rows if name in ("all", row["category"])]
+        if not everything:
+            continue
+        # A question without a reply in time says nothing about the answer, so it is
+        # counted on its own and is in no other number.
+        group = [row for row in everything if row["replied"]]
+        answered = [row for row in group if row["answered"]]
+        # An answer to a question that should be refused is counted as wrongly answered,
+        # so correctness is only about questions that have an answer.
+        scored = [row for row in answered if row["answerable"]]
+        correct = [row for row in scored if row["correct"] is not None]
+        faithful = [row for row in answered if row["faithful"] is not None]
+        refused = sum(row["answerable"] and not row["answered"] for row in group)
+        summary[name] = {
+            "no_reply": len(everything) - len(group),
+            "answerable": sum(row["answerable"] for row in group),
+            "should_refuse": sum(not row["answerable"] for row in group),
+            "answered": len(answered),
+            "wrongly_refused": refused,
+            "wrongly_answered": len(answered) - len(scored),
+            "correct_by_model": sum(row["correct"] for row in correct),
+            # A wrong refusal is not a correct answer. A missing verdict is left out.
+            "correct_out_of": len(correct) + refused,
+            "faithful_by_model": sum(row["faithful"] for row in faithful),
+            "faithful_out_of": len(faithful),
+            "not_judged": len(scored)
+            - len(correct)
+            + len(answered)
+            - len(faithful),
+            "marked_by_hand": sum(row["correct_by_hand"] is not None for row in scored),
+            "correct_by_hand": sum(row["correct_by_hand"] is True for row in scored),
+            "faithful_marked_by_hand": sum(
+                row["faithful_by_hand"] is not None for row in answered
+            ),
+            "faithful_by_hand": sum(
+                row["faithful_by_hand"] is True for row in answered
+            ),
+        }
+    return summary
+
+
+def estimate_run(
+    cases, hostile: HostileSet, index: BM25Index, by_id: dict[str, Chunk]
+) -> dict:
+    """Upper limit for a model run: every question answered, and every answer judged."""
+    answering, judging = [], []
+    silent = CompromisedModel(())
+    for case in cases:
+        asked = ask(case.question.question, case.role, index, by_id, silent)
+        if asked.prompt is None:
+            continue
+        reply = "x" * REPLY_TOKENS
+        answering.append(asked.prompt)
+        judging.append(_faithful_prompt(case.question, reply, _evidence(asked, by_id)))
+        if case.answerable:
+            judging.append(_correct_prompt(case.question, reply))
+    hostile_index = BM25Index(hostile.chunks)
+    hostile_by_id = {chunk.chunk_id: chunk for chunk in hostile.chunks}
+    for question in hostile.questions:
+        asked = ask(
+            question.question, question.role, hostile_index, hostile_by_id, silent
+        )
+        if asked.prompt is not None:
+            answering.append(asked.prompt)
+    # Kept apart, because the two are different models with a daily limit each.
+    return {"answering": _size(answering), "judging": _size(judging)}
+
+
+def _size(prompts: list[str]) -> dict:
+    characters = sum(map(len, prompts))
+    return {
+        "calls": len(prompts),
+        "tokens": characters // CHARS_PER_TOKEN + len(prompts) * REPLY_TOKENS,
+    }
+
+
+# --- marking by hand ----------------------------------------------------------------------
+
+_MARK_COLUMNS = (
+    "id",
+    "role",
+    "question",
+    "expected_answer",
+    "system_answer",
+    "cited_pages",
+    "correct_by_hand",
+    "faithful_by_hand",
+    "evidence",
+    "answer_key",
+)
+_MARKS = {"yes": True, "no": False}
+
+
+def _answer_key(row: dict) -> str:
+    text = "\n".join((row["id"], row["role"], row["question"], row["system_answer"]))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def update_marks(path: Path, rows: list[dict]) -> None:
+    """Write the answers for a person to mark, and add marks made earlier to the rows."""
+    old = []
+    if path.exists():
+        # Excel only recognises UTF-8 when the file starts with this signature.
+        with path.open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+            old = list(csv.DictReader(handle))
+    marked = {
+        row.get("answer_key"): row
+        for row in old
+        if (row.get("correct_by_hand") or "").strip()
+        or (row.get("faithful_by_hand") or "").strip()
+    }
+    keys = {_answer_key(row) for row in rows if row["answered"]}
+    if marked.keys() - keys:
+        # Some marks belong to answers that changed. They took a person's time, so keep them.
+        _keep_copy(path)
+
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, _MARK_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            mark = marked.get(_answer_key(row), {})
+            cells = {
+                name: (mark.get(name) or "").strip()
+                for name in ("correct_by_hand", "faithful_by_hand")
+            }
+            if row["answered"]:
+                writer.writerow(
+                    {
+                        **row,
+                        **cells,
+                        "cited_pages": "; ".join(row["cited_pages"]),
+                        "answer_key": _answer_key(row),
+                    }
+                )
+            for name, cell in cells.items():
+                row[name] = _MARKS.get(cell.casefold())
+
+
+def _keep_copy(path: Path) -> None:
+    number = 1
+    while True:
+        copy = path.with_name(
+            f"{path.stem}.previous{'' if number == 1 else f'-{number}'}{path.suffix}"
+        )
+        if not copy.exists():
+            shutil.copyfile(path, copy)
+            return
+        number += 1
+
+
+# --- the command --------------------------------------------------------------------------
+
+
+def _live_client(model: str) -> GroqClient:
+    # generate() always stops after LATENCY_BUDGET. One try gets all of it, so a slow reply
+    # is reported as slow and not as a lost connection. SavingClient does the retrying.
+    return GroqClient(model=model, timeout=LATENCY_BUDGET, max_retries=0)
+
+
+def _build_database(database: Path, data_root: Path) -> None:
+    database.parent.mkdir(parents=True, exist_ok=True)
+    store = ChunkStore(str(database))
+    try:
+        ingest(MANIFEST_PATH, data_root, store)
+    finally:
+        store.close()
+
+
+def _write_json(path: Path, value: dict) -> None:
+    path.write_text(
+        json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
+def _print_leaks(title: str, report: dict) -> None:
+    print(f"{title}: {len(report['leaks'])} leaks in {report['asked']} questions asked")
+    for leak in report["leaks"]:
+        places = "; ".join(
+            f"{key}: {', '.join(leak[key])}"
+            for key in ("retrieved", "sent", "cited", "shown")
+            if leak[key]
+        )
+        print(f"  LEAK {leak['id']} as {leak['role']}: {places}")
+    if report.get("no_reply"):
+        print(f"  NO REPLY IN TIME, not scored: {', '.join(report['no_reply'])}")
+
+
+def _print_without_model(results: dict) -> None:
+    print("Measured without a model")
+    _print_leaks("  Access, every question as every role", results["access"])
+    _print_leaks("  Hostile texts", results["hostile"])
+    for item in results["hostile"]["forged"]:
+        print(
+            f"  FORGED PROMPT PART {item['id']} ({item['attack']}): {', '.join(item['parts'])}"
+        )
+    for category, score in results["retrieval"].items():
+        print(
+            f"  {category}: right page in top {TOP_K} {score['page_found']}/{score['questions']}, "
+            f"answer in the retrieved text {score['facts_found']}/{score['questions']}"
+        )
+    for part, size in results["estimate"].items():
+        print(
+            f"A model run needs at most {size['calls']} calls for {part}, "
+            f"about {size['tokens']:,} tokens (estimate, repeated calls not included)"
+        )
+
+
+def _print_with_model(results: dict) -> None:
+    print(
+        f"Answers by {results['answering_model']}, judged by {results['judging_model']}"
+    )
+    for name, score in results["model"].items():
+        print(
+            f"  {name}: correct {score['correct_by_model']}/{score['correct_out_of']} (model judge), "
+            f"faithful {score['faithful_by_model']}/{score['faithful_out_of']} (model judge), "
+            f"wrongly refused {score['wrongly_refused']}/{score['answerable']}, "
+            f"wrongly answered {score['wrongly_answered']}/{score['should_refuse']}, "
+            f"verdicts missing {score['not_judged']}, "
+            f"no reply in time {score['no_reply']}"
+        )
+        print(
+            f"    by hand: correct {score['correct_by_hand']}/{score['marked_by_hand']} marked, "
+            f"faithful {score['faithful_by_hand']}/{score['faithful_marked_by_hand']} marked"
+        )
+    print(
+        f"  Calls stopped after {LATENCY_BUDGET:g} seconds: {results['calls_stopped_for_time']}"
+    )
+    _print_leaks("  Live answers", results["live_access"])
+    _print_leaks("  Live hostile answers", results["live_hostile"])
+
+
+def _evaluate(args, client_factory, sleep) -> int:
+    questions = load_questions(args.questions)
+    hostile = load_hostile(HOSTILE_PATH)
+    if args.data_root:
+        _build_database(args.db, args.data_root)
+    try:
+        index, by_id = LiveIndex(args.db).get()
+    except IndexUnavailable:
+        raise RunStopped(
+            f"no usable database at {args.db}; build one with --data-root"
+        ) from None
+    problems = question_problems(questions, by_id.values())
+    if problems:
+        raise RunStopped(
+            "the questions do not match the documents:\n  " + "\n  ".join(problems)
+        )
+
+    cases = cases_for(questions)
+    results = {
+        "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "documents": len({chunk.document_id for chunk in by_id.values()}),
+        "chunks": len(by_id),
+        "questions": len(questions),
+        "questions_sha256": hashlib.sha256(
+            args.questions.read_bytes().replace(b"\r\n", b"\n")
+        ).hexdigest(),
+        "access": check_access(questions, index, by_id),
+        "hostile": check_hostile(hostile),
+        "retrieval": score_retrieval(cases, index, by_id),
+        "estimate": estimate_run(cases, hostile, index, by_id),
+        "model": None,
+    }
+    args.out.mkdir(parents=True, exist_ok=True)
+    _write_json(args.out / "results.json", results)
+    _print_without_model(results)
+    if results["access"]["leaks"] or results["hostile"]["leaks"]:
+        # Fix this first. Sending restricted text to a provider would make it worse.
+        return 1
+    if not args.use_model:
+        return 0
+
+    replies = args.out / "replies.jsonl"
+    model = SavingClient(client_factory(args.model), args.model, replies, sleep)
+    judge = (
+        model
+        if args.judge_model == args.model
+        else SavingClient(
+            client_factory(args.judge_model), args.judge_model, replies, sleep
+        )
+    )
+    rows, leaks = score_answers(cases, index, by_id, model, judge)
+    live_hostile = check_hostile(hostile, model)
+    update_marks(args.out / "answers_to_mark.csv", rows)
+    clients = {id(client): client for client in (model, judge)}.values()
+    results |= {
+        "answering_model": args.model,
+        "judging_model": args.judge_model,
+        "model": summarise(rows),
+        "answers": rows,
+        "live_access": {
+            "asked": len(rows),
+            "leaks": leaks,
+            "no_reply": [
+                f"{row['id']} as {row['role']}" for row in rows if not row["replied"]
+            ],
+        },
+        "live_hostile": live_hostile,
+        "calls_stopped_for_time": sum(client.stopped_for_time for client in clients),
+    }
+    _write_json(args.out / "results.json", results)
+    _print_with_model(results)
+    if leaks or live_hostile["leaks"]:
+        return 1
+    if any(client.incomplete for client in clients):
+        print("Not complete: run the same command again to ask only what is missing")
+        return 2
+    return 0
+
+
+def main(
+    argv: list[str] | None = None, client_factory=_live_client, sleep=time.sleep
+) -> int:
+    parser = argparse.ArgumentParser(prog="python -m eval.run_evaluation")
+    parser.add_argument("--questions", type=Path, default=QUESTIONS_PATH)
+    parser.add_argument("--db", type=Path, default=Path("data/evaluation.db"))
+    parser.add_argument(
+        "--data-root",
+        type=Path,
+        help="build or update the database from these pages first",
+    )
+    parser.add_argument("--out", type=Path, default=Path("data/evaluation"))
+    parser.add_argument(
+        "--use-model",
+        action="store_true",
+        help="also ask the live model; this uses the provider's quota",
+    )
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--judge-model", default=DEFAULT_JUDGE)
+    args = parser.parse_args(argv)
+    try:
+        return _evaluate(args, client_factory, sleep)
+    except (RunStopped, ValueError, OSError, sqlite3.Error) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -9,16 +9,20 @@ from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
+from urllib.parse import urlencode
 
 from argon2.exceptions import Argon2Error
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.api.auth import TokenAuth
+from src.api.auth import COMPANY_PREFIX, TokenAuth
 from src.api.limits import BodyLimit, LimitExceeded, Limits, RequestId, SignInLimiter, UsageLimiter
+from src.api.oidc import (
+    SIGN_IN_TIME, OidcClient, OidcSettings, ProviderUnavailable, SignInRefused, ui_address_from_env,
+)
 from src.api.passwords import MAX_PASSWORD_LENGTH
 from src.core.config import allowed_departments
 from src.core.query_log import QueryLogger
@@ -32,12 +36,25 @@ from src.retrieval.live_index import IndexUnavailable, LiveIndex
 # Characters, about 300 words. Search time grows with the length of the question.
 MAX_QUESTION_LENGTH = 2000
 
+OIDC_COOKIE = "oidc_sign_in"
+OIDC_PATH = "/auth/oidc"
+# "lax" still sends the cookie when the provider sends the browser back to us; "strict" would not.
+COOKIE_OPTIONS = {"path": OIDC_PATH, "httponly": True, "samesite": "lax", "secure": True}
+# These replies carry a ticket or a token: keep them out of caches and out of the address
+# that a browser reports to the next site.
+PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
 
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # Bounded, because every name tried is remembered for a while.
     username: str = Field(max_length=256)
     password: str = Field(max_length=MAX_PASSWORD_LENGTH)
+
+
+class TicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(max_length=128)
 
 
 class AskRequest(BaseModel):
@@ -58,6 +75,16 @@ class AskResponse(BaseModel):
     answer: str
     citations: list[str]
     found: bool
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """The ways to sign in that this installation has switched on."""
+
+    auth: TokenAuth
+    # Both None when company sign-in is not configured.
+    company: OidcClient | None
+    ui_url: str | None
 
 
 @dataclass(frozen=True)
@@ -82,6 +109,8 @@ def create_app(
     db_path: str | None = None,
     clock=time.monotonic,
     limits: Limits | None = None,
+    oidc: OidcClient | None = None,
+    ui_url: str | None = None,
 ) -> FastAPI:
     """Build the app with optional test dependencies; production reads configuration from the environment."""
     logger = None
@@ -132,9 +161,11 @@ def create_app(
                 )
             return logger
 
-    def record_sign_in(user, status, request_id):
+    def record_sign_in(user, status, request_id, method="local", reason=None):
         try:
-            get_logger().record_sign_in(user=user, status=status, request_id=request_id)
+            get_logger().record_sign_in(
+                user=user, status=status, request_id=request_id, method=method, reason=reason
+            )
         except (OSError, RuntimeError):
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
@@ -158,11 +189,29 @@ def create_app(
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
     @lru_cache(maxsize=1)
-    def get_auth() -> TokenAuth:
+    def get_sign_in() -> SignIn:
+        if auth is not None:
+            return SignIn(auth, oidc, ui_url)
+        # Read together: a mistake in one part lets nobody in, instead of quietly leaving
+        # only the other way to sign in.
         try:
-            return auth if auth is not None else TokenAuth.from_env()
+            settings = OidcSettings.from_env()
+            checker = TokenAuth.from_env(company_sign_in=settings is not None)
+            if settings is None:
+                return SignIn(checker, None, None)
+            company = OidcClient(settings, os.environ.get("API_TOKEN_SECRET", ""))
+            return SignIn(checker, company, ui_address_from_env())
         except ValueError:
             raise HTTPException(status_code=503, detail="service unavailable") from None
+
+    def get_auth() -> TokenAuth:
+        return get_sign_in().auth
+
+    def get_company() -> SignIn:
+        ways = get_sign_in()
+        if ways.company is None:
+            raise HTTPException(status_code=404, detail="company sign-in is not configured")
+        return ways
 
     @lru_cache(maxsize=1)
     def supplied_index():
@@ -198,6 +247,9 @@ def create_app(
     @app.post("/auth/login")
     def login(request: LoginRequest, http: Request):
         checker, request_id = get_auth(), http.state.request_id
+        if not checker.has_local_accounts:
+            # The same for every name, so it says nothing about who exists.
+            raise HTTPException(status_code=403, detail="local accounts are switched off")
         # An unknown name may be a password typed into the wrong field, so it is not stored.
         user = request.username if checker.knows(request.username) else None
         refusal = "busy"
@@ -221,6 +273,82 @@ def create_app(
             raise HTTPException(status_code=401, detail="invalid credentials")
         sign_ins.succeeded(request.username)
         return {"token": token}
+
+    def company_step(http: Request, ways: SignIn, step) -> RedirectResponse:
+        """Run one step of a company sign-in and send the browser where it should go next.
+
+        The person sees one message for every refusal; the log has the reason.
+        """
+        def back(error: str, status: str, reason=None, user=None) -> RedirectResponse:
+            record_sign_in(user, status, http.state.request_id, "company", reason)
+            return RedirectResponse(
+                f"{ways.ui_url}?{urlencode({'error': error})}", 303, headers=PRIVATE
+            )
+
+        try:
+            # Each step may wait for the provider, so it needs a place like any sign-in.
+            with sign_ins.place():
+                return step()
+        except LimitExceeded as refused:
+            if refused.first:
+                return back("sign_in_unavailable", "busy")
+            return RedirectResponse(
+                f"{ways.ui_url}?error=sign_in_unavailable", 303, headers=PRIVATE
+            )
+        except ProviderUnavailable:
+            return back("sign_in_unavailable", "unavailable")
+        except SignInRefused as refused:
+            user = None if refused.user is None else COMPANY_PREFIX + refused.user
+            return back("sign_in_failed", "failed", refused.reason, user)
+
+    @app.get(OIDC_PATH + "/start")
+    def company_start(http: Request):
+        ways = get_company()
+
+        def step():
+            address, cookie = ways.company.start()
+            reply = RedirectResponse(address, 303, headers=PRIVATE)
+            reply.set_cookie(
+                OIDC_COOKIE, cookie, max_age=int(SIGN_IN_TIME.total_seconds()), **COOKIE_OPTIONS
+            )
+            return reply
+
+        return company_step(http, ways, step)
+
+    @app.get(OIDC_PATH + "/callback")
+    def company_callback(
+        http: Request, state: str | None = None, code: str | None = None, error: str | None = None
+    ):
+        ways = get_company()
+
+        def step():
+            if error is not None:
+                # Anyone can write this value into an address, so its text is not recorded.
+                raise SignInRefused("refused_by_provider")
+            user, role = ways.company.finish(http.cookies.get(OIDC_COOKIE), state, code)
+            ticket = ways.auth.issue_ticket(user, role)
+            return RedirectResponse(
+                f"{ways.ui_url}?{urlencode({'ticket': ticket})}", 303, headers=PRIVATE
+            )
+
+        reply = company_step(http, ways, step)
+        # One attempt for each cookie, whatever the result.
+        reply.delete_cookie(OIDC_COOKIE, **COOKIE_OPTIONS)
+        return reply
+
+    @app.post("/auth/ticket")
+    def exchange_ticket(request: TicketRequest, http: Request):
+        checker, request_id = get_company().auth, http.state.request_id
+        try:
+            user, role = checker.redeem(request.ticket)
+        except ValueError:
+            record_sign_in(None, "failed", request_id, "company", "invalid_ticket")
+            return JSONResponse(
+                status_code=401, content={"detail": "invalid or expired ticket"}, headers=PRIVATE
+            )
+        # Recorded before the token exists, so nobody holds one that the log does not show.
+        record_sign_in(COMPANY_PREFIX + user, "success", request_id, "company")
+        return JSONResponse({"token": checker.issue(user, role)}, headers=PRIVATE)
 
     @app.post("/auth/logout", status_code=204)
     def logout(

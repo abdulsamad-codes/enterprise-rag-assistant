@@ -1,0 +1,93 @@
+# Who can read what. Copy this file, change it for the customer, and set
+# ACCESS_CONFIG_PATH to the copy. This example is the demo: the GitLab Handbook.
+#
+# The file replaces the built-in demo tables completely. If it has a mistake, the
+# service does not start. Changes take effect after an ingestion and a restart.
+
+# Every department. A name used below but not listed here is refused as a mistake.
+departments = ["onboarding", "general", "people", "finance", "engineering"]
+
+# Folders that are never ingested, whatever the rules below say. Upper and lower case
+# are treated as the same. Write [] if there are none.
+excluded_paths = ["finance/readmes", "finance/jihu-support"]
+
+# Role = the departments it can read.
+[roles]
+new_hire = ["onboarding", "general"]
+hr = ["people", "onboarding", "general"]
+finance = ["finance", "onboarding", "general"]
+engineer = ["engineering", "onboarding", "general"]
+
+# Path = the department of everything under it. A path with no rule is refused.
+# A rule inside another rule's folder wins there. If it changes the department, it must
+# name the one it replaces in "overrides", so a page cannot become readable by accident.
+[[paths]]
+path = "people-group"
+department = "people"
+
+[[paths]]
+path = "people-group/general-onboarding"
+department = "onboarding"
+overrides = "people"
+
+[[paths]]
+path = "people-group/general-onboarding/tanewki-tips.md"
+department = "people"
+overrides = "onboarding"
+
+[[paths]]
+path = "people-group/general-onboarding/_index.md"
+department = "people"
+overrides = "onboarding"
+
+[[paths]]
+path = "eta/corporate-it/end-user-services/onboarding101"
+department = "onboarding"
+
+[[paths]]
+path = "people-policies"
+department = "people"
+
+[[paths]]
+path = "total-rewards"
+department = "people"
+
+[[paths]]
+path = "hiring"
+department = "people"
+
+[[paths]]
+path = "labor-and-employment-notices"
+department = "people"
+
+[[paths]]
+path = "finance"
+department = "finance"
+
+[[paths]]
+path = "engineering"
+department = "engineering"
+
+[[paths]]
+path = "company"
+department = "general"
+
+[[paths]]
+path = "about"
+department = "general"
+
+[[paths]]
+path = "values"
+department = "general"
+
+[[paths]]
+path = "communication"
+department = "general"
+
+[[paths]]
+path = "leadership"
+department = "general"
+
+[[paths]]
+path = "tools-and-tips"
+department = "general"
