@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from src.api.app import create_app
 from src.api.auth import TokenAuth
+from src.core.chunk_store import ChunkStore
 from src.core.query_log import QueryLogger
 from src.ingestion.chunking import Chunk
 
@@ -339,3 +340,125 @@ def test_the_api_serves_again_once_the_query_log_recovers(auth, tmp_path, monkey
 
     assert response.status_code == 200, "the service must recover without a restart"
     assert response.json()["citations"] == ["finance/expenses.md#000"]
+
+
+def _store_with_one_chunk(path):
+    """Build a real database on disk, because the defect is about the file, not a stub."""
+    store = ChunkStore(str(path))
+    store.replace_document(
+        "finance/expenses.md",
+        [Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement policy")],
+    )
+    store.close()
+
+
+def test_health_reports_unavailable_after_the_database_disappears(auth, tmp_path):
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    client = TestClient(create_app(db_path=str(database), auth=auth))
+
+    assert client.get("/health").json() == {"status": "ok"}
+    database.unlink()
+
+    # The index is cached for the process's life, so health must check the store itself.
+    # A health check that cannot fail is worse than none: an orchestrator never restarts on it.
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable"}
+
+
+def test_health_reports_ok_again_once_the_database_returns(auth, tmp_path):
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    client = TestClient(create_app(db_path=str(database), auth=auth))
+    assert client.get("/health").json() == {"status": "ok"}
+
+    database.unlink()
+    assert client.get("/health").status_code == 503
+    _store_with_one_chunk(database)
+
+    # Guards against fixing this with a one-way flag, which would trade a check that can
+    # never fail for one that can never recover.
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_health_reports_unavailable_when_the_database_is_corrupt(auth, tmp_path):
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    client = TestClient(create_app(db_path=str(database), auth=auth))
+    assert client.get("/health").json() == {"status": "ok"}
+
+    # SQLite validates lazily, so a damaged file still opens: only a read finds the damage.
+    # A check that merely asks whether the path exists would call this healthy.
+    database.write_bytes(b"this is not a database")
+
+    assert client.get("/health").status_code == 503
+
+
+def test_ask_keeps_serving_from_the_warm_index_when_the_database_disappears(auth, tmp_path):
+    from src.generation.answer import Completion
+
+    class Provider:
+        def generate(self, _prompt):
+            return Completion('{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}')
+
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    client = TestClient(create_app(db_path=str(database), auth=auth, client_factory=Provider))
+    headers = login(client, "alice")
+    assert client.post("/ask", json={"question": "reimbursement"}, headers=headers).status_code == 200
+
+    database.unlink()
+
+    # Deliberate, and the reason health and ask disagree: the answers already in memory are
+    # still correct and still access-filtered, so refusing them would be the worse failure.
+    # What is lost is the ability to restart or update, which is what health now reports.
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["citations"] == ["finance/expenses.md#000"]
+
+
+def test_health_reports_unavailable_when_the_store_is_emptied(auth, tmp_path):
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    client = TestClient(create_app(db_path=str(database), auth=auth))
+    assert client.get("/health").json() == {"status": "ok"}
+
+    # The file survives a bad ingest run; its rows do not. An empty store answers nothing,
+    # and get_index already refuses one, so health must not call this healthy either.
+    store = ChunkStore(str(database))
+    try:
+        store.delete_document("finance/expenses.md")
+    finally:
+        store.close()
+
+    assert client.get("/health").status_code == 503
+
+
+def test_health_does_not_create_the_database_it_probes(auth, tmp_path):
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    client = TestClient(create_app(db_path=str(database), auth=auth))
+    assert client.get("/health").json() == {"status": "ok"}
+    database.unlink()
+
+    assert client.get("/health").status_code == 503
+    # ChunkStore's constructor runs CREATE TABLE IF NOT EXISTS, so probing through it would
+    # build an empty database here and report that instead, hiding the loss permanently.
+    # A health check must observe the system, never alter it.
+    assert not database.exists()
+
+
+def test_health_is_ok_for_a_supplied_corpus_with_no_database_on_disk(auth, tmp_path):
+    client = TestClient(
+        create_app(
+            chunks=[Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expenses")],
+            db_path=str(tmp_path / "there-is-no-such-file.db"),
+            auth=auth,
+        )
+    )
+
+    # The corpus came from memory, so no file backs it and none can be lost. Without this,
+    # the guarantee depends on whether the machine running the tests happens to have a
+    # data/chunks.db, which is untracked and present on some machines only.
+    assert client.get("/health").json() == {"status": "ok"}
