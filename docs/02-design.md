@@ -258,6 +258,27 @@ An empty question is a 422 rather than a 400 because it is a validation failure 
 
 No re-prompting after an invalid citation (design rule 7), no partial responses, and no endpoint that returns a chunk by id. The last one matters: an endpoint that fetches one chunk, even an authorized one, turns the access filter from a property of retrieval into a property of one handler, and every future handler then has to re-implement it correctly.
 
+### 6.3 Company sign-in (FR-16)
+
+Employees sign in at their own company's identity provider, using the OpenID Connect authorization code flow with PKCE. The service never sees their password.
+
+```
+browser -> GET /auth/oidc/start     sets a signed cookie, redirects to the provider
+        -> provider                 the user signs in there
+        -> GET /auth/oidc/callback  checks cookie and state, swaps the code for an ID token,
+                                    checks the ID token, turns groups into one role
+        -> UI with a one-time ticket (60 seconds, usable once)
+UI      -> POST /auth/ticket        returns our own 30-minute token
+```
+
+- **The cookie holds the state, nonce and PKCE verifier**, signed by us and valid for 10 minutes. Nothing is stored on the server before sign-in, so a flood of started sign-ins cannot fill memory. A callback without the matching cookie is refused, so nobody can finish a sign-in that another browser started.
+- **The ID token is checked in full:** signature by a key the provider publishes (RS256 or ES256 only), exact issuer, our client ID as the only audience, expiry, and nonce.
+- **Groups become one role through an ordered list** in the configuration. The first group in the list that the user belongs to decides. A user in no listed group is refused; there is no default role.
+- **A missing group list is a refusal, not an empty list.** Microsoft Entra leaves the groups out when a user has more than 200. The claim that holds the groups is configurable, so a customer can use Entra app roles instead, which Microsoft recommends.
+- **The user is told only that sign-in failed.** The audit log records the reason.
+- **Local accounts are off by default** and exist for development and emergencies.
+- **Access removed at the provider ends within 30 minutes**, when our token expires. No refresh token is requested.
+
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
