@@ -1,11 +1,19 @@
 import sqlite3
+from pathlib import Path
 
 from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
 
 
 class ChunkStore:
-    def __init__(self, db_path: str) -> None:
+    def __init__(self, db_path: str, *, must_exist: bool = False) -> None:
+        if must_exist:
+            # Readers use this: a plain connect would create an empty database in place of a
+            # missing one. "rw" rather than "ro", because SQLite may first have to undo a
+            # write that a crashed process left half done.
+            uri = Path(db_path).resolve().as_uri() + "?mode=rw"
+            self._connection = sqlite3.connect(uri, uri=True)
+            return
         # Open the SQLite database, including the in-memory database used by tests.
         self._connection = sqlite3.connect(db_path)
         # Create the chunk table once while preserving any existing stored rows.

@@ -69,7 +69,9 @@ Both indexes are **derived** from the chunk store, never edited separately. Upda
 2. For a changed or deleted document, delete its chunks by `document_id` from the chunk store and the vector index, then add the new chunks.
 3. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds because it needs no embeddings. The expensive step (embedding) is always incremental.
 
-At startup the system compares chunk counts and checksums across the three places and **refuses to start** if they disagree. Ingestion runs offline, never while the API is serving.
+At startup the system compares chunk counts and checksums across the three places and **refuses to start** if they disagree.
+
+Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API rebuilds the keyword index in the background and swaps it in whole. If it cannot confirm for 50 seconds that its copy is current, `/ask` returns 503, because an old copy may hold a page that has since been withdrawn.
 
 **Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 indexes only the chunk text, so neither the title field nor other fields such as `description:` are searchable.
 

@@ -360,7 +360,7 @@ def test_health_reports_unavailable_after_the_database_disappears(auth, tmp_path
     assert client.get("/health").json() == {"status": "ok"}
     database.unlink()
 
-    # The index is cached for the process's life, so health must check the store itself.
+    # The loaded index outlives the file for a while, so health must check the store itself.
     # A health check that cannot fail is worse than none: an orchestrator never restarts on it.
     response = client.get("/health")
     assert response.status_code == 503
@@ -410,9 +410,9 @@ def test_ask_keeps_serving_from_the_warm_index_when_the_database_disappears(auth
 
     database.unlink()
 
-    # Deliberate, and the reason health and ask disagree: the answers already in memory are
-    # still correct and still access-filtered, so refusing them would be the worse failure.
-    # What is lost is the ability to restart or update, which is what health now reports.
+    # Deliberate, and the reason health and ask disagree: a brief loss, such as a file being
+    # swapped, should not stop answers. It lasts under a minute, because the loaded copy may
+    # hold a page that has since been withdrawn.
     response = client.post("/ask", json={"question": "reimbursement"}, headers=headers)
     assert response.status_code == 200
     assert response.json()["citations"] == ["finance/expenses.md#000"]
@@ -462,3 +462,49 @@ def test_health_is_ok_for_a_supplied_corpus_with_no_database_on_disk(auth, tmp_p
     # the guarantee depends on whether the machine running the tests happens to have a
     # data/chunks.db, which is untracked and present on some machines only.
     assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_a_deleted_document_stops_being_served_without_a_restart(auth, tmp_path):
+    import time
+
+    from src.generation.answer import Completion
+
+    class Provider:
+        def generate(self, _prompt):
+            return Completion('{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}')
+
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    store = ChunkStore(str(database))
+    store.replace_document(
+        "finance/other.md", [Chunk("finance/other.md#000", "finance/other.md", "finance", "payroll")]
+    )
+    store.close()
+    clock = [1000.0]
+    app = create_app(db_path=str(database), auth=auth, client_factory=Provider, clock=lambda: clock[0])
+    client = TestClient(app)
+    headers = login(client, "alice")
+    ask = lambda: client.post("/ask", json={"question": "reimbursement"}, headers=headers).json()
+    assert ask()["found"] is True
+
+    store = ChunkStore(str(database))
+    store.delete_document("finance/expenses.md")
+    store.close()
+    clock[0] += 60
+
+    assert ask()["found"] is False
+
+
+def test_answers_stop_when_the_store_cannot_be_confirmed_in_time(auth, tmp_path):
+    database = tmp_path / "chunks.db"
+    _store_with_one_chunk(database)
+    clock = [1000.0]
+    client = TestClient(create_app(db_path=str(database), auth=auth, clock=lambda: clock[0]))
+    assert client.get("/health").status_code == 200
+    database.unlink()
+    clock[0] += 60
+
+    # A page may have been withdrawn since the last look, so an old copy must not answer.
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
+    assert response.status_code == 503
+    assert response.json() == {"detail": "service unavailable"}
