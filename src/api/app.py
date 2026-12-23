@@ -177,17 +177,21 @@ def create_app(
         except (IndexUnavailable, ValueError):
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
-    def verified_user(
-        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    ) -> tuple[str, str]:
-        """Return the user ID and role from a valid token."""
+    def with_token(credentials: HTTPAuthorizationCredentials | None, use):
+        """Pass the token to use(), and refuse a missing or invalid one."""
         # Invalid and expired tokens share one response to avoid revealing signature state.
         if credentials is None:
             raise HTTPException(status_code=401, detail="invalid or expired token")
         try:
-            return get_auth().identify(credentials.credentials)
+            return use(credentials.credentials)
         except ValueError:
             raise HTTPException(status_code=401, detail="invalid or expired token") from None
+
+    def verified_user(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    ) -> tuple[str, str]:
+        """Return the user ID and role from a valid token."""
+        return with_token(credentials, get_auth().identify)
 
     @app.post("/auth/login")
     def login(request: LoginRequest, http: Request):
@@ -207,6 +211,17 @@ def create_app(
             raise HTTPException(status_code=401, detail="invalid credentials")
         sign_ins.succeeded(request.username)
         return {"token": token}
+
+    @app.post("/auth/logout", status_code=204)
+    def logout(
+        http: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)
+    ) -> None:
+        # End the token first: if the log then fails, the user is still signed out.
+        user = with_token(credentials, get_auth().logout)
+        try:
+            get_logger().record_sign_out(user=user, request_id=http.state.request_id)
+        except (OSError, RuntimeError):
+            raise HTTPException(status_code=503, detail="service unavailable") from None
 
     def probe_store() -> None:
         """Read the chunk store directly, so health does not depend on the loaded index.

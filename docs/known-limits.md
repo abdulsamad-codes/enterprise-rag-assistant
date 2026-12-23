@@ -51,6 +51,7 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 - Questions asked while an ingestion is running can be answered from a mix of old and new documents. The service follows every committed change, and ingestion commits one document at a time. The mix disappears within a minute of the run finishing, but remains after a run that failed part way. FR-24 covers this.
 - Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this.
+- Live tokens are remembered in memory, so a restart signs everyone out, and a second API worker would refuse tokens issued by the first. Version 1 runs one worker.
 - Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
 - `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.

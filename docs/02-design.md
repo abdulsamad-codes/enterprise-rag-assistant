@@ -205,6 +205,7 @@ Every chunk carries:
 | Endpoint             | Purpose                                                    | Auth           |
 | -------------------- | ---------------------------------------------------------- | -------------- |
 | `POST /auth/login` | Check credentials, return a token                          | None           |
+| `POST /auth/logout` | End this token                                            | Token required |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, found flag | Token required |
 | `GET /health`      | Service status and index consistency check                 | None           |
 
@@ -223,7 +224,7 @@ The role is **not** in the request and **not** echoed in the response. It is rea
 
 Token counts are **not** in the response either. They exist for the query log (FR-08) and the cost figure (NFR-04), both of which are ours, not the caller's. A client that could read its own token count could measure the size of the retrieved context, which says something about what was retrieved even when the answer says nothing.
 
-`POST /auth/login` returns `{"token": "..."}`. `GET /health` returns a status only.
+`POST /auth/login` returns `{"token": "..."}`. `POST /auth/logout` returns 204 with no body. `GET /health` returns a status only.
 
 ### 6.2 Status codes, and what each one may not reveal
 
@@ -233,6 +234,7 @@ Token counts are **not** in the response either. They exist for the query log (F
 | Documents do not answer the question | 200 | `found: false`, generic text, `citations: []` |
 | The role may not see the only relevant document | 200 | **byte-identical to the row above** |
 | Token expired | 401 | one generic message |
+| Token logged out, or issued before the last restart | 401 | **byte-identical to the row above** |
 | Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
 | Question empty, whitespace or over 2,000 characters | 422 | which field was wrong |
 | Body over 64 KB | 413 | `"request too large"` |
@@ -310,7 +312,7 @@ These are real enterprise needs that this version deliberately does not build. E
 | Limitation in v1                                                                                | Why it is acceptable now                                                 | Version 2 direction                                                                  |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | Access is by department only (no per-project or per-person grants)                              | Matches the 4 simulated roles; keeps the access rule in one table        | Replace`department` with a list of access groups on each chunk                     |
-| Revoked users keep access until their token expires (30 min)                                    | Short expiry limits the window; no real identity system exists in a demo | Check entitlements against the company identity system (SSO/AD) on every request     |
+| Disabling a user or changing a role or password needs a service restart, which signs everyone out | Users are read from configuration at startup, and live tokens are remembered in memory | Check entitlements against the company identity system (SSO/AD) on every request |
 | Documents are updated by an offline ingestion script, and the service is restarted to load them | Document set is static for the demo                                      | Background ingestion worker with a job queue, and an incremental update path         |
 | Single API worker                                                                               | Avoids embedded-database write locks                                     | Move to pgvector or Qdrant, then scale workers                                       |
 | No re-check of answer grounding at request time                                                 | Faithfulness is measured offline                                         | Optional second-pass verification for high-risk clients                              |
