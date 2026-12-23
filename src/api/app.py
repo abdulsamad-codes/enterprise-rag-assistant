@@ -32,6 +32,7 @@ from src.generation.groq_client import GroqClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
+from src.retrieval.settings import TOP_K
 
 # Characters, about 300 words. Search time grows with the length of the question.
 MAX_QUESTION_LENGTH = 2000
@@ -96,6 +97,10 @@ class Asker:
     request_id: str
 
 
+class StartupError(RuntimeError):
+    """The service cannot start. The message is ours, so it is safe to print."""
+
+
 def too_many(detail: str, refused: LimitExceeded) -> HTTPException:
     return HTTPException(
         status_code=429, detail=detail, headers={"Retry-After": str(refused.retry_after)}
@@ -119,6 +124,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app):
         nonlocal logger
+        problem = startup_problem()
+        # Raised here, outside any except block, so no other error is attached: the server
+        # prints those too, and they can quote a path or a setting.
+        if problem:
+            raise StartupError(problem)
         try:
             yield
         finally:
@@ -189,18 +199,22 @@ def create_app(
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
     @lru_cache(maxsize=1)
-    def get_sign_in() -> SignIn:
+    def read_sign_in() -> SignIn:
+        """Read the sign-in settings, or raise ValueError naming the one that is wrong."""
         if auth is not None:
             return SignIn(auth, oidc, ui_url)
         # Read together: a mistake in one part lets nobody in, instead of quietly leaving
         # only the other way to sign in.
+        settings = OidcSettings.from_env()
+        checker = TokenAuth.from_env(company_sign_in=settings is not None)
+        if settings is None:
+            return SignIn(checker, None, None)
+        company = OidcClient(settings, os.environ.get("API_TOKEN_SECRET", ""))
+        return SignIn(checker, company, ui_address_from_env())
+
+    def get_sign_in() -> SignIn:
         try:
-            settings = OidcSettings.from_env()
-            checker = TokenAuth.from_env(company_sign_in=settings is not None)
-            if settings is None:
-                return SignIn(checker, None, None)
-            company = OidcClient(settings, os.environ.get("API_TOKEN_SECRET", ""))
-            return SignIn(checker, company, ui_address_from_env())
+            return read_sign_in()
         except ValueError:
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
@@ -227,6 +241,37 @@ def create_app(
             return supplied_index() if supplied_chunks is not None else live_index.get()
         except (IndexUnavailable, ValueError):
             raise HTTPException(status_code=503, detail="service unavailable") from None
+
+    def startup_problem() -> str | None:
+        """Check everything a question needs, and build the index. Return what is wrong."""
+        try:
+            read_sign_in()
+            client_factory()
+        except ValueError as error:
+            return str(error)  # Ours: each names a setting and never its value.
+        except Exception as error:
+            # Anything else comes from a library, and its message may quote the API key.
+            return f"The model client could not be created: {type(error).__name__}"
+        if supplied_chunks is not None:
+            if not supplied_chunks:
+                return "The supplied corpus is empty"
+            supplied_index()
+            return None
+        try:
+            live_index.get()
+        except IndexUnavailable:
+            loaded = False
+        else:
+            loaded = True
+        if live_index.mislabelled:
+            count = live_index.mislabelled
+            return (
+                f"{count} stored document{'s' if count > 1 else ''} no longer match the path "
+                "rules: run the ingest command, then start again"
+            )
+        if not loaded:
+            return "CHUNK_DB_PATH has no readable documents: run the ingest command first"
+        return None
 
     def with_token(credentials: HTTPAuthorizationCredentials | None, use):
         """Pass the token to use(), and refuse a missing or invalid one."""
@@ -419,7 +464,7 @@ def create_app(
             record_query(asker, question, [], None, "unavailable", started)
             raise
         # Search scores the full corpus, then masks departments before selecting top-k.
-        matches = index.search(question, allowed_departments(asker.role), k=3)
+        matches = index.search(question, allowed_departments(asker.role), k=TOP_K)
         if not matches:
             record_query(asker, question, [], None, "not_found", started)
             return AskResponse(answer=NOT_FOUND, citations=[], found=False)

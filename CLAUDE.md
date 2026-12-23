@@ -102,7 +102,7 @@ Verify both against `git log`, `git status` and `pytest -q` before trusting eith
 - `src/retrieval/tokenizer.py`: `tokenize(text)` lowercases and keeps `[a-z0-9]+` runs.
 - `src/retrieval/bm25.py`: `BM25Index(chunks, k1=1.5, b=0.75)` with `score(query, chunk_id)` and `search(query, departments, k=20)`.
 - `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
-- `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 3] [--answer] "question"`. Without `--answer` it lists the permitted chunks; with it, those same chunks go to the model and the answer is printed with one citation line each. A missing key exits 2, a provider failure exits 1, and neither is ever reported as "not found".
+- `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 10] [--answer] "question"`. Without `--answer` it lists the permitted chunks; with it, those same chunks go to the model and the answer is printed with one citation line each. A missing key exits 2, a provider failure exits 1, and neither is ever reported as "not found".
 - `src/generation/`: `prompt.py` (build the prompt, owns `REFUSAL`), `citations.py` (validate the reply's chunk IDs, fail closed), `answer.py` (`answer_question`, the `LLMClient` protocol, and `Completion`), `groq_client.py` (`GroqClient`, key from `GROQ_API_KEY` only). `groq_client` imports `Completion` from `answer`; `answer` imports nothing from `groq_client`, so there is no cycle.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)

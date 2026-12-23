@@ -254,6 +254,10 @@ def test_malformed_ask_response_is_failed_and_later_samples_continue(
 
 
 def test_missing_role_credentials_remain_visible_as_sample_failures(tmp_path):
+    class NoProvider:
+        def generate(self, _prompt):
+            raise AssertionError("the model must not be called")
+
     users = {"alice": ("test-password", "finance")}
     auth = TokenAuth(secret=SECRET, users={"alice": (hashed("test-password"), "finance")})
     app = create_app(
@@ -266,6 +270,7 @@ def test_missing_role_credentials_remain_visible_as_sample_failures(tmp_path):
             )
         ],
         auth=auth,
+        client_factory=NoProvider,
     )
     cases = (
         BenchmarkCase(

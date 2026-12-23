@@ -231,7 +231,14 @@ def test_a_restricted_citation_is_a_leak(run, monkeypatch):
     assert any(leak["cited"] == [BONUS] for leak in results["access"]["leaks"])
 
 
-def test_a_page_filed_under_the_wrong_department_is_a_leak(tmp_path, run):
+@pytest.fixture
+def labels_unchecked(monkeypatch):
+    """Switch off the service's own check of stored labels, to show that the leak check
+    does not depend on it: it must still notice when that check is broken."""
+    monkeypatch.setattr("src.retrieval.live_index._label_is_current", lambda *_label: True)
+
+
+def test_a_page_filed_under_the_wrong_department_is_a_leak(run, labels_unchecked):
     # The stored label says "general", so the filter lets it through; the path says "people".
     wrong = Chunk(f"{BONUS}#000", BONUS, "general", CHUNKS[1].text, "Bonus")
     run.database.unlink()
@@ -241,7 +248,7 @@ def test_a_page_filed_under_the_wrong_department_is_a_leak(tmp_path, run):
     assert any(BONUS in leak["retrieved"] for leak in results["access"]["leaks"])
 
 
-def test_a_page_outside_every_known_folder_counts_as_restricted(run):
+def test_a_page_outside_every_known_folder_counts_as_restricted(run, labels_unchecked):
     # Nobody has decided who may see it, so finding it in an answer is a leak.
     unknown = Chunk("legal/case.md#000", "legal/case.md", "general", "A colleague gift case.")
     run.database.unlink()
@@ -425,7 +432,7 @@ def test_the_right_page_and_the_facts_on_it_are_counted_by_category(run):
     assert "not_in_documents" not in results["retrieval"]
 
 
-def test_a_page_outside_the_top_three_is_not_counted_as_found(run):
+def test_a_page_ranked_below_the_cut_is_not_counted_as_found(run):
     crowd = [
         Chunk(
             f"finance/g{n}.md#000",
@@ -433,7 +440,7 @@ def test_a_page_outside_the_top_three_is_not_counted_as_found(run):
             "finance",
             "What may a gift cost? gift cost",
         )
-        for n in range(3)
+        for n in range(ev.TOP_K)
     ]
     run.database.unlink()
     write_database(run.database, CHUNKS + crowd)

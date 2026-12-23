@@ -74,16 +74,22 @@ class TokenAuth:
 
         Local accounts are for development and emergencies, so they are off unless
         API_LOCAL_ACCOUNTS is 1. API_USERS_JSON maps a username to password_hash and role.
+        An error names the setting that is wrong, never what it holds.
         """
         # No default credentials or signing key are safe for a running service.
-        try:
-            switch = os.environ.get("API_LOCAL_ACCOUNTS", "")
-            if switch not in ("", "0", "1"):
-                raise ValueError("API_LOCAL_ACCOUNTS must be 1 or 0")
-            if switch != "1":
-                return cls(
-                    os.environ.get("API_TOKEN_SECRET", ""), {}, company_sign_in=company_sign_in
+        secret = os.environ.get("API_TOKEN_SECRET", "")
+        if len(secret.encode("utf-8")) < 32:
+            raise ValueError("API_TOKEN_SECRET must be at least 32 bytes")
+        switch = os.environ.get("API_LOCAL_ACCOUNTS", "")
+        if switch not in ("", "0", "1"):
+            raise ValueError("API_LOCAL_ACCOUNTS must be 1 or 0")
+        if switch != "1":
+            if not company_sign_in:
+                raise ValueError(
+                    "Nobody can sign in: set the OIDC_* settings, or API_LOCAL_ACCOUNTS=1"
                 )
+            return cls(secret, {}, company_sign_in=True)
+        try:
             configured = json.loads(os.environ.get("API_USERS_JSON", ""))
             if not isinstance(configured, dict) or not configured:
                 raise ValueError("Invalid user configuration")
@@ -91,11 +97,11 @@ class TokenAuth:
                 # Refused even next to a hash, so a plain password cannot be left behind.
                 raise ValueError("Plain passwords are not accepted")
             users = {name: (entry["password_hash"], entry["role"]) for name, entry in configured.items()}
-            return cls(
-                os.environ.get("API_TOKEN_SECRET", ""), users, company_sign_in=company_sign_in
-            )
-        except (ValueError, TypeError, KeyError) as error:
-            raise ValueError("Invalid API authentication configuration") from error
+            return cls(secret, users, company_sign_in=company_sign_in)
+        except (ValueError, TypeError, KeyError):
+            raise ValueError(
+                "API_USERS_JSON must give each username a password_hash and a known role"
+            ) from None
 
     @property
     def has_local_accounts(self) -> bool:

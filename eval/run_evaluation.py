@@ -43,14 +43,12 @@ from src.ingestion.departments import department_for
 from src.ingestion.ingest import ingest
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
+from src.retrieval.settings import TOP_K
 from src.retrieval.tokenizer import tokenize
 
 QUESTIONS_PATH = Path(__file__).with_name("questions.csv")
 HOSTILE_PATH = Path(__file__).with_name("hostile_set.json")
 MANIFEST_PATH = Path("docs/data-manifest.csv")
-
-# What the service passes to search. A test compares the two.
-TOP_K = 3
 
 # A second copy of the access table in requirements section 3, on purpose. A checker that
 # asked src/core/config.py who may see what would agree with any mistake made there.

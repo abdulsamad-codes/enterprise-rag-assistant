@@ -73,6 +73,12 @@ At startup the system compares chunk counts and checksums across the three place
 
 Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API rebuilds the keyword index in the background and swaps it in whole. If it cannot confirm for 50 seconds that its copy is current, `/ask` returns 503, because an old copy may hold a page that has since been withdrawn.
 
+The service starts only when it is ready. Before it accepts traffic it checks the sign-in settings and the model key, and builds the index once. If a setting is wrong, or the database is missing, damaged or empty, it stops and names the setting, never its value.
+
+Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. To change the path rules, stop the service, change them, ingest, then start it again.
+
+Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settings.py`).
+
 **Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 indexes only the chunk text, so neither the title field nor other fields such as `description:` are searchable.
 
 ### 3.2 Question answering
@@ -248,7 +254,7 @@ Token counts are **not** in the response either. They exist for the query log (F
 | Sixteen sign-ins already in progress | 429 | identical to the row above, with `Retry-After: 1` |
 | Usage limit reached (questions per minute, questions at once, or tokens per day) | 429 | one message for all of them, and a `Retry-After` header |
 | Provider failed, timed out, or exhausted its retries | 503 | `"service unavailable"` |
-| Chunk store unreachable, or index not built | 503 | identical to the row above |
+| Chunk store lost while running | 503 | identical to the row above |
 
 Three of these rows are the design, not formatting, and each exists because the obvious alternative leaks something.
 

@@ -9,7 +9,7 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api.app import create_app
+from src.api.app import StartupError, create_app
 from src.api.auth import TokenAuth
 from src.api.limits import MAX_SIGN_INS_AT_ONCE
 from src.ingestion.chunking import Chunk
@@ -333,6 +333,10 @@ def test_company_sign_in_is_absent_until_it_is_configured(monkeypatch):
     ((COMPANY,), {"API_TOKEN_SECRET": "short"}),
 ])
 def test_a_wrong_configuration_lets_nobody_in(monkeypatch, groups, changes):
-    with configured(monkeypatch, *groups, **changes) as client:
-        replies = [log_in(client), client.get("/auth/oidc/start"), redeem(client, "x")]
+    client = configured(monkeypatch, *groups, **changes)
+    with pytest.raises(StartupError):
+        with client:
+            pass
+    # Without the startup check, which only runs inside "with", every way in is still shut.
+    replies = [log_in(client), client.get("/auth/oidc/start"), redeem(client, "x")]
     assert [reply.status_code for reply in replies] == [503, 503, 503]
