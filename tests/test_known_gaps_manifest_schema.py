@@ -1,4 +1,4 @@
-"""Record malformed manifests that currently look like successful ingestions."""
+"""A malformed manifest must be rejected, never read as a manifest with no rows."""
 
 import pytest
 
@@ -7,9 +7,6 @@ from src.ingestion.chunking import Chunk
 from src.ingestion.ingest import ingest
 
 
-@pytest.mark.xfail(
-    strict=True, reason="An invalid manifest header is accepted as an empty manifest"
-)
 @pytest.mark.parametrize(
     "contents",
     ["", "department,sha256\n", "source_path,sha256\n"],

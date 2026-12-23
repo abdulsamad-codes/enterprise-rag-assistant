@@ -50,7 +50,34 @@ def test_provider_startup_failure_returns_a_clean_error(database, capsys):
     assert captured.err
 
 
-@pytest.mark.xfail(strict=True, reason="An invalid database file raises an uncaught SQLite error")
+def test_corrupt_database_pages_return_a_clean_error(tmp_path, capsys):
+    # SQLite validates lazily. A file whose header is intact but whose pages are damaged
+    # opens without complaint and only fails when a page is actually read, so the error
+    # surfaces at query time rather than at open time. Without this test the guard on the
+    # query is never exercised and looks like protection without being any: a mutation
+    # check that removed it passed the whole suite.
+    path = tmp_path / "corrupt.db"
+    store = ChunkStore(str(path))
+    try:
+        # Enough rows to spill past the first page, so there is a page left to damage.
+        store.replace_document(
+            "policy",
+            [Chunk(f"policy#{index:03}", "policy", "general", "leave " * 100) for index in range(400)],
+        )
+    finally:
+        store.close()
+    raw = bytearray(path.read_bytes())
+    raw[4096:8192] = b"\xff" * 4096
+    path.write_bytes(bytes(raw))
+
+    code = cli.main(["ask", "--role", "new_hire", "--db", str(path), "leave"])
+
+    captured = capsys.readouterr()
+    assert code != 0
+    assert captured.out == ""
+    assert captured.err
+
+
 def test_invalid_database_returns_a_clean_error(tmp_path, capsys):
     path = tmp_path / "invalid.db"
     path.write_bytes(b"This is not a SQLite database.")

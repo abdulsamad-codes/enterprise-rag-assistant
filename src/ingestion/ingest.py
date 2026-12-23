@@ -5,13 +5,30 @@ from pathlib import Path
 from src.core.chunk_store import ChunkStore
 from src.ingestion.chunking import chunk_document
 from src.ingestion.departments import department_for
+from src.ingestion.manifest import MANIFEST_COLUMNS
 
 
 def ingest(manifest_path: Path, data_root: Path, store: ChunkStore) -> int:
     """Update listed pages and return the number of chunks stored on this run."""
     # newline="" is what the csv module expects, so line endings are handled by it.
     with manifest_path.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
+        reader = csv.DictReader(handle)
+        # A manifest missing a column, or missing its header entirely, used to read as a
+        # manifest with no rows: the loop below never ran, ingest returned 0, and the
+        # caller saw a successful run that had silently stored nothing. An empty manifest
+        # is a legitimate state, but ingest already reports it by returning 0, so the two
+        # must not look alike. Checked before any row is read, so a malformed manifest
+        # cannot change the store at all (design rule 3: fail closed).
+        header = reader.fieldnames
+        if header is None:
+            raise ValueError(f"Manifest {str(manifest_path)!r} has no header row")
+        missing = [column for column in MANIFEST_COLUMNS if column not in header]
+        if missing:
+            raise ValueError(
+                f"Manifest {str(manifest_path)!r} is missing the "
+                f"{', '.join(repr(column) for column in missing)} column(s)"
+            )
+        rows = list(reader)
 
     # Known limit: only pages in the manifest are replaced. A page removed from it keeps
     # its old (stale) chunks until the store gets per-document deletion.
