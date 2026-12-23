@@ -1,6 +1,7 @@
 """Command line entry point for development and demos; the API arrives in iteration 3."""
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -53,12 +54,23 @@ def _ask(args: argparse.Namespace) -> int:
     if not Path(args.db).is_file():
         return _fail(f"no database at {args.db}; run the ingest command first", 1)
 
-    store = ChunkStore(args.db)
+    try:
+        store = ChunkStore(args.db)
+    except sqlite3.Error:
+        # A file that is not a database is a configuration fault, not an unanswerable
+        # question, so nothing goes to stdout. SQLite is lazy, so this can also surface
+        # on the first query below; both paths are covered. The driver's message is not
+        # printed, because it quotes the path and we have no guarantee of what a path
+        # holds; ours names the path the user already typed.
+        return _fail(f"{args.db} is not a readable database", 1)
+
     try:
         # Every chunk goes into the index so the statistics cover the whole corpus
         # (design rule 5); search() is what hides other departments.
         # Rebuilt on each run: fine for 190 pages. The API will build it once at startup.
         chunks = store.get_chunks(KNOWN_DEPARTMENTS)
+    except sqlite3.Error:
+        return _fail(f"{args.db} is not a readable database", 1)
     finally:
         store.close()
     results = BM25Index(chunks).search(args.question, departments, args.k)

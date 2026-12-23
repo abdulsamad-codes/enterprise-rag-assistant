@@ -14,6 +14,11 @@ from src.ingestion.departments import department_for
 _LINK_ONLY_LINE = re.compile(r"^\s*[-*+]?\s*\[[^\]]*\]\([^)]*\)\s*$")
 _INLINE_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
+# The manifest's columns, in order. The writer below and ingest's reader both use
+# this, because a reader that assumed different columns from the writer would read a
+# well-formed manifest as an empty one and report a successful ingestion of nothing.
+MANIFEST_COLUMNS = ("source_path", "department", "sha256")
+
 
 @dataclass(frozen=True)
 class PageCandidate:
@@ -125,7 +130,7 @@ def write_manifest(rows: Iterable[PageCandidate], output_path: Path) -> None:
     with output_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
             handle,
-            fieldnames=("source_path", "department", "sha256"),
+            fieldnames=MANIFEST_COLUMNS,
             lineterminator="\n",
         )
         writer.writeheader()
