@@ -45,11 +45,12 @@ def department_for(source_path: str) -> str:
         source_path: Forward-slash relative path (e.g. 'people-group/time-off/page.md')
 
     Returns:
-        The department scope name ('people', 'onboarding', 'finance', 'engineering', 'general')
+        The department of the most specific rule, e.g. 'people' with the demo tables
 
     Raises:
         ValueError: If path is malformed, contains control characters, attempts path traversal,
-                    or falls outside allowed handbook folders.
+                    falls outside the mapped folders, or matches its most specific rule
+                    only when upper and lower case are ignored.
     """
     if not isinstance(source_path, str) or not source_path:
         raise ValueError("Source path must be a non-empty string.")
@@ -76,7 +77,7 @@ def department_for(source_path: str) -> str:
     if any(re.fullmatch(r"[A-Za-z0-9._-]+", segment) is None for segment in segments):
         raise ValueError(f"Path contains unsupported characters: {source_path!r}")
 
-    # Casefold segments for case-insensitive exclusion checking
+    # Casefold segments so neither an exclusion nor a rule is missed because of case
     casefolded_segments = tuple(seg.casefold() for seg in segments)
 
     # Reject explicitly excluded subfolders (case-insensitive)
@@ -84,10 +85,14 @@ def department_for(source_path: str) -> str:
         if len(casefolded_segments) >= len(excluded) and casefolded_segments[: len(excluded)] == excluded:
             raise ValueError(f"Path is explicitly excluded from ingestion: {source_path!r}")
 
-    # Match against pre-sorted mappings (case-sensitive)
-    tuple_segments = tuple(segments)
+    # Longest first, so the first match is the most specific rule. It decides alone: falling
+    # back to a wider rule could give a restricted page to every role.
     for prefix_segments, department in _SORTED_MAPPINGS:
-        if len(tuple_segments) >= len(prefix_segments) and tuple_segments[: len(prefix_segments)] == prefix_segments:
-            return department
+        size = len(prefix_segments)
+        if casefolded_segments[:size] != tuple(seg.casefold() for seg in prefix_segments):
+            continue
+        if tuple(segments[:size]) != prefix_segments:
+            raise ValueError(f"Path differs from its mapping rule in upper or lower case: {source_path!r}")
+        return department
 
     raise ValueError(f"Unmapped handbook path: {source_path!r}")
