@@ -127,6 +127,15 @@ class QueryLogger:
             "status": status,
         })
 
+    def record_sign_out(self, *, user: str, request_id: str) -> None:
+        """Record that a user ended a token."""
+        self._add({
+            "event": "sign_out",
+            "request_id": request_id,
+            "user": self._safe(user),
+            "status": "success",
+        })
+
     def record(
         self, *, role: str, retrieved: list[tuple[str, float]], citations: list[str],
         latency_ms: float, status: str, prompt_tokens: int | None = None,
