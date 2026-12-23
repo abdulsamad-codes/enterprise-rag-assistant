@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Lock
 from time import perf_counter
 
+import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -16,6 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from src.api.auth import TokenAuth
+from src.api.limits import BodyLimit, LimitExceeded, Limits, UsageLimiter
 from src.core.config import allowed_departments
 from src.core.query_log import QueryLogger
 from src.generation.answer import answer_question
@@ -24,6 +26,9 @@ from src.generation.groq_client import GroqClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
+
+# Characters, about 300 words. Search time grows with the length of the question.
+MAX_QUESTION_LENGTH = 2000
 
 
 class LoginRequest(BaseModel):
@@ -41,6 +46,8 @@ class AskRequest(BaseModel):
     def require_question(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("Question must not be blank")
+        if len(value) > MAX_QUESTION_LENGTH:
+            raise ValueError(f"Question must be at most {MAX_QUESTION_LENGTH} characters")
         return value
 
 
@@ -56,6 +63,7 @@ def create_app(
     auth: TokenAuth | None = None,
     db_path: str | None = None,
     clock=time.monotonic,
+    limits: Limits | None = None,
 ) -> FastAPI:
     """Build the app with optional test dependencies; production reads configuration from the environment."""
     logger = None
@@ -73,7 +81,12 @@ def create_app(
             if previous is not None:
                 previous.close()
 
+    # Read here, so a wrong setting stops startup instead of failing the first question.
+    limiter = UsageLimiter(limits if limits is not None else Limits.from_env())
+
     app = FastAPI(lifespan=lifespan)
+    app.add_middleware(BodyLimit)
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
         # Validation errors can include the original input, including login passwords.
@@ -133,16 +146,20 @@ def create_app(
         except (IndexUnavailable, ValueError):
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
-    def verified_role(
+    def verified_user(
         credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    ) -> str:
+    ) -> tuple[str, str]:
+        """Return the user ID and role from a valid token."""
         # Invalid and expired tokens share one response to avoid revealing signature state.
         if credentials is None:
             raise HTTPException(status_code=401, detail="invalid or expired token")
+        token = credentials.credentials
         try:
-            return get_auth().verify(credentials.credentials)
+            role = get_auth().verify(token)
         except ValueError:
             raise HTTPException(status_code=401, detail="invalid or expired token") from None
+        # Safe to read without checking again only because verify has just accepted this token.
+        return jwt.decode(token, options={"verify_signature": False})["sub"], role
 
     @app.post("/auth/login")
     def login(request: LoginRequest):
@@ -191,27 +208,43 @@ def create_app(
         return {"status": "ok"}
 
     @app.post("/ask", response_model=AskResponse)
-    def ask(request: AskRequest, role: str = Depends(verified_role)):
+    def ask(request: AskRequest, identity: tuple[str, str] = Depends(verified_user)):
+        user, role = identity
         started = perf_counter()
+        try:
+            with limiter.question(user) as usage:
+                return answer(request.question, role, usage, started)
+        except LimitExceeded as refused:
+            if refused.first:
+                record_query(role, request.question, [], None, "limited", started)
+            raise HTTPException(
+                status_code=429,
+                detail="too many questions, try again later",
+                headers={"Retry-After": str(refused.retry_after)},
+            ) from None
+
+    def answer(question: str, role: str, usage, started: float) -> AskResponse:
         try:
             index, by_id = get_index()
         except HTTPException:
-            record_query(role, request.question, [], None, "unavailable", started)
+            record_query(role, question, [], None, "unavailable", started)
             raise
         # Search scores the full corpus, then masks departments before selecting top-k.
-        matches = index.search(request.question, allowed_departments(role), k=3)
+        matches = index.search(question, allowed_departments(role), k=3)
         if not matches:
-            record_query(role, request.question, [], None, "not_found", started)
+            record_query(role, question, [], None, "not_found", started)
             return AskResponse(answer=NOT_FOUND, citations=[], found=False)
         permitted = [by_id[chunk_id] for chunk_id, _score in matches]
         try:
-            answer = answer_question(request.question, permitted, client_factory())
+            result = answer_question(question, permitted, client_factory())
         except Exception:
             # Provider errors may contain credentials and must never reach the caller.
-            record_query(role, request.question, matches, None, "unavailable", started)
+            record_query(role, question, matches, None, "unavailable", started)
             raise HTTPException(status_code=503, detail="service unavailable") from None
-        record_query(role, request.question, matches, answer, "found" if answer.found else "not_found", started)
-        return AskResponse(answer=answer.text, citations=list(answer.citations), found=answer.found)
+        # Counted before logging, so a log failure does not make the answer free.
+        usage.add(result.prompt_tokens, result.completion_tokens)
+        record_query(role, question, matches, result, "found" if result.found else "not_found", started)
+        return AskResponse(answer=result.text, citations=list(result.citations), found=result.found)
 
     return app
 

@@ -194,7 +194,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-16 | Nothing. | Nothing. | Not met. Local accounts only. |
 | FR-17 | `src/api/auth.py` | `tests/test_api_auth.py` | Partly met. Removed users and changed roles are rejected. A changed password is not, and there is no logout, issuer or audience. |
 | FR-18 | `src/core/query_log.py` | `tests/test_query_log.py` | Partly met. Questions are logged without a user, request ID or removed citations. Sign-ins are not logged. |
-| FR-19 | Nothing. | Nothing. | Not met. |
+| FR-19 | `src/api/limits.py`, `src/api/app.py` | `tests/test_limits.py` | Met. Counts are kept in memory, so a restart sets them back to zero. |
 | FR-20 | `src/generation/prompt.py` | `tests/test_prompt.py` | Partly met. A plain closing marker is removed. A nested marker, and a forged chunk ID inside page text, both get through. Roadmap item 35. |
 | FR-21 | Nothing. | Nothing. | Not met. The interface is not merged. Roadmap item 27. |
 | FR-22 | Nothing. | Nothing. | Not met. Roadmap item 27. |
@@ -217,4 +217,4 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 
 ### What the matrix shows
 
-Of the 45 requirements, 10 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, NFR-07), 18 are partly met and 17 are not met. The State column says what each one is missing.
+Of the 45 requirements, 11 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07), 18 are partly met and 16 are not met. The State column says what each one is missing.

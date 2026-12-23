@@ -234,7 +234,9 @@ Token counts are **not** in the response either. They exist for the query log (F
 | The role may not see the only relevant document | 200 | **byte-identical to the row above** |
 | Token expired | 401 | one generic message |
 | Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
-| Question empty or whitespace | 422 | which field was wrong |
+| Question empty, whitespace or over 2,000 characters | 422 | which field was wrong |
+| Body over 64 KB | 413 | `"request too large"` |
+| Usage limit reached (questions per minute, questions at once, or tokens per day) | 429 | one message for all of them, and a `Retry-After` header |
 | Provider failed, timed out, or exhausted its retries | 503 | `"service unavailable"` |
 | Chunk store unreachable, or index not built | 503 | identical to the row above |
 
