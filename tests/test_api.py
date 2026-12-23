@@ -180,6 +180,9 @@ def query_events(monkeypatch):
         def record(self, **event):
             events.append(event)
 
+        def record_sign_in(self, **_event):
+            pass
+
         def close(self):
             pass
 
@@ -233,7 +236,8 @@ def test_real_query_log_is_flushed_when_app_stops(auth, tmp_path, monkeypatch):
             assert response.status_code == 200
 
     events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert len(events) == 2
+    assert [event["event"] for event in events] == ["sign_in", "question"] * 2
+    events = [event for event in events if event["event"] == "question"]
     assert all(event["role"] == "new_hire" and not event["retrieved"] for event in events)
     assert all("question" not in event and "answer" not in event for event in events)
 
@@ -242,6 +246,9 @@ def test_query_log_failure_returns_service_unavailable(client, monkeypatch):
     class FailingLogger:
         def record(self, **_event):
             raise RuntimeError("private log details")
+
+        def record_sign_in(self, **_event):
+            pass
 
         def close(self):
             pass

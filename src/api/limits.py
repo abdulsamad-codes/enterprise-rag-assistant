@@ -1,4 +1,4 @@
-"""Limits on request size and on how much each user can ask (FR-19).
+"""Limits on request size, sign-in attempts and how much each user can ask (FR-19).
 
 Usage is counted in this process's memory. The service runs as a single worker, so the
 counts are complete, but a restart sets them back to zero.
@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Lock
+from uuid import uuid4
 
 # FR-19 fixes this at 64 KB. A question and its JSON wrapping need far less.
 MAX_BODY_BYTES = 64 * 1024
@@ -20,8 +21,38 @@ MAX_BODY_BYTES = 64 * 1024
 # let a provider that stops reporting switch the daily limits off.
 UNREPORTED_TOKENS = 5_000
 
+# Stops password guessing: at most 960 guesses a day for one name. The cost is that someone
+# who knows a colleague's name can keep them from signing in, which a lower number eases.
+MAX_FAILED_SIGN_INS = 10
+SIGN_IN_WINDOW = 15 * 60
+
 _MINUTE = 60
 _DAY = 86_400
+
+
+class RequestId:
+    """Give every request its own ID, for finding one person's problem in the log.
+
+    A caller's own ID is ignored, so nobody can make two events look like one.
+    """
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        request_id = uuid4().hex
+        scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_with_id(message):
+            if message["type"] == "http.response.start":
+                headers = [*message.get("headers", []), (b"x-request-id", request_id.encode())]
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self._app(scope, receive, send_with_id)
 
 
 class BodyLimit:
@@ -123,6 +154,51 @@ class LimitExceeded(Exception):
         # True for a user's first refusal in a minute. Logging only those keeps a script
         # that ignores refusals from filling the disk.
         self.first = first
+
+
+class SignInLimiter:
+    """Limit failed sign-ins per name. Unknown names count too, so a reply reveals nothing."""
+
+    def __init__(self, *, clock=time.time) -> None:
+        self._clock = clock
+        self._lock = Lock()
+        self._attempts: dict[str, deque[float]] = {}
+        self._last_logged: dict[str, float] = {}
+        self._swept = float("-inf")
+
+    def attempt(self, name: str) -> None:
+        """Count an attempt before the password is checked, or raise LimitExceeded.
+
+        Counting first means many guesses sent at the same moment cannot all get through.
+        """
+        with self._lock:
+            now = self._clock()
+            self._sweep(now)
+            attempts = self._attempts.setdefault(name, deque())
+            while attempts and now - attempts[0] >= SIGN_IN_WINDOW:
+                attempts.popleft()
+            if len(attempts) >= MAX_FAILED_SIGN_INS:
+                first = now - self._last_logged.get(name, float("-inf")) >= _MINUTE
+                if first:
+                    self._last_logged[name] = now
+                raise LimitExceeded(SIGN_IN_WINDOW - (now - attempts[0]), first)
+            attempts.append(now)
+
+    def succeeded(self, name: str) -> None:
+        with self._lock:
+            self._attempts.pop(name, None)
+
+    def _sweep(self, now: float) -> None:
+        # Anyone can send any name, so names nobody tried lately must not stay in memory.
+        if now - self._swept < _MINUTE:
+            return
+        self._swept = now
+        for name, attempts in list(self._attempts.items()):
+            if now - attempts[-1] >= SIGN_IN_WINDOW:
+                del self._attempts[name]
+        for name, logged in list(self._last_logged.items()):
+            if now - logged >= _MINUTE:
+                del self._last_logged[name]
 
 
 class _Usage:

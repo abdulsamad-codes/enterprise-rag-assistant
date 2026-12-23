@@ -58,7 +58,16 @@ class TokenAuth:
             algorithm="HS256",
         )
 
+    def knows(self, username: str) -> bool:
+        """Tell whether this name is configured. For the log only, never for a reply."""
+        return username in self._users
+
     def verify(self, token: str) -> str:
+        """Return the role from a valid token."""
+        return self.identify(token)[1]
+
+    def identify(self, token: str) -> tuple[str, str]:
+        """Return the user ID and role from a valid token."""
         try:
             claims = jwt.decode(
                 token, self._secret, algorithms=["HS256"],
@@ -70,4 +79,4 @@ class TokenAuth:
         entry = self._users.get(claims["sub"])
         if not entry or claims["role"] != entry[1]:
             raise ValueError("Invalid token")
-        return entry[1]
+        return claims["sub"], entry[1]

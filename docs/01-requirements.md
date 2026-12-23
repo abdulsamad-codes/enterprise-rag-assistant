@@ -193,7 +193,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_live_index.py`, `tests/test_api.py::test_a_deleted_document_stops_being_served_without_a_restart` | Met. |
 | FR-16 | Nothing. | Nothing. | Not met. Local accounts only. |
 | FR-17 | `src/api/auth.py` | `tests/test_api_auth.py` | Partly met. Removed users and changed roles are rejected. A changed password is not, and there is no logout, issuer or audience. |
-| FR-18 | `src/core/query_log.py` | `tests/test_query_log.py` | Partly met. Questions are logged without a user, request ID or removed citations. Sign-ins are not logged. |
+| FR-18 | `src/core/query_log.py`, `src/api/app.py`, `src/cli.py` (`verify-log`) | `tests/test_audit_log.py`, `tests/test_query_log.py` | Partly met. Questions and sign-ins are recorded with user, request ID, time and outcome, one JSON object per line, which monitoring tools can read. Changing or removing a line is detected but not prevented. |
 | FR-19 | `src/api/limits.py`, `src/api/app.py` | `tests/test_limits.py` | Met. Counts are kept in memory, so a restart sets them back to zero. |
 | FR-20 | `src/generation/prompt.py` | `tests/test_prompt.py` | Partly met. A plain closing marker is removed. A nested marker, and a forged chunk ID inside page text, both get through. Roadmap item 35. |
 | FR-21 | Nothing. | Nothing. | Not met. The interface is not merged. Roadmap item 27. |

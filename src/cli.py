@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
+from src.core.query_log import log_files, verify_log
 from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
@@ -164,6 +165,20 @@ def _print_answer(args: argparse.Namespace, permitted: list) -> int:
     return 0
 
 
+def _verify_log(args: argparse.Namespace) -> int:
+    files = log_files(args.path)
+    if not files:
+        return _fail(f"no log at {args.path}", 1)
+    try:
+        count, problem = verify_log(files)
+    except OSError:
+        return _fail(f"{args.path} cannot be read", 1)
+    if problem:
+        return _fail(f"{problem} ({count} good records before it)", 1)
+    print(f"{count} records in {len(files)} files, no changes found")
+    return 0
+
+
 def main(argv: list[str] | None = None, client_factory=_default_client_factory) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -190,6 +205,12 @@ def main(argv: list[str] | None = None, client_factory=_default_client_factory) 
     )
     ask_parser.add_argument("question")
     ask_parser.set_defaults(handler=_ask)
+
+    verify_parser = commands.add_parser(
+        "verify-log", help="check that no line of the audit log was changed or removed"
+    )
+    verify_parser.add_argument("path", nargs="?", default="logs/queries.jsonl")
+    verify_parser.set_defaults(handler=_verify_log)
 
     args = parser.parse_args(argv)
     # Carried on the namespace so the handlers keep their single-argument shape.

@@ -117,6 +117,8 @@ def _read_usage(path: Path) -> dict:
         events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         if any(not isinstance(event, dict) for event in events):
             raise ValueError("query log event is not an object")
+        # The same file also records sign-ins, which are not part of the measurement.
+        events = [event for event in events if event.get("event", "question") == "question"]
         prompt_values = [
             event["prompt_tokens"]
             for event in events

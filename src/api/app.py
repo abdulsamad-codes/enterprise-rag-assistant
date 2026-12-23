@@ -4,20 +4,20 @@ import os
 import sqlite3
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
 
-import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.auth import TokenAuth
-from src.api.limits import BodyLimit, LimitExceeded, Limits, UsageLimiter
+from src.api.limits import BodyLimit, LimitExceeded, Limits, RequestId, SignInLimiter, UsageLimiter
 from src.core.config import allowed_departments
 from src.core.query_log import QueryLogger
 from src.generation.answer import answer_question
@@ -33,8 +33,9 @@ MAX_QUESTION_LENGTH = 2000
 
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    username: str
-    password: str
+    # Bounded, because every name tried is remembered for a while.
+    username: str = Field(max_length=256)
+    password: str = Field(max_length=1024)
 
 
 class AskRequest(BaseModel):
@@ -55,6 +56,21 @@ class AskResponse(BaseModel):
     answer: str
     citations: list[str]
     found: bool
+
+
+@dataclass(frozen=True)
+class Asker:
+    """Who asked, and in which request."""
+
+    user: str
+    role: str
+    request_id: str
+
+
+def too_many(detail: str, refused: LimitExceeded) -> HTTPException:
+    return HTTPException(
+        status_code=429, detail=detail, headers={"Retry-After": str(refused.retry_after)}
+    )
 
 
 def create_app(
@@ -83,9 +99,12 @@ def create_app(
 
     # Read here, so a wrong setting stops startup instead of failing the first question.
     limiter = UsageLimiter(limits if limits is not None else Limits.from_env())
+    sign_ins = SignInLimiter()
 
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(BodyLimit)
+    # Added last, so it runs first and even a refused body gets an ID.
+    app.add_middleware(RequestId)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
@@ -100,18 +119,30 @@ def create_app(
     supplied_chunks = list(chunks) if chunks is not None else None
     database = db_path or os.environ.get("CHUNK_DB_PATH", "data/chunks.db")
 
-    def record_query(role, question, matches, answer, status, started):
+    def get_logger() -> QueryLogger:
         nonlocal logger
+        # Create the writer once, even when concurrent requests arrive at startup.
+        with logger_lock:
+            if logger is None:
+                logger = QueryLogger(
+                    path=os.environ.get("QUERY_LOG_PATH", "logs/queries.jsonl"),
+                    content_logging=os.environ.get("QUERY_LOG_CONTENT") == "1",
+                )
+            return logger
+
+    def record_sign_in(user, status, request_id):
         try:
-            # Create the writer once, even when concurrent requests arrive at startup.
-            with logger_lock:
-                if logger is None:
-                    logger = QueryLogger(
-                        path=os.environ.get("QUERY_LOG_PATH", "logs/queries.jsonl"),
-                        content_logging=os.environ.get("QUERY_LOG_CONTENT") == "1",
-                    )
-            logger.record(
-                role=role,
+            get_logger().record_sign_in(user=user, status=status, request_id=request_id)
+        except (OSError, RuntimeError):
+            raise HTTPException(status_code=503, detail="service unavailable") from None
+
+    def record_query(asker, question, matches, answer, status, started):
+        try:
+            get_logger().record(
+                user=asker.user,
+                role=asker.role,
+                request_id=asker.request_id,
+                removed=answer.dropped if answer else (),
                 retrieved=matches,
                 citations=list(answer.citations) if answer else [],
                 latency_ms=round((perf_counter() - started) * 1000, 3),
@@ -153,19 +184,28 @@ def create_app(
         # Invalid and expired tokens share one response to avoid revealing signature state.
         if credentials is None:
             raise HTTPException(status_code=401, detail="invalid or expired token")
-        token = credentials.credentials
         try:
-            role = get_auth().verify(token)
+            return get_auth().identify(credentials.credentials)
         except ValueError:
             raise HTTPException(status_code=401, detail="invalid or expired token") from None
-        # Safe to read without checking again only because verify has just accepted this token.
-        return jwt.decode(token, options={"verify_signature": False})["sub"], role
 
     @app.post("/auth/login")
-    def login(request: LoginRequest):
-        token = get_auth().login(request.username, request.password)
+    def login(request: LoginRequest, http: Request):
+        checker, request_id = get_auth(), http.state.request_id
+        # An unknown name may be a password typed into the wrong field, so it is not stored.
+        user = request.username if checker.knows(request.username) else None
+        try:
+            sign_ins.attempt(request.username)
+        except LimitExceeded as refused:
+            if refused.first:
+                record_sign_in(user, "limited", request_id)
+            raise too_many("too many sign-in attempts, try again later", refused) from None
+        token = checker.login(request.username, request.password)
+        # Recorded before replying, so nobody gets a token that the log does not show.
+        record_sign_in(user, "failed" if token is None else "success", request_id)
         if token is None:
             raise HTTPException(status_code=401, detail="invalid credentials")
+        sign_ins.succeeded(request.username)
         return {"token": token}
 
     def probe_store() -> None:
@@ -208,42 +248,38 @@ def create_app(
         return {"status": "ok"}
 
     @app.post("/ask", response_model=AskResponse)
-    def ask(request: AskRequest, identity: tuple[str, str] = Depends(verified_user)):
-        user, role = identity
+    def ask(request: AskRequest, http: Request, identity: tuple[str, str] = Depends(verified_user)):
+        asker = Asker(*identity, http.state.request_id)
         started = perf_counter()
         try:
-            with limiter.question(user) as usage:
-                return answer(request.question, role, usage, started)
+            with limiter.question(asker.user) as usage:
+                return answer(request.question, asker, usage, started)
         except LimitExceeded as refused:
             if refused.first:
-                record_query(role, request.question, [], None, "limited", started)
-            raise HTTPException(
-                status_code=429,
-                detail="too many questions, try again later",
-                headers={"Retry-After": str(refused.retry_after)},
-            ) from None
+                record_query(asker, request.question, [], None, "limited", started)
+            raise too_many("too many questions, try again later", refused) from None
 
-    def answer(question: str, role: str, usage, started: float) -> AskResponse:
+    def answer(question: str, asker: Asker, usage, started: float) -> AskResponse:
         try:
             index, by_id = get_index()
         except HTTPException:
-            record_query(role, question, [], None, "unavailable", started)
+            record_query(asker, question, [], None, "unavailable", started)
             raise
         # Search scores the full corpus, then masks departments before selecting top-k.
-        matches = index.search(question, allowed_departments(role), k=3)
+        matches = index.search(question, allowed_departments(asker.role), k=3)
         if not matches:
-            record_query(role, question, [], None, "not_found", started)
+            record_query(asker, question, [], None, "not_found", started)
             return AskResponse(answer=NOT_FOUND, citations=[], found=False)
         permitted = [by_id[chunk_id] for chunk_id, _score in matches]
         try:
             result = answer_question(question, permitted, client_factory())
         except Exception:
             # Provider errors may contain credentials and must never reach the caller.
-            record_query(role, question, matches, None, "unavailable", started)
+            record_query(asker, question, matches, None, "unavailable", started)
             raise HTTPException(status_code=503, detail="service unavailable") from None
         # Counted before logging, so a log failure does not make the answer free.
         usage.add(result.prompt_tokens, result.completion_tokens)
-        record_query(role, question, matches, result, "found" if result.found else "not_found", started)
+        record_query(asker, question, matches, result, "found" if result.found else "not_found", started)
         return AskResponse(answer=result.text, citations=list(result.citations), found=result.found)
 
     return app
