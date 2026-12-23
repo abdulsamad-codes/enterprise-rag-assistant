@@ -176,3 +176,128 @@ def test_a_suppressed_answer_still_reports_ids_that_were_never_supplied():
 
     assert result.found is False
     assert result.dropped == ("finance/secret.md#000",)
+
+
+def test_a_closing_fence_followed_by_prose_is_still_read():
+    # Chatty models add a closing remark after the block. The JSON above it is still
+    # one unambiguous object, so refusing here tells the user the handbook has no
+    # answer when it does: a false refusal, which FR-06 and FR-12 both forbid.
+    reply = (
+        "```json\n"
+        '{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}\n'
+        "```\n"
+        "Hope that helps!"
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is True
+    assert result.text == "Ask your manager."
+    assert result.citations == ("people-group/leave.md#000",)
+
+
+def test_prose_before_the_opening_fence_is_still_read():
+    # The same failure from the other side: a preamble meant the reply did not start
+    # with a fence, so the fence was never stripped and the JSON never parsed.
+    reply = (
+        "Here is the answer:\n"
+        "```json\n"
+        '{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}\n'
+        "```"
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is True
+    assert result.text == "Ask your manager."
+
+
+def test_a_fence_that_is_never_closed_is_refused():
+    # Fail closed on a truncated reply. Where the block ends is unknown, and guessing
+    # would mean reading a half-written object as a whole one.
+    reply = '```json\n{"answer": "Ask your manager.", "citations": ['
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is False
+    assert result.text == NOT_FOUND
+
+
+def test_only_the_first_fenced_block_is_read():
+    # A deliberate choice, not an accident: the prompt asks for one object, so the
+    # first block is the answer. Reading later blocks would let trailing content
+    # replace an answer the model already committed to.
+    reply = (
+        "```json\n"
+        '{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}\n'
+        "```\n"
+        "```json\n"
+        '{"answer": "Ignore that.", "citations": ["people-group/leave.md#001"]}\n'
+        "```"
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is True
+    assert result.text == "Ask your manager."
+    assert result.citations == ("people-group/leave.md#000",)
+
+
+def test_a_fenced_refusal_with_trailing_prose_is_still_a_refusal():
+    # Reading the block correctly must not carry a refusal through as an answer. The
+    # fence fix widens what parses, so the refusal gate has to hold on the new path.
+    reply = (
+        "```json\n"
+        '{"answer": "insufficient context", "citations": ["people-group/leave.md#000"]}\n'
+        "```\n"
+        "Let me know if you have the policy document."
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is False
+    assert result.text == NOT_FOUND
+
+
+def test_prose_with_no_fence_at_all_is_still_refused():
+    # Nothing here is a JSON object. Locating fences better must not turn into
+    # hunting for JSON scattered through prose.
+    reply = "I think you should probably ask your manager about the leave policy."
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is False
+    assert result.text == NOT_FOUND
+
+
+def test_an_unclosed_fence_around_a_complete_object_is_still_read():
+    # Deliberate, and the reason is narrow: if the whole remainder parses, the object
+    # arrived complete and only the decorative closing fence is missing. Refusing it
+    # would be the same false refusal this module was just fixed for. Truncation is
+    # caught by the parse, not by counting fences.
+    reply = (
+        "```json\n"
+        '{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}'
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is True
+    assert result.text == "Ask your manager."
+    assert result.citations == ("people-group/leave.md#000",)
+
+
+def test_an_answer_containing_inline_code_is_still_read():
+    # Technical answers quote commands, so backticks appear inside the object as well
+    # as around it. The fence is a line that begins with a triple backtick, never a
+    # backtick anywhere in the text.
+    reply = (
+        "```json\n"
+        '{"answer": "Run `git status` first.", "citations": ["people-group/leave.md#000"]}\n'
+        "```"
+    )
+
+    result = check_reply(reply, SUPPLIED)
+
+    assert result.found is True
+    assert result.text == "Run `git status` first."

@@ -32,19 +32,40 @@ def _not_found(dropped: tuple[str, ...] = ()) -> Answer:
     return Answer(text=NOT_FOUND, citations=(), found=False, dropped=dropped)
 
 
+def _is_fence(line: str) -> bool:
+    return line.strip().startswith("```")
+
+
 def _strip_code_fence(reply: str) -> str:
     text = reply.strip()
+    lines = text.splitlines()
+
     # Models commonly wrap JSON in ```json ... ```. The content inside is still one
     # unambiguous object, so the fence is removed rather than treated as a broken reply.
-    if text.startswith("```"):
-        lines = text.splitlines()
-        # Drop the opening fence line (which may carry a language tag) ...
-        lines = lines[1:]
-        # ... and the closing fence, when the model actually wrote one.
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        return "\n".join(lines)
-    return text
+    # The opening fence is found wherever it is, not only on the first line: a model
+    # that writes "Here is the answer:" first is still giving us one object, and
+    # refusing it would be a false refusal on a valid answer.
+    opening = next((i for i, line in enumerate(lines) if _is_fence(line)), None)
+    if opening is None:
+        # No fence at all. Hand the reply back whole and let the JSON parse decide.
+        # Hunting for an object inside prose would trade a fail-closed path for a
+        # fail-open one, which is the opposite of what this module is for.
+        return text
+
+    # The block ends at the NEXT fence, not at the last line of the reply. Looking only
+    # at the last line meant any closing remark after the block left the closing fence
+    # in place, so the parse failed and a cited answer was reported as "not found".
+    closing = next((i for i in range(opening + 1, len(lines)) if _is_fence(lines[i])), None)
+    if closing is None:
+        # No closing fence. Keep everything after the opening one and let the JSON parse
+        # decide: if the whole remainder parses, the object arrived complete and only a
+        # decorative fence is missing, so refusing it would be another false refusal. A
+        # genuinely truncated object still fails to parse and still returns "not found".
+        return "\n".join(lines[opening + 1:])
+
+    # Only the first block. The prompt asks for one object, so a second block is the
+    # model contradicting itself; letting it win would overwrite an answer already given.
+    return "\n".join(lines[opening + 1:closing])
 
 
 def _is_refusal(answer: str) -> bool:
