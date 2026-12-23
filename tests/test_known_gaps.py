@@ -175,7 +175,6 @@ def test_unchanged_page_is_not_chunked_again(tmp_path, monkeypatch):
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="The ingest command exposes a traceback when data is missing")
 def test_missing_data_folder_produces_a_cli_error(tmp_path, monkeypatch, capsys):
     manifest = tmp_path / "manifest.csv"
     source = "finance/expenses.md"

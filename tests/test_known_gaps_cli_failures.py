@@ -1,5 +1,7 @@
 """Record CLI failures that can expose secrets or leave users with a traceback."""
 
+import hashlib
+
 import pytest
 
 from src import cli
@@ -88,3 +90,86 @@ def test_invalid_database_returns_a_clean_error(tmp_path, capsys):
     assert code != 0
     assert captured.out == ""
     assert captured.err
+
+
+def _manifest_row(path, source_path, department, text):
+    """Write one page and the manifest that lists it, and return the manifest path."""
+    page = path / "data" / department / source_path
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(text, encoding="utf-8")
+    checksum = hashlib.sha256(page.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    manifest = path / "manifest.csv"
+    manifest.write_text(
+        f"source_path,department,sha256\n{source_path},{department},{checksum}\n",
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def test_ingest_into_an_invalid_database_returns_a_clean_error(tmp_path, monkeypatch, capsys):
+    # The same fault as the ask command's, which already reports it: a --db that names a
+    # file SQLite cannot open. The ingest command raised the driver's DatabaseError
+    # straight at the user, and that message quotes the path it was given.
+    manifest = _manifest_row(tmp_path, "people-group/leave.md", "people", "Ask your manager.\n")
+    monkeypatch.setattr(cli, "MANIFEST_PATH", manifest)
+    monkeypatch.setattr(cli, "DATA_ROOT", tmp_path / "data")
+    invalid = tmp_path / "invalid.db"
+    invalid.write_bytes(b"This is not a SQLite database.")
+
+    code = cli.main(["ingest", "--db", str(invalid)])
+
+    captured = capsys.readouterr()
+    assert code != 0
+    assert captured.out == ""
+    assert captured.err
+
+
+def test_ingest_with_a_malformed_manifest_returns_a_clean_error(tmp_path, monkeypatch, capsys):
+    # ingest() now refuses a manifest whose header is missing a column, so that a
+    # well-formed-looking file cannot read as "no rows" and report a successful run of
+    # nothing. That refusal reached the user as a traceback, which is the same fault
+    # dressed differently: the command failed without saying so in a usable way.
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("wrong,headers\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "MANIFEST_PATH", manifest)
+    monkeypatch.setattr(cli, "DATA_ROOT", tmp_path / "data")
+
+    code = cli.main(["ingest", "--db", str(tmp_path / "chunks.db")])
+
+    captured = capsys.readouterr()
+    assert code != 0
+    assert captured.out == ""
+    assert captured.err
+
+
+def test_ingest_with_a_missing_page_returns_a_clean_error(tmp_path, monkeypatch, capsys):
+    # A page listed in the manifest but absent from data/ must never be skipped silently,
+    # so ingest() lets the read fail. The command then printed a FileNotFoundError whose
+    # message is a filesystem path built from manifest content.
+    manifest = _manifest_row(tmp_path, "people-group/leave.md", "people", "Ask your manager.\n")
+    monkeypatch.setattr(cli, "MANIFEST_PATH", manifest)
+    # Point at a data root that does not hold the page the manifest lists.
+    monkeypatch.setattr(cli, "DATA_ROOT", tmp_path / "elsewhere")
+
+    code = cli.main(["ingest", "--db", str(tmp_path / "chunks.db")])
+
+    captured = capsys.readouterr()
+    assert code != 0
+    assert captured.out == ""
+    assert captured.err
+
+
+def test_ingest_with_no_manifest_returns_a_clean_error(tmp_path, monkeypatch, capsys):
+    # Checked before the store is opened, so a missing manifest cannot create a database
+    # as a side effect of a run that was always going to fail.
+    monkeypatch.setattr(cli, "MANIFEST_PATH", tmp_path / "absent.csv")
+    monkeypatch.setattr(cli, "DATA_ROOT", tmp_path / "data")
+    db = tmp_path / "chunks.db"
+
+    code = cli.main(["ingest", "--db", str(db)])
+
+    captured = capsys.readouterr()
+    assert code != 0
+    assert captured.out == ""
+    assert captured.err
+    assert not db.exists()

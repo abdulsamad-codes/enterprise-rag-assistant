@@ -147,9 +147,9 @@ def test_cli_closes_store_when_ingestion_fails(monkeypatch):
     monkeypatch.setattr(cli, "ChunkStore", FailingStore)
     monkeypatch.setattr(cli, "ingest", fail_ingestion)
 
-    with pytest.raises(OSError, match="unreadable page"):
-        cli.main(["ingest", "--db", "unused.db"])
-
+    # The command reports the failure rather than raising it, so what is checked here is
+    # the guarantee this test was always about: the store is closed on the failing path.
+    assert cli.main(["ingest", "--db", "unused.db"]) != 0
     assert closed == [True]
 
 
