@@ -2,14 +2,16 @@ import re
 from collections.abc import Mapping
 from types import MappingProxyType
 
-# Excluded path prefixes (stored in lowercase for case-insensitive matching)
-EXCLUDED_PREFIXES: tuple[tuple[str, ...], ...] = (
+from src.core.config import ACCESS_CONFIG
+
+# Demo exclusions (stored in lowercase for case-insensitive matching)
+_DEMO_EXCLUDED: tuple[tuple[str, ...], ...] = (
     ("finance", "readmes"),
     ("finance", "jihu-support"),
 )
 
-# Source-of-truth folder mapping table (path tuple -> department)
-_MAPPING_DATA: dict[tuple[str, ...], str] = {
+# Demo folder mapping table (path tuple -> department)
+_DEMO_MAPPINGS: dict[tuple[str, ...], str] = {
     ("people-group", "general-onboarding"): "onboarding",
     ("people-group", "general-onboarding", "tanewki-tips.md"): "people",
     ("people-group", "general-onboarding", "_index.md"): "people",
@@ -29,8 +31,15 @@ _MAPPING_DATA: dict[tuple[str, ...], str] = {
     ("tools-and-tips",): "general",
 }
 
-# Immutable mapping proxy exposed for inspection and cross-module testing
-DEPARTMENT_MAPPINGS: Mapping[tuple[str, ...], str] = MappingProxyType(_MAPPING_DATA)
+# A customer's file replaces both demo tables completely. Mixing them would give access
+# to folders the customer never listed.
+EXCLUDED_PREFIXES: tuple[tuple[str, ...], ...] = (
+    _DEMO_EXCLUDED if ACCESS_CONFIG is None else ACCESS_CONFIG.excluded
+)
+# Immutable mapping exposed for inspection and cross-module testing
+DEPARTMENT_MAPPINGS: Mapping[tuple[str, ...], str] = (
+    MappingProxyType(_DEMO_MAPPINGS) if ACCESS_CONFIG is None else ACCESS_CONFIG.path_rules
+)
 
 # Pre-sort mappings by tuple length descending once at module load
 _SORTED_MAPPINGS: tuple[tuple[tuple[str, ...], str], ...] = tuple(
