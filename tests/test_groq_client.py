@@ -297,3 +297,26 @@ def test_a_single_attempt_is_allowed():
 
     assert factory.made[0]["max_retries"] == 0
     assert client.worst_case_seconds == DEFAULT_TIMEOUT
+
+
+@pytest.mark.parametrize("blank", [" ", "   ", "\t\r\n"], ids=repr)
+@pytest.mark.parametrize("source", ["argument", "environment"])
+def test_a_key_made_only_of_spaces_is_refused_as_missing(monkeypatch, blank, source):
+    # A blank argument is refused even when the environment has a key: it was given on
+    # purpose, so quietly using another key would hide the mistake.
+    monkeypatch.setenv("GROQ_API_KEY", KEY if source == "argument" else blank)
+    factory = fake_factory()
+
+    with pytest.raises(ValueError, match="GROQ_API_KEY is not set"):
+        GroqClient(api_key=blank if source == "argument" else None, client_factory=factory)
+
+    assert factory.made == []
+
+
+def test_spaces_around_a_key_are_removed():
+    # A key read from a file often ends with a line break, which no header can carry.
+    factory = fake_factory()
+
+    GroqClient(api_key=f" {KEY}\n", client_factory=factory)
+
+    assert factory.made[0]["api_key"] == KEY

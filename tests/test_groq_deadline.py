@@ -1,0 +1,344 @@
+"""The provider call against a real HTTP server on this machine (NFR-01).
+
+The real groq SDK is used, so these tests see its retries, its waits and its sockets.
+The server chooses how to misbehave from the prompt text. No key and no internet needed.
+"""
+
+import gc
+import json
+import os
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import pytest
+
+from src.generation import groq_client
+from src.generation.groq_client import LATENCY_BUDGET, GroqClient, ProviderError, ProviderTimeout
+
+KEY = "gsk-test-key-not-real"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _http(status, body, *headers):
+    head = [f"HTTP/1.1 {status}", "Content-Type: application/json", f"Content-Length: {len(body)}"]
+    return "\r\n".join([*head, *headers, "", ""]).encode() + body
+
+
+def _reply(text):
+    return json.dumps({
+        "id": "1", "object": "chat.completion", "created": 1, "model": "m",
+        "choices": [{"index": 0, "finish_reason": "stop",
+                     "message": {"role": "assistant", "content": text}}],
+        "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+    }).encode()
+
+
+class _Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        try:
+            while self._one_request():
+                pass
+        except OSError:
+            pass
+        self.server.closed.set()
+
+    def _one_request(self):
+        length = 0
+        if not self.rfile.readline():
+            return False
+        while (line := self.rfile.readline()) not in (b"\r\n", b""):
+            name, _, value = line.decode().partition(":")
+            if name.lower() == "content-length":
+                length = int(value)
+        prompt = json.loads(self.rfile.read(length))["messages"][0]["content"]
+        with self.server.lock:
+            self.server.prompts.append(prompt)
+            earlier = self.server.prompts.count(prompt) - 1
+        kind, _, detail = prompt.partition(":")
+        if kind == "retry-after":
+            self.wfile.write(_http("429 Too Many Requests", b"{}", f"Retry-After: {detail}"))
+        elif kind == "fail-once" and not earlier:
+            self.wfile.write(_http("503 Service Unavailable", b"{}", "Retry-After: 0.1"))
+        elif kind == "reject":
+            body = json.dumps({"error": {"message": f"Invalid API key {KEY}"}}).encode()
+            self.wfile.write(_http("401 Unauthorized", body))
+        elif kind == "stall":
+            # Say nothing. This returns when the client closes the connection.
+            return bool(self.rfile.read(1))
+        elif kind == "trickle-headers":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+            self._trickle(b"X-Slow: 1\r\n")
+        elif kind == "trickle-body":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+            self._trickle(b" ")
+        else:
+            self.wfile.write(_http("200 OK", _reply(f"reply to {prompt}")))
+        return True
+
+    def _trickle(self, piece):
+        # Each piece arrives well inside the timeout for one read, so only a limit on
+        # the whole call can end this. Writing fails once the client has gone.
+        while True:
+            self.wfile.write(piece)
+            time.sleep(0.1)
+
+
+@pytest.fixture
+def server(monkeypatch):
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        request_queue_size = 128
+
+    with Server(("127.0.0.1", 0), _Handler) as running:
+        running.lock = threading.Lock()
+        running.prompts = []
+        running.closed = threading.Event()
+        threading.Thread(target=running.serve_forever, args=(0.05,), daemon=True).start()
+        monkeypatch.setenv("GROQ_BASE_URL", f"http://127.0.0.1:{running.server_address[1]}")
+        # A proxy configured on the machine must not receive these requests.
+        monkeypatch.setenv("NO_PROXY", "*")
+        yield running
+        running.shutdown()
+
+
+def _run_together(jobs):
+    """Start every job at the same moment; return each result or error, and its seconds."""
+    ready, results = threading.Barrier(len(jobs)), [None] * len(jobs)
+
+    def run(position, job):
+        ready.wait()
+        started = time.monotonic()
+        try:
+            outcome = job()
+        except Exception as error:
+            outcome = error
+        results[position] = (outcome, time.monotonic() - started)
+
+    threads = [threading.Thread(target=run, args=item) for item in enumerate(jobs)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return results
+
+
+def _wait_until(condition, seconds=5):
+    limit = time.monotonic() + seconds
+    while not condition() and time.monotonic() < limit:
+        time.sleep(0.02)
+    return condition()
+
+
+def test_every_slow_provider_ends_within_the_real_budget(server):
+    # The one test at the full 8 seconds. The cases share a client and run together, so
+    # it also shows that one stuck call does not hold up another.
+    client = GroqClient(api_key=KEY)
+    slow = ["retry-after:9", "stall", "trickle-headers", "trickle-body"]
+
+    results = _run_together([lambda p=p: client.generate(p) for p in [*slow, "quick"]])
+
+    assert LATENCY_BUDGET == 8.0
+    for prompt, (outcome, seconds) in zip(slow, results):
+        assert isinstance(outcome, ProviderTimeout), (prompt, outcome)
+        assert seconds <= LATENCY_BUDGET, (prompt, seconds)
+    quick, seconds = results[-1]
+    assert quick.text == "reply to quick"
+    assert seconds < 4
+
+
+def test_overriding_timeout_and_retries_cannot_extend_the_budget(server, monkeypatch):
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    client = GroqClient(api_key=KEY, timeout=60, max_retries=10)
+
+    [(outcome, seconds)] = _run_together([lambda: client.generate("stall")])
+
+    assert isinstance(outcome, ProviderTimeout)
+    assert seconds <= 1.0
+    assert client.worst_case_seconds == 1.0
+
+
+def test_an_abandoned_call_closes_its_connection(server, monkeypatch):
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+
+    client = GroqClient(api_key=KEY)
+    with pytest.raises(ProviderTimeout):
+        client.generate("trickle-body")
+
+    # The client object is still alive here, so it is the cancellation that closed it.
+    assert server.closed.wait(2)
+
+
+def test_an_abandoned_call_sends_nothing_more(server, monkeypatch):
+    # A retry after the caller has gone would be paid for and read by nobody.
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+
+    client = GroqClient(api_key=KEY)
+    with pytest.raises(ProviderTimeout):
+        client.generate("retry-after:1.5")
+    time.sleep(1.5)
+
+    assert server.prompts == ["retry-after:1.5"]
+
+
+def test_abandoned_calls_leave_no_threads_behind(server, monkeypatch):
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    # The API makes a client for each question today, so the test does too.
+    GroqClient(api_key=KEY).generate("warm up")
+    ours = lambda: [t for t in threading.enumerate() if t.name.startswith("provider-")]
+    before = len(ours())
+
+    results = _run_together([lambda: GroqClient(api_key=KEY).generate("stall")] * 20)
+
+    assert all(isinstance(outcome, ProviderTimeout) for outcome, _ in results)
+    assert before == 1
+    assert _wait_until(lambda: len(ours()) == before)
+
+
+def test_stuck_name_lookups_are_limited_and_still_end_on_time(monkeypatch):
+    # The operating system's lookup cannot be cancelled, so its threads need a limit.
+    release = threading.Event()
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: release.wait(30) and [])
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    monkeypatch.setattr(groq_client, "_lookup_slots", threading.BoundedSemaphore(3))
+    monkeypatch.setenv("GROQ_BASE_URL", "http://stuck.invalid")
+    monkeypatch.setenv("NO_PROXY", "*")
+    client = GroqClient(api_key=KEY)
+    stuck = lambda: [t for t in threading.enumerate() if t.name == "provider-lookup"]
+
+    try:
+        results = _run_together([lambda: client.generate("p")] * 8)
+        assert all(isinstance(outcome, ProviderError) for outcome, _ in results)
+        assert all(seconds <= 1.0 for _, seconds in results)
+        assert len(stuck()) == 3
+    finally:
+        release.set()
+    # Each slot comes back once its lookup ends, so the limit is not used up for good.
+    assert _wait_until(lambda: not stuck())
+    assert groq_client._lookup_slots._value == 3
+
+
+def test_a_stuck_call_does_not_hold_up_shutdown():
+    code = (
+        "import socket, time\n"
+        # Loaded first, so a slow import cannot use up the budget before the lookup starts.
+        "import groq.resources.chat\n"
+        "from src.generation import groq_client\n"
+        "lookups = []\n"
+        "socket.getaddrinfo = lambda *a, **k: lookups.append(1) or time.sleep(60)\n"
+        "groq_client.LATENCY_BUDGET = 2.0\n"
+        "try:\n"
+        "    groq_client.GroqClient(api_key='k').generate('p')\n"
+        "except groq_client.ProviderTimeout:\n"
+        "    print('abandoned with', len(lookups), 'stuck lookup')\n"
+    )
+    environment = {**os.environ, "GROQ_BASE_URL": "http://stuck.invalid", "NO_PROXY": "*"}
+
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=environment,
+                          capture_output=True, text=True, timeout=30)
+
+    assert (done.stdout.strip(), done.stderr, done.returncode) == (
+        "abandoned with 1 stuck lookup", "", 0
+    )
+
+
+def test_a_short_failure_is_still_retried(server):
+    result = GroqClient(api_key=KEY).generate("fail-once")
+
+    assert result.text == "reply to fail-once"
+    assert (result.prompt_tokens, result.completion_tokens) == (7, 3)
+    assert len(server.prompts) == 2
+
+
+def test_threads_sharing_one_client_each_get_their_own_reply(server):
+    client = GroqClient(api_key=KEY)
+    prompts = [f"question {number}" for number in range(20)]
+
+    results = _run_together([lambda p=p: client.generate(p).text for p in prompts])
+
+    assert [outcome for outcome, _ in results] == [f"reply to {p}" for p in prompts]
+
+
+def test_a_client_that_is_no_longer_used_closes_its_connection(server):
+    # The API drops one client per question. Each would otherwise leave a socket open.
+    client = GroqClient(api_key=KEY)
+    client.generate("hello")
+    assert not server.closed.is_set()
+
+    del client
+    gc.collect()
+
+    assert server.closed.wait(2)
+
+
+@pytest.mark.parametrize("key", [KEY, f"{KEY}\r\nX-Other: 1", f"{KEY}-é"], ids=ascii)
+def test_no_part_of_an_error_contains_the_key(server, key):
+    # The first key is quoted back by the provider. The others cannot be sent as a
+    # header, and the HTTP library quotes the header in its own error.
+    client = GroqClient(api_key=key, max_retries=0)
+
+    with pytest.raises(ProviderError) as caught:
+        client.generate("reject")
+
+    error = caught.value
+    shown = "".join(traceback.format_exception(error)) + repr(error) + repr(vars(error))
+    assert KEY not in shown
+    # An error report may follow these links even when a traceback hides them.
+    assert error.__cause__ is None
+    assert error.__context__ is None
+
+
+def test_an_error_says_what_kind_of_failure_it_was(server):
+    with pytest.raises(ProviderError, match=r"AuthenticationError \(HTTP 401\)"):
+        GroqClient(api_key=KEY).generate("reject")
+
+
+def test_an_error_carries_the_http_status_as_a_number(server, monkeypatch):
+    # The evaluation runner must wait after a rate limit but stop at a wrong key.
+    client = GroqClient(api_key=KEY, max_retries=0)
+
+    with pytest.raises(ProviderError) as rejected:
+        client.generate("reject")
+    with pytest.raises(ProviderError) as limited:
+        client.generate("retry-after:9")
+
+    assert rejected.value.status_code == 401
+    assert limited.value.status_code == 429
+    # The number is the only thing kept from the provider.
+    assert vars(rejected.value) == {"status_code": 401}
+
+
+def test_an_error_without_a_response_has_no_status(server, monkeypatch):
+    unsendable = GroqClient(api_key=f"{KEY}-é", max_retries=0)
+    with pytest.raises(ProviderError) as failed:
+        unsendable.generate("p")
+    assert failed.value.status_code is None
+
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    with pytest.raises(ProviderTimeout) as stopped:
+        GroqClient(api_key=KEY).generate("stall")
+    assert stopped.value.status_code is None
+
+
+def test_a_status_that_is_not_a_number_is_not_kept():
+    # Only a number is safe to keep; text from a provider could be anything, even the key.
+    class Odd(Exception):
+        status_code = KEY
+
+    def factory(**_kwargs):
+        def create(**_request):
+            raise Odd()
+
+        completions = type("Completions", (), {"create": staticmethod(create)})()
+        return type("SDK", (), {"chat": type("Chat", (), {"completions": completions})()})()
+
+    with pytest.raises(ProviderError) as caught:
+        GroqClient(api_key=KEY, client_factory=factory).generate("p")
+
+    assert caught.value.status_code is None
+    assert KEY not in str(caught.value)
