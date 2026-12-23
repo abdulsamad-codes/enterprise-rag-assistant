@@ -1,6 +1,6 @@
 # Requirements Document: Enterprise RAG Assistant
 
-**Author:** Abdul Samad | **Version:** 0.3 (draft) | **Status:** Requirements drafted with AI assistance; to be reviewed against course material (Software Requirements Engineering)
+**Author:** Abdul Samad | **Version:** 0.4 (draft for review) | **Status:** Rewritten for a product sold to enterprises. Version 0.3 (tag `v0.3-requirements`) applies until this one is merged.
 
 ---
 
@@ -8,31 +8,47 @@
 
 Employees in large organizations keep policies, procedures, and team information in hundreds of separate documents. Finding a correct answer is slow, people often read outdated or wrong pages, and it is unclear which source is authoritative. Some documents are also sensitive and must only be visible to certain roles. Today, employees either search manually or interrupt colleagues, which wastes time and spreads inconsistent answers.
 
-This project builds an assistant that answers employee questions in plain language, **only from approved company documents**, shows **where each answer came from**, and **respects who is allowed to see what**.
+The product is an assistant that answers employee questions in plain language, **only from approved company documents**, shows **where each answer came from**, and **respects who is allowed to see what**.
 
 ## 2. Scope
 
+**Deployment model.** Each customer gets a private installation with its own documents, users, keys and logs. One shared service for many customers is out of scope for version 1.
+
 **In scope**
 
-- Ingest company documents (Markdown and text-based PDF) from a local data folder
-- Answer natural-language questions using only those documents
-- Show citations (document and section/page) with every answer
-- Role-based access: each user role sees answers only from its allowed departments
-- Say "not found" instead of guessing when the documents do not contain the answer
-- A REST API and a simple chat interface
+- Answer natural-language questions using only the customer's approved documents, with citations
+- Ingest Markdown and text-based PDF, and remove or reclassify documents reliably
+- Role-based access, with roles taken from the customer's identity provider
+- Say "not found" instead of guessing
+- A REST API and a chat interface
+- Audit records, usage limits, monitoring, backup and upgrade
 - A repeatable evaluation of answer quality and access-control safety
-- A deployed live demo
+- A public demo that uses only public documents
 
-**Out of scope (v1)**
+**Out of scope (version 1)**
 
-- Voice input/output, multi-language support, mobile app
-- Fine-tuning or training models
-- Editing or creating documents through the assistant
+- One shared service for several customers
+- Voice, mobile app, multi-language support
+- Training or fine-tuning models
+- Editing documents through the assistant, or any other action on the user's behalf
 - Real-time sync with live company systems
-- Enterprise login (SSO); v1 uses basic login with a signed token
-- Multi-company (multi-tenant) support
+- Using questions or logs to monitor or evaluate individual employees
+
+### 2.1 Priorities
+
+| Priority | Meaning |
+| --- | --- |
+| P1 | Required before the product holds any customer's documents |
+| P2 | Required before general sale |
+| P3 | Planned improvement |
+
+### 2.2 Security position
+
+No known method makes a language model reliably ignore instructions hidden in its input, so this product does not claim to be immune to prompt injection. It limits what an injection can achieve: the model has no tools and no credentials, never decides access, and receives only text the user may already read. A successful injection may make an answer wrong. It must never widen what the user can see.
 
 ## 3. User Roles
+
+Roles and their departments are configuration owned by each customer (FR-25). The table below is the demo configuration.
 
 The demo company is "Acme Corp"; its documents come from the public GitLab Handbook (attribution in README). The role-to-department split below is a **simulated access layer** created for this project; the handbook itself is public.
 
@@ -61,18 +77,66 @@ The demo company is "Acme Corp"; its documents come from the public GitLab Handb
 | FR-12 | The system shall give the same "not found" reply for restricted and non-existent documents. |
 | FR-13 | The system shall verify that every citation refers to a chunk supplied to the LLM, remove invalid citations, and return "not found" if none remain. |
 
+### 4.1 Added for enterprise use
+
+| ID | Priority | Requirement |
+| --- | --- | --- |
+| FR-14 | P1 | After a successful ingestion, the store shall contain no chunk of a document that is absent from the manifest, and a document moved to another department shall be retrievable only under its new department. Ingestion shall refuse an empty manifest, and shall refuse to remove more than a configured share of documents without explicit confirmation. |
+| FR-15 | P1 | Added, deleted and reclassified documents shall take effect in the running service within 60 seconds of a successful ingestion, without a restart. |
+| FR-16 | P1 | The system shall sign users in through the customer's identity provider using OpenID Connect, and map its groups to roles. Local accounts shall be off by default. SAML and SCIM are P2. |
+| FR-17 | P1 | A token shall be rejected after logout, after the user is disabled, and after the user's role or credentials change. Tokens shall carry an issuer and an audience, and both shall be checked. |
+| FR-18 | P1 | The system shall record every question, sign-in and failed sign-in with a stable user identifier, a request ID, the time and the outcome. Question records shall list the retrieved chunks and any citation IDs that were removed. Records shall be exportable to the customer's monitoring system and protected from modification. |
+| FR-19 | P1 | The system shall limit request size, question length, requests per user, simultaneous questions and daily token use. A body over 64 KB shall be refused with 413 before it is fully read. A request over a usage limit shall be refused with 429. |
+| FR-20 | P1 | Text inside a document or question shall not be able to create, close or imitate any structural part of the prompt, including a chunk ID or title. |
+| FR-21 | P1 | The interface shall show answers and citations as plain text, and displaying them shall never cause the browser to contact another address. |
+| FR-22 | P2 | The interface shall tell users that they are using an AI system and that answers should be checked against the cited source. |
+| FR-23 | P2 | The model provider and its address shall be configurable, so a customer can use a different or self-hosted model without a code change. |
+| FR-24 | P2 | A failed or interrupted ingestion shall leave the previous complete version of the documents in service. |
+| FR-25 | P1 | Roles, departments and the mapping from document path to department shall be configurable per customer without a code change. Invalid configuration shall stop the service from starting. |
+
 ## 5. Non-Functional Requirements
+
 Targets are **initial and provisional**. They will be revised after the first baseline measurement.
 
 | ID     | Requirement      | Target                                                                                                 |
 | ------ | ---------------- | ------------------------------------------------------------------------------------------------------ |
-| NFR-01 | Response time    | 95% of answers within 8 seconds                                                                        |
+| NFR-01 | Response time    | 95% of successful answers within 8 seconds. Every request ends with an answer or an error within 10 seconds, including when the model provider asks for a delay |
 | NFR-02 | Answer quality   | Faithfulness (answer supported by sources) of at least 0.85; correct on at least 75% of test questions |
 | NFR-03 | Access control   | 0 leaks across all access-control test questions                                                       |
 | NFR-04 | Cost             | Average LLM cost of at most USD 0.02 per question                                                      |
 | NFR-05 | Supported files  | Markdown, text-based PDF (scanned PDFs are a stretch goal)                                             |
 | NFR-06 | Reproducibility  | Setup from README in under 30 minutes using Docker                                                     |
 | NFR-07 | Security hygiene | No API keys or secrets committed to the repository                                                     |
+
+### 5.1 Added for enterprise use
+
+Capacity targets are based on measurements taken on a laptop on 23 December 2026, and must be confirmed on server hardware. Today 40,000 chunks give a search p95 of about 0.8 seconds.
+
+| ID | Priority | Requirement | Target |
+| --- | --- | --- | --- |
+| NFR-08 | P1 | Password storage | Any local password is stored only as an Argon2id hash, using at least OWASP's minimum settings (19 MiB memory, 2 iterations, parallelism 1) |
+| NFR-09 | P1 | Encryption | All network traffic uses TLS. Documents, logs and backups are encrypted at rest |
+| NFR-10 | P1 | Model provider data | Provider retention of prompts and answers is switched off where offered, and training on them is excluded by contract. The provider, its storage region and what is sent are documented for the customer |
+| NFR-11 | P1 | Retention and deletion | Retention periods are configurable for logs and backups. A deleted document is gone from the store and indexes at once, and from backups when they expire |
+| NFR-12 | P1 | Customer isolation | No installation shares documents, users, keys or logs with another |
+| NFR-13 | P2 | Capacity | At 40,000 chunks: retrieval p95 of at most 250 ms for one user, and at most 1 second for 10 simultaneous users, excluding the model |
+| NFR-14 | P1 | Health under load | With 60 slow model calls in progress, health and sign-in respond within 500 ms at p95. The check for "process is alive" is separate from "ready to answer" and never touches the database |
+| NFR-15 | P1 | Startup | The index is built exactly once, before traffic is accepted, within 30 seconds at 40,000 chunks. Missing or invalid configuration stops startup with a clear error |
+| NFR-16 | P2 | Monitoring | Request rate, errors by cause, latency by stage, age of the document set and token use are available as metrics |
+| NFR-17 | P2 | Backup and upgrade | Restore from backup within 15 minutes, proven by a drill. The database schema is versioned, and every upgrade has a tested rollback |
+| NFR-18 | P2 | Supply chain | CI actions are pinned to full commit hashes, dependencies are installed with hash checking, and the build fails on a known vulnerable dependency |
+| NFR-19 | P1 | Injection testing | A maintained set of hostile documents and questions runs before every release, with 0 disclosures across departments |
+| NFR-20 | P2 | Accessibility | The interface meets WCAG 2.2 level AA |
+
+### 5.2 Commitments outside the code
+
+Buyers commonly ask for these. Software cannot satisfy them, and legal points need a qualified adviser.
+
+- A data processing agreement and a published list of sub-processors
+- An annual external penetration test with a summary that can be shared
+- An incident process that notifies customers within 72 hours
+- SOC 2 or ISO 27001, or a dated plan to obtain one
+- Completed security questionnaires, such as CSA CAIQ
 
 ## 6. Test Questions (acceptance set)
 
@@ -89,10 +153,13 @@ Questions and expected answers are written **from real handbook pages**, after t
 
 ## 7. Assumptions and Open Items
 
-- No real client was interviewed; requirements are inferred from typical enterprise document-search problems. A real stakeholder interview is planned later for the case study.
-- Role-to-department mapping is simulated.
-- NFR targets are starting guesses, to be tuned after the first evaluation run.
-- The GitLab Handbook is pinned to commit `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`.
+- No customer has been interviewed. Requirements come from public security standards, provider terms and tests of this code. Priorities are a judgment and should be checked with a real buyer.
+- The demo's roles and departments are simulated. Its documents come from the GitLab Handbook, pinned to commit `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`.
+- Targets are provisional until measured on server hardware.
+- **Decided 23 December 2026:** each customer gets a private installation, and ingestion removes documents that leave the manifest, within the limits in FR-14.
+- **Open:** whether the current model provider can guarantee processing only in the EU. No official statement was found, so none may be promised.
+- **Open:** how the EU AI Act and GDPR apply to each customer's use. This needs legal advice.
+- **Open:** word rarity is calculated across all departments, so restricted text can slightly change the order of another role's results. Either accept and document this, or calculate it per role.
 
 ## 8. Traceability (requirement to how it will be verified)
 
@@ -106,7 +173,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-02 | `src/ingestion/departments.py`, `src/ingestion/chunking.py` (`Chunk.document_id`, `.department`, `.title`), `src/core/chunk_store.py` | `tests/test_departments.py`, `tests/test_chunking.py`, `tests/test_chunk_store.py` | Met. |
 | FR-03 | `src/generation/prompt.py` (the documents block), `src/generation/answer.py` | `tests/test_prompt.py::test_prompt_contains_every_chunk_text`, `::test_question_comes_after_the_documents`, `tests/test_answer.py` | Met as a mechanism: the model is given the retrieved chunks and nothing else. Whether its answers stay faithful to them is NFR-02, still unmeasured. |
 | FR-04 | `src/generation/citations.py` | `tests/test_citations.py::test_an_answer_citing_nothing_is_not_found`, `::test_an_answer_with_no_valid_citation_left_is_not_found` | Partly met. Those two pin the contrapositive, so a successful answer must carry a citation. But a citation is a chunk ID (`source_path#000`), not the document title with a section or page this requirement asks for. Roadmap item 22. |
-| FR-05 | `src/core/config.py` (`allowed_departments`), `src/retrieval/bm25.py` (`search` masks before top-k), `src/core/chunk_store.py` (`get_chunks` filters in SQL) | `tests/test_config.py`, `tests/test_bm25.py::test_search_never_returns_a_disallowed_department`, `tests/test_retrieval_contracts.py`, `tests/test_api.py::test_question_cannot_override_the_token_role` | Partly met. The filter works on the labels it is given, but those can be out of date: a document moved to a restricted department keeps its old, widely readable copy, and a running service keeps serving deleted documents. |
+| FR-05 | `src/core/config.py` (`allowed_departments`), `src/retrieval/bm25.py` (`search` masks before top-k), `src/core/chunk_store.py` (`get_chunks` filters in SQL) | `tests/test_config.py`, `tests/test_bm25.py::test_search_never_returns_a_disallowed_department`, `tests/test_retrieval_contracts.py`, `tests/test_api.py::test_question_cannot_override_the_token_role` | Partly met. The filter works on the labels it is given, but those can be out of date: a document moved to a restricted department keeps its old, widely readable copy, and a running service keeps serving deleted documents. Closed by FR-14 and FR-15. |
 | FR-06 | `src/generation/citations.py` (`NOT_FOUND`), `src/api/app.py` (the no-matches path) | `tests/test_citations.py`, `tests/test_api.py::test_unanswered_query_logs_only_permitted_results` | Partly met. "Insufficient" currently means no permitted chunk matched, or no valid citation survived. The score threshold of design rule 6 does not exist, so a weak-but-nonzero match is still answered. Roadmap item 25. |
 | FR-07 | `src/api/app.py`, `src/api/auth.py` | `tests/test_api.py`, `tests/test_api_auth.py` | Partly met. The REST API is built and tested; the chat interface is not. Roadmap item 27. |
 | FR-08 | `src/core/query_log.py`, `src/api/app.py` (`record_query`) | `tests/test_query_log.py`, `tests/test_api.py::test_successful_query_logs_scores_citations_and_token_counts`, `::test_provider_failure_is_logged_without_fabricated_tokens` | Met. |
@@ -115,14 +182,39 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-11 | `src/api/auth.py` | `tests/test_api_auth.py` | Met. |
 | FR-12 | `src/api/app.py`, `src/generation/citations.py` (`NOT_FOUND`) | `tests/test_api.py::test_restricted_and_missing_documents_have_identical_responses` | Met. |
 | FR-13 | `src/generation/citations.py` (`check_reply`) | `tests/test_citations.py::test_an_id_that_was_never_supplied_is_removed`, `::test_an_answer_with_no_valid_citation_left_is_not_found`, `::test_a_suppressed_answer_still_reports_ids_that_were_never_supplied` | Met. |
-| NFR-01 | `src/generation/groq_client.py` (per-attempt timeout and a retry cap), `eval/benchmark_latency.py` | `tests/test_groq_client.py::test_the_default_timeout_product_fits_the_budget_before_sdk_retry_delays`, `::test_the_client_caps_its_own_retries`, `tests/test_latency_benchmark.py` | Partly met. The per-attempt timeouts add up to no more than 8 seconds, but SDK retry delays come on top, so this is not a hard deadline. The benchmark harness is tested; no p95 result against the target is recorded in this repository. Roadmap item 16. |
+| NFR-01 | `src/generation/groq_client.py` (per-attempt timeout and a retry cap), `eval/benchmark_latency.py` | `tests/test_groq_client.py::test_the_default_timeout_product_fits_the_budget_before_sdk_retry_delays`, `::test_the_client_caps_its_own_retries`, `tests/test_latency_benchmark.py` | Partly met. A provider reply asking for a delay extends the call beyond 8 seconds, so there is no hard deadline, and no p95 result is recorded in this repository. Roadmap item 16. |
 | NFR-02 | Nothing. | Nothing. | Not met. Faithfulness and correctness need the evaluation set. Roadmap item 26. |
 | NFR-03 | Same as FR-05. | Same as FR-05, plus `tests/test_api.py::test_restricted_and_missing_documents_have_identical_responses` | Partly met. No leak survives the suite, but "0 leaks across all access-control test questions" names the section 6 set, which does not exist. Roadmap item 26. |
 | NFR-04 | `src/core/query_log.py`, `src/generation/answer.py` (token counts recorded, including for a refused answer) | `tests/test_answer.py`, `tests/test_query_log.py` | Partly met. Token counts, the input to a cost figure, are recorded and tested. No price table and no cost assertion exist, so the USD 0.02 target is unverified. |
 | NFR-05 | Same as FR-01. | Same as FR-01. | Partly met. Markdown only. Roadmap item 21. |
 | NFR-06 | Nothing. | Nothing. | Not met. There is no `Dockerfile`, and no clean setup has been timed. Roadmap item 28. |
 | NFR-07 | `.github/workflows/secrets.yml` (Gitleaks, failing the build on a detection, on every pull request and branch push) | The workflow itself; a deliberately planted synthetic secret was shown to fail the build before the test commit was removed from history. Roadmap item 29, merged as `ea80a90`. | Met for committed secrets. It scans git history, not the working tree, so git-ignored paths are never examined, and a real leak is remedied by rotating the key, never by rewriting history. |
+| FR-14 | Nothing. | Nothing. | Not met. Documents absent from the manifest stay in the store. |
+| FR-15 | Nothing. | Nothing. | Not met. The index is cached until restart. |
+| FR-16 | Nothing. | Nothing. | Not met. Local accounts only. |
+| FR-17 | `src/api/auth.py` | `tests/test_api_auth.py` | Partly met. Removed users and changed roles are rejected. A changed password is not, and there is no logout, issuer or audience. |
+| FR-18 | `src/core/query_log.py` | `tests/test_query_log.py` | Partly met. Questions are logged without a user, request ID or removed citations. Sign-ins are not logged. |
+| FR-19 | Nothing. | Nothing. | Not met. |
+| FR-20 | `src/generation/prompt.py` | `tests/test_prompt.py` | Partly met. A plain closing marker is removed. A nested marker, and a forged chunk ID inside page text, both get through. Roadmap item 35. |
+| FR-21 | Nothing. | Nothing. | Not met. The interface is not merged. Roadmap item 27. |
+| FR-22 | Nothing. | Nothing. | Not met. Roadmap item 27. |
+| FR-23 | `src/generation/answer.py` (`LLMClient`) | `tests/test_answer.py` | Partly met. The provider can be replaced, but only by changing code. |
+| FR-24 | `src/core/chunk_store.py` | `tests/test_chunk_store.py` | Partly met. Each document is replaced as a whole, but a failed run can leave a mix of old and new documents. |
+| FR-25 | `src/core/config.py`, `src/ingestion/departments.py` | `tests/test_config.py`, `tests/test_departments.py` | Not met. Both tables are fixed in code; the tests cover the demo values. |
+| NFR-08 | Nothing. | Nothing. | Not met. Passwords are configured and compared as plain text. |
+| NFR-09 | Nothing. | Nothing. | Not met. |
+| NFR-10 | Nothing. | Nothing. | Not met. |
+| NFR-11 | `src/core/query_log.py` | Nothing. | Partly met. Logs rotate, but the retention period is fixed in code. |
+| NFR-12 | Nothing. | Nothing. | Not met. One installation holds one set of documents, but there is no packaged installation to verify. |
+| NFR-13 | `src/retrieval/bm25.py` | Nothing. | Not met. |
+| NFR-14 | `src/api/app.py` | Nothing. | Not met. One health check covers both purposes and reads the database. |
+| NFR-15 | `src/api/app.py` | Nothing. | Not met. The first requests build the index, and simultaneous ones each build their own. |
+| NFR-16 | Nothing. | Nothing. | Not met. |
+| NFR-17 | Nothing. | Nothing. | Not met. |
+| NFR-18 | `requirements.txt`, `.github/workflows/secrets.yml` | The workflow itself | Partly met. Versions are pinned and secrets are scanned. Hash checking, pinned actions and vulnerability scanning are missing. |
+| NFR-19 | Nothing. | Nothing. | Not met. |
+| NFR-20 | Nothing. | Nothing. | Not met. Roadmap item 27. |
 
 ### What the matrix shows
 
-Seven of the twenty are met (FR-02, FR-03, FR-08, FR-11, FR-12, FR-13, NFR-07), eleven are partly met (FR-01, FR-04, FR-05, FR-06, FR-07, FR-09, FR-10, NFR-01, NFR-03, NFR-04, NFR-05), and two are not met (NFR-02, NFR-06). The State column names what each one is missing.
+Of the 45 requirements, 7 are met (FR-02, FR-03, FR-08, FR-11, FR-12, FR-13, NFR-07), 18 are partly met and 20 are not met. The State column says what each one is missing.
