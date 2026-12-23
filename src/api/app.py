@@ -11,6 +11,7 @@ from threading import Lock
 from time import perf_counter
 from urllib.parse import urlencode
 
+from anyio import CapacityLimiter, to_thread
 from argon2.exceptions import Argon2Error
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -434,8 +435,19 @@ def create_app(
             # as healthy would make the two endpoints disagree about the same database.
             raise ValueError("Store is empty")
 
+    @app.get("/health/live")
+    async def live():
+        """Say that the process is running, so a supervisor knows when to restart it.
+
+        It reads nothing: a restart cannot repair a lost database. Being async, it needs no
+        worker thread and still answers when all of them are taken.
+        """
+        return {"status": "ok"}
+
+    # /health came first and keeps its meaning for whatever already calls it.
     @app.get("/health")
-    def health():
+    @app.get("/health/ready")
+    def ready():
         try:
             get_index()
             probe_store()
@@ -446,15 +458,26 @@ def create_app(
         return {"status": "ok"}
 
     @app.post("/ask", response_model=AskResponse)
-    def ask(request: AskRequest, http: Request, identity: tuple[str, str] = Depends(verified_user)):
+    async def ask(
+        request: AskRequest, http: Request, identity: tuple[str, str] = Depends(verified_user)
+    ):
         asker = Asker(*identity, http.state.request_id)
         started = perf_counter()
         try:
+            # Checked before a thread is used, so a refused question never waits for one.
             with limiter.question(asker.user) as usage:
-                return answer(request.question, asker, usage, started)
+                # A question waits seconds for the model. In the shared threads, enough of
+                # them would leave none for signing in. A limiter of its own takes this call
+                # out of that shared count; the usage limit above is what bounds the total.
+                return await to_thread.run_sync(
+                    answer, request.question, asker, usage, started, limiter=CapacityLimiter(1)
+                )
         except LimitExceeded as refused:
             if refused.first:
-                record_query(asker, request.question, [], None, "limited", started)
+                # In a thread, because the first record of all opens the log file.
+                await to_thread.run_sync(
+                    record_query, asker, request.question, [], None, "limited", started
+                )
             raise too_many("too many questions, try again later", refused) from None
 
     def answer(question: str, asker: Asker, usage, started: float) -> AskResponse:

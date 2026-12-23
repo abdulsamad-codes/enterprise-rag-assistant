@@ -207,7 +207,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-11 | `src/core/query_log.py` | Nothing. | Partly met. Logs rotate, but the retention period is fixed in code. |
 | NFR-12 | Nothing. | Nothing. | Not met. One installation holds one set of documents, but there is no packaged installation to verify. |
 | NFR-13 | `src/retrieval/bm25.py` | Nothing. | Not met. |
-| NFR-14 | `src/api/app.py` | Nothing. | Not met. One health check covers both purposes and reads the database. |
+| NFR-14 | `src/api/app.py` | `tests/test_responsive.py` | Partly met. The check for "process is alive" is separate and reads nothing. With 60 model calls in progress, sign-in and both checks answer within 500 ms at p95 in the tests. This has not been measured on server hardware. |
 | NFR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_startup.py`, `tests/test_stored_labels.py`, `tests/test_live_index.py` | Partly met. The index is built before traffic is accepted, and missing or invalid configuration stops startup. The 30 second limit at 40,000 chunks has not been measured on server hardware. |
 | NFR-16 | Nothing. | Nothing. | Not met. |
 | NFR-17 | Nothing. | Nothing. | Not met. |
@@ -217,4 +217,4 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 
 ### What the matrix shows
 
-Of the 45 requirements, 12 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07, NFR-08), 19 are partly met and 14 are not met. The State column says what each one is missing.
+Of the 45 requirements, 12 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07, NFR-08), 20 are partly met and 13 are not met. The State column says what each one is missing.
