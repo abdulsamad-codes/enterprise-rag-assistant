@@ -1,16 +1,19 @@
 """Signed, short-lived tokens for the demo API."""
 
-import hmac
 import json
 import os
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from uuid import uuid4
 
 import jwt
 
+from src.api.passwords import matches, require_strong_hash
 from src.core.config import ROLE_DEPARTMENTS
+
+# Each check uses 19 MiB on purpose, so a burst of sign-ins waits instead of filling memory.
+MAX_CHECKS_AT_ONCE = 4
 
 # Both are checked, so a token signed with the same secret for another service is refused.
 ISSUER = "enterprise-rag-assistant"
@@ -33,17 +36,21 @@ class TokenAuth:
             raise ValueError("A signing secret of at least 32 bytes is required")
         if not isinstance(users, dict) or not users:
             raise ValueError("At least one configured user is required")
+        costs = {}
         for username, entry in users.items():
             if (
                 not isinstance(username, str) or not username
                 or not isinstance(entry, (tuple, list)) or len(entry) != 2
-                or not isinstance(entry[0], str) or not entry[0]
                 or not isinstance(entry[1], str) or entry[1] not in ROLE_DEPARTMENTS
             ):
                 raise ValueError("Invalid user configuration")
+            costs[entry[0]] = require_strong_hash(entry[0])
+        # Checked for an unknown name, so that takes as long as a real one.
+        self._decoy = max(costs, key=costs.get)
+        self._checks = BoundedSemaphore(MAX_CHECKS_AT_ONCE)
         self._secret = secret
         # Copy the mapping so callers cannot change the role policy after validation.
-        self._users = {name: (password, role) for name, (password, role) in users.items()}
+        self._users = {name: (stored, role) for name, (stored, role) in users.items()}
         self._now = now
         # Token ID -> user and expiry. Only a token listed here is accepted, so logout is a
         # removal. The list is lost on restart, which is also the only time users are read:
@@ -53,22 +60,24 @@ class TokenAuth:
 
     @classmethod
     def from_env(cls) -> "TokenAuth":
-        """Read API_TOKEN_SECRET and API_USERS_JSON (username -> password and role)."""
+        """Read API_TOKEN_SECRET and API_USERS_JSON (username -> password_hash and role)."""
         # No default credentials or signing key are safe for a running service.
         try:
             configured = json.loads(os.environ.get("API_USERS_JSON", ""))
             if not isinstance(configured, dict):
                 raise ValueError("Invalid user configuration")
-            users = {name: (entry["password"], entry["role"]) for name, entry in configured.items()}
+            if any("password" in entry for entry in configured.values()):
+                # Refused even next to a hash, so a plain password cannot be left behind.
+                raise ValueError("Plain passwords are not accepted")
+            users = {name: (entry["password_hash"], entry["role"]) for name, entry in configured.items()}
             return cls(os.environ.get("API_TOKEN_SECRET", ""), users)
         except (ValueError, TypeError, KeyError) as error:
             raise ValueError("Invalid API authentication configuration") from error
 
     def login(self, username: str, password: str) -> str | None:
         entry = self._users.get(username)
-        # Compare bytes for Unicode passwords and avoid an early return for unknown users.
-        expected = entry[0] if entry else "invalid-user-placeholder"
-        valid = hmac.compare_digest(expected.encode("utf-8"), password.encode("utf-8"))
+        with self._checks:
+            valid = matches(entry[0] if entry else self._decoy, password)
         if not entry or not valid:
             return None
         issued, token_id = self._now(), uuid4().hex

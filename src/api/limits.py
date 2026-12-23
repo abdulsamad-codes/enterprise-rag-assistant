@@ -156,6 +156,10 @@ class LimitExceeded(Exception):
         self.first = first
 
 
+# A password check is slow, and waiting sign-ins hold threads that questions need too.
+MAX_SIGN_INS_AT_ONCE = 16
+
+
 class SignInLimiter:
     """Limit failed sign-ins per name. Unknown names count too, so a reply reveals nothing."""
 
@@ -165,6 +169,25 @@ class SignInLimiter:
         self._attempts: dict[str, deque[float]] = {}
         self._last_logged: dict[str, float] = {}
         self._swept = float("-inf")
+        self._inside = 0
+        self._busy_logged = float("-inf")
+
+    @contextmanager
+    def place(self):
+        """Hold one of the places for a sign-in, or raise LimitExceeded when all are taken."""
+        with self._lock:
+            if self._inside >= MAX_SIGN_INS_AT_ONCE:
+                now = self._clock()
+                first = now - self._busy_logged >= _MINUTE
+                if first:
+                    self._busy_logged = now
+                raise LimitExceeded(1, first)
+            self._inside += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._inside -= 1
 
     def attempt(self, name: str) -> None:
         """Count an attempt before the password is checked, or raise LimitExceeded.

@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Lock
 from time import perf_counter
 
+from argon2.exceptions import Argon2Error
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.auth import TokenAuth
 from src.api.limits import BodyLimit, LimitExceeded, Limits, RequestId, SignInLimiter, UsageLimiter
+from src.api.passwords import MAX_PASSWORD_LENGTH
 from src.core.config import allowed_departments
 from src.core.query_log import QueryLogger
 from src.generation.answer import answer_question
@@ -35,7 +37,7 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # Bounded, because every name tried is remembered for a while.
     username: str = Field(max_length=256)
-    password: str = Field(max_length=1024)
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
 
 
 class AskRequest(BaseModel):
@@ -198,13 +200,21 @@ def create_app(
         checker, request_id = get_auth(), http.state.request_id
         # An unknown name may be a password typed into the wrong field, so it is not stored.
         user = request.username if checker.knows(request.username) else None
+        refusal = "busy"
         try:
-            sign_ins.attempt(request.username)
+            # A place first, so being turned away does not use up one of the ten attempts.
+            with sign_ins.place():
+                refusal = "limited"
+                sign_ins.attempt(request.username)
+                token = checker.login(request.username, request.password)
         except LimitExceeded as refused:
             if refused.first:
-                record_sign_in(user, "limited", request_id)
+                record_sign_in(user, refusal, request_id)
             raise too_many("too many sign-in attempts, try again later", refused) from None
-        token = checker.login(request.username, request.password)
+        except Argon2Error:
+            # The check could not run, for example for lack of memory.
+            record_sign_in(user, "unavailable", request_id)
+            raise HTTPException(status_code=503, detail="service unavailable") from None
         # Recorded before replying, so nobody gets a token that the log does not show.
         record_sign_in(user, "failed" if token is None else "success", request_id)
         if token is None:

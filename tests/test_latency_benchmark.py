@@ -8,8 +8,9 @@ from src.api.app import create_app
 from src.api.auth import TokenAuth
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
+from tests.hashes import hashed
 
-from eval.benchmark_latency import BENCHMARK_CASES, BenchmarkCase, percentile, run_benchmark
+from eval.benchmark_latency import _load_users, BENCHMARK_CASES, BenchmarkCase, percentile, run_benchmark
 
 
 SECRET = "benchmark-test-secret-that-is-long-enough"
@@ -24,6 +25,18 @@ def test_default_cases_cover_every_role_and_both_outcomes():
     assert all(outcomes == {False, True} for outcomes in cases_by_role.values())
 
 
+def test_benchmark_passwords_come_from_their_own_setting(monkeypatch):
+    entry = {"password_hash": hashed("test-password"), "role": "finance"}
+    monkeypatch.setenv("API_USERS_JSON", json.dumps({"alice": entry}))
+    monkeypatch.setenv("BENCHMARK_PASSWORDS_JSON", json.dumps({"alice": "test-password"}))
+    assert _load_users() == {"alice": ("test-password", "finance")}
+
+    for bad in ("", "[]", "{}"):
+        monkeypatch.setenv("BENCHMARK_PASSWORDS_JSON", bad)
+        with pytest.raises(ValueError):
+            _load_users()
+
+
 def test_percentile_uses_nearest_rank_and_handles_no_measurements():
     assert percentile([10.0, 20.0, 30.0, 40.0], 50) == 20.0
     assert percentile([10.0, 20.0, 30.0, 40.0], 95) == 40.0
@@ -32,7 +45,7 @@ def test_percentile_uses_nearest_rank_and_handles_no_measurements():
 
 def test_benchmark_reports_all_ask_requests_and_logged_usage(tmp_path):
     users = {"alice": ("test-password", "finance")}
-    auth = TokenAuth(secret=SECRET, users=users)
+    auth = TokenAuth(secret=SECRET, users={"alice": (hashed("test-password"), "finance")})
     chunks = [
         Chunk(
             "finance/expenses.md#000",
@@ -104,7 +117,7 @@ def test_benchmark_reports_all_ask_requests_and_logged_usage(tmp_path):
 
 def test_benchmark_counts_failed_requests_in_latency_and_failures(tmp_path):
     users = {"alice": ("test-password", "finance")}
-    auth = TokenAuth(secret=SECRET, users=users)
+    auth = TokenAuth(secret=SECRET, users={"alice": (hashed("test-password"), "finance")})
     chunks = [
         Chunk(
             "finance/expenses.md#000",
@@ -165,7 +178,7 @@ def test_malformed_ask_response_is_failed_and_later_samples_continue(
     tmp_path, monkeypatch, malformed_body
 ):
     users = {"alice": ("test-password", "finance")}
-    auth = TokenAuth(secret=SECRET, users=users)
+    auth = TokenAuth(secret=SECRET, users={"alice": (hashed("test-password"), "finance")})
     chunks = [
         Chunk(
             "finance/expenses.md#000",
@@ -242,7 +255,7 @@ def test_malformed_ask_response_is_failed_and_later_samples_continue(
 
 def test_missing_role_credentials_remain_visible_as_sample_failures(tmp_path):
     users = {"alice": ("test-password", "finance")}
-    auth = TokenAuth(secret=SECRET, users=users)
+    auth = TokenAuth(secret=SECRET, users={"alice": (hashed("test-password"), "finance")})
     app = create_app(
         chunks=[
             Chunk(

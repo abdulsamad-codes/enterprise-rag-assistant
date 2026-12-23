@@ -11,6 +11,7 @@ from src.api.auth import TokenAuth
 from src.core.chunk_store import ChunkStore
 from src.core.query_log import QueryLogger
 from src.ingestion.chunking import Chunk
+from tests.hashes import hashed
 
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
@@ -25,7 +26,7 @@ class UnavailableProvider:
 def auth():
     return TokenAuth(
         secret=SECRET,
-        users={"alice": ("test-password", "finance"), "bob": ("test-password", "new_hire")},
+        users={"alice": (hashed("test-password"), "finance"), "bob": (hashed("test-password"), "new_hire")},
     )
 
 

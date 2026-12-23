@@ -11,6 +11,7 @@ from src.api.auth import TokenAuth
 from src.api.limits import MAX_BODY_BYTES, UNREPORTED_TOKENS, BodyLimit, LimitExceeded, Limits, UsageLimiter
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
+from tests.hashes import hashed
 
 MIDNIGHT = 86_400 * 20_000
 
@@ -296,7 +297,7 @@ class Provider:
 
 
 def api(client_factory=Provider, **changes):
-    users = {name: ("test-password", "new_hire") for name in ("alice", "bob")}
+    users = {name: (hashed("test-password"), "new_hire") for name in ("alice", "bob")}
     return TestClient(
         create_app(
             chunks=[Chunk("general/a.md#000", "general/a.md", "general", "holiday form")],

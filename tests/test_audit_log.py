@@ -13,6 +13,7 @@ from src.api.limits import MAX_FAILED_SIGN_INS, LimitExceeded, Limits, SignInLim
 from src.core.query_log import QueryLogger, verify_log
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
+from tests.hashes import hashed
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 CHUNK = "general/a.md#000"
@@ -41,7 +42,7 @@ def replying(*citations):
 def api(provider=replying(CHUNK), **limits):
     return create_app(
         chunks=[Chunk(CHUNK, "general/a.md", "general", "holiday form")],
-        auth=TokenAuth(SECRET, {"alice": ("test-password", "new_hire")}),
+        auth=TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")}),
         client_factory=provider,
         limits=Limits(**limits),
     )

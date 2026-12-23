@@ -1,10 +1,12 @@
 """Command line entry point for development and demos; the API arrives in iteration 3."""
 
 import argparse
+import getpass
 import sqlite3
 import sys
 from pathlib import Path
 
+from src.api.passwords import MAX_PASSWORD_LENGTH, hash_password
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
 from src.core.query_log import log_files, verify_log
@@ -179,6 +181,17 @@ def _verify_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def _hash_password(_args: argparse.Namespace) -> int:
+    # Asked for, never an argument: arguments stay in the shell history.
+    password = getpass.getpass("Password: ")
+    if not 0 < len(password) <= MAX_PASSWORD_LENGTH:
+        return _fail(f"a password must have 1 to {MAX_PASSWORD_LENGTH} characters", 1)
+    if getpass.getpass("Again: ") != password:
+        return _fail("the two passwords differ", 1)
+    print(hash_password(password))
+    return 0
+
+
 def main(argv: list[str] | None = None, client_factory=_default_client_factory) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -211,6 +224,11 @@ def main(argv: list[str] | None = None, client_factory=_default_client_factory) 
     )
     verify_parser.add_argument("path", nargs="?", default="logs/queries.jsonl")
     verify_parser.set_defaults(handler=_verify_log)
+
+    hash_parser = commands.add_parser(
+        "hash-password", help="ask for a password and print the hash for API_USERS_JSON"
+    )
+    hash_parser.set_defaults(handler=_hash_password)
 
     args = parser.parse_args(argv)
     # Carried on the namespace so the handlers keep their single-argument shape.
