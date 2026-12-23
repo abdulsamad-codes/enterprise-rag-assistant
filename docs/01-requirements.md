@@ -211,7 +211,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_startup.py`, `tests/test_stored_labels.py`, `tests/test_live_index.py` | Partly met. The index is built before traffic is accepted, and missing or invalid configuration stops startup. The 30 second limit at 40,000 chunks has not been measured on server hardware. |
 | NFR-16 | Nothing. | Nothing. | Not met. |
 | NFR-17 | Nothing. | Nothing. | Not met. |
-| NFR-18 | `requirements.txt`, `.github/workflows/secrets.yml` | The workflow itself | Partly met. Versions are pinned and secrets are scanned. Hash checking, pinned actions and vulnerability scanning are missing. |
+| NFR-18 | `requirements.txt`, `requirements-audit.txt`, `.github/workflows/`, `docs/05-dependencies.md` | `tests/test_supply_chain.py`, `.github/workflows/audit.yml` | Met. Actions are pinned to full commit hashes, CI installs packages only when their hashes match, and `pip-audit` fails the build on a known vulnerable package. It blocks a merge only once `pip-audit` is a required check on `main`. The program that the Gitleaks action downloads is not hash-checked; see `docs/known-limits.md`. |
 | NFR-19 | Nothing. | Nothing. | Not met. |
 | NFR-20 | Nothing. | Nothing. | Not met. Roadmap item 27. |
 
