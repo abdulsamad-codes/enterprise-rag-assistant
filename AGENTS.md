@@ -81,7 +81,7 @@ Done:
 - `src/generation/groq_client.py`: `GroqClient`, reading `GROQ_API_KEY` from the environment only. Refuses to build without a key, never stores the key on the object, and sends `temperature=0`.
 - Tests cover all of the above, including guards that keep the mapping and the role table in agreement.
 - `src/core/query_log.py`: asynchronous JSONL query logs, sanitized roles, opt-in content and daily rotation.
-- `src/api/app.py` and `src/api/auth.py`: FastAPI login, ask and health endpoints with expiring signed role tokens. Configure `API_TOKEN_SECRET`, `API_USERS_JSON` (username to `password_hash` and `role`; make the hash with `python -m src.cli hash-password`) and optionally `CHUNK_DB_PATH` before running the service.
+- `src/api/app.py` and `src/api/auth.py`: FastAPI login, ask and health endpoints with expiring signed role tokens. Configure `API_TOKEN_SECRET`, then either company sign-in (`OIDC_*`, design section 6.3) or local accounts (`API_LOCAL_ACCOUNTS=1` and `API_USERS_JSON` (username to `password_hash` and `role`; make the hash with `python -m src.cli hash-password`)) and optionally `CHUNK_DB_PATH` before running the service.
 - `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
 
 ### Chunk statistics, measured at iteration 1 (`fc83fc7`)

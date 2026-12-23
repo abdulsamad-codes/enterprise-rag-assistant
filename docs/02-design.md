@@ -206,6 +206,9 @@ Every chunk carries:
 | -------------------- | ---------------------------------------------------------- | -------------- |
 | `POST /auth/login` | Check credentials, return a token                          | None           |
 | `POST /auth/logout` | End this token                                            | Token required |
+| `GET /auth/oidc/start` | Begin company sign-in (6.3)                            | None           |
+| `GET /auth/oidc/callback` | The provider sends the browser back here (6.3)      | Signed cookie  |
+| `POST /auth/ticket` | Exchange a one-time ticket for a token (6.3)              | Ticket         |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, found flag | Token required |
 | `GET /health`      | Service status and index consistency check                 | None           |
 
@@ -238,6 +241,9 @@ Token counts are **not** in the response either. They exist for the query log (F
 | Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
 | Question empty, whitespace or over 2,000 characters | 422 | which field was wrong |
 | Body over 64 KB | 413 | `"request too large"` |
+| Local accounts are switched off | 403 | the same for every name |
+| Ticket unknown, used or older than 60 seconds | 401 | one generic message |
+| Company sign-in is not configured | 404 | `"company sign-in is not configured"` |
 | Ten failed sign-ins for one name in 15 minutes | 429 | the same for a real and an unknown name |
 | Sixteen sign-ins already in progress | 429 | identical to the row above, with `Retry-After: 1` |
 | Usage limit reached (questions per minute, questions at once, or tokens per day) | 429 | one message for all of them, and a `Retry-After` header |
@@ -276,14 +282,18 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 - **Groups become one role through an ordered list** in the configuration. The first group in the list that the user belongs to decides. A user in no listed group is refused; there is no default role.
 - **A missing group list is a refusal, not an empty list.** Microsoft Entra leaves the groups out when a user has more than 200. The claim that holds the groups is configurable, so a customer can use Entra app roles instead, which Microsoft recommends.
 - **The user is told only that sign-in failed.** The audit log records the reason.
-- **Local accounts are off by default** and exist for development and emergencies.
+- **Local accounts are off by default** and exist for development and emergencies. `API_LOCAL_ACCOUNTS=1` switches them on.
+- **A company user's ID starts with `oidc:`** in tokens and logs, so nobody becomes the local account with the same name.
+- **A failed sign-in returns to the UI** with `?error=sign_in_failed` or `?error=sign_in_unavailable`.
+- **A mistake in any sign-in setting lets nobody in,** instead of quietly leaving only the other way to sign in.
+- **Settings:** `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_GROUP_ROLES` (a JSON list such as `[{"group": "...", "role": "hr"}]`) and `OIDC_UI_URL`. Optional: `OIDC_GROUPS_CLAIM` and `OIDC_USER_CLAIM`.
 - **Access removed at the provider ends within 30 minutes**, when our token expires. No refresh token is requested.
 
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
 - **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. This shows tampering but does not prevent it. The full protection is a copy in the customer's monitoring system.
-- **Passwords** (NFR-08): `API_USERS_JSON` maps each username to a `password_hash` and a `role`. `python -m src.cli hash-password` asks for a password and prints its Argon2id hash. Each check uses 19 MiB on purpose, so at most four run at once.
+- **Passwords** (NFR-08): When local accounts are switched on, `API_USERS_JSON` maps each username to a `password_hash` and a `role`. `python -m src.cli hash-password` asks for a password and prints its Argon2id hash. Each check uses 19 MiB on purpose, so at most four run at once.
 - **What the audit log leaves out:** a name that is not configured, because it may be a password typed into the wrong field, and removed citations that are not shaped like a chunk ID, because the model could put document text there. Both are still counted.
 - **Evaluation runner** (FR-09): reads `eval/questions.csv`, calls the system as each test role, and scores the results. Because LLM-based scoring makes many calls, the runner limits how many run at once and retries with increasing delays when the provider returns a rate-limit error. Results are cached so a crashed run can resume.
 - **Baseline comparison:** we measure vector-only search first, then hybrid, then hybrid plus reranker. These before/after numbers are the main portfolio evidence.
