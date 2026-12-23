@@ -85,11 +85,11 @@ Verify both against `git log`, `git status` and `pytest -q` before trusting eith
 
 | Environment | passed | skipped | xfailed |
 | --- | --- | --- | --- |
-| Abdul's Windows, `data/` present, symlinks refused | 496 | 1 | 22 |
-| Abdul's Windows, no `data/`, symlinks refused — **also any fresh clone** | 495 | 2 | 22 |
-| CI (Linux and Windows alike), no `data/`, symlinks permitted — **derived, not measured** | 495 | 1 | 23 |
+| Abdul's Windows, `data/` present, symlinks refused | 507 | 1 | 16 |
+| Abdul's Windows, no `data/`, symlinks refused — **also any fresh clone** | 506 | 2 | 16 |
+| CI (Linux and Windows alike), no `data/`, symlinks permitted | 506 | 1 | 17 |
 
-  The `data/` skip is `test_committed_manifest_matches_copied_data_when_present`. The other mover is `test_page_symlink_cannot_read_outside_its_department`: a strict `xfail` that calls `pytest.skip` from inside its body when `symlink_to` raises `OSError`, so it skips where symlinks are refused and xfails where they are not. It is a privilege, not a platform, so CI's two runners agree. It also means that gap never reaches its assertion on Abdul's machine. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
+  The `data/` skip is `test_committed_manifest_matches_copied_data_when_present`. The other mover is `test_page_symlink_cannot_read_outside_its_department`: a strict `xfail` that calls `pytest.skip` from inside its body when `symlink_to` raises `OSError`, so it skips where symlinks are refused and xfails where they are not. It is a privilege, not a platform, so CI's two runners agree: measured on `main` at `7b69eef`, `ubuntu-latest` and `windows-latest` both reported 506 passed, 1 skipped and 17 xfailed (workflow run `51262969598`). It also means that gap never reaches its assertion on Abdul's machine. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
 ### What exists in code
 
