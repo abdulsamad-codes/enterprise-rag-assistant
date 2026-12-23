@@ -10,6 +10,7 @@ from threading import Lock, Thread
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
+from src.ingestion.departments import department_for
 from src.retrieval.bm25 import BM25Index
 
 # Seconds a loaded copy may answer after it was last known to match the store. FR-15 allows
@@ -30,6 +31,18 @@ WAIT_LIMIT = 8.0
 
 class IndexUnavailable(Exception):
     """No copy of the store is recent enough to answer from."""
+
+
+def _label_is_current(document_id: str, department: str) -> bool:
+    """Whether a stored label is still what the path rules say.
+
+    Ingestion checks this too, but the rules can change afterwards. Until the next ingestion
+    a page moved from general to finance would stay readable by everyone.
+    """
+    try:
+        return department_for(document_id) == department
+    except ValueError:
+        return False  # The rules no longer cover this page, or now exclude it.
 
 
 @dataclass(frozen=True)
@@ -58,6 +71,7 @@ class LiveIndex:
         self._confirmed = float("-inf")
         self._finished = float("-inf")
         self._failed = float("-inf")
+        self._mislabelled = 0
         # Held for a whole load, so there is only ever one at a time.
         self._refreshing = Lock()
 
@@ -82,6 +96,12 @@ class LiveIndex:
         elif not current and seen is not None:
             self._load_in_background(now)
         return snapshot.index, snapshot.by_id
+
+    @property
+    def mislabelled(self) -> int:
+        """How many documents the last load hid because their label is out of date."""
+        with self._state:
+            return self._mislabelled
 
     def _fingerprint(self) -> tuple:
         # Only file details, never the contents: on Linux, opening and closing the file here
@@ -133,9 +153,16 @@ class LiveIndex:
             settled = abs(time.time() - fingerprint[2] / 1e9) > SETTLE
             store = ChunkStore(str(self._database), must_exist=True)
             try:
-                corpus = store.get_chunks(KNOWN_DEPARTMENTS)
+                stored = store.get_chunks(KNOWN_DEPARTMENTS)
             finally:
                 store.close()
+            # Checked per label and not per chunk: a document has many chunks.
+            labels = {(chunk.document_id, chunk.department) for chunk in stored}
+            wrong = {label for label in labels if not _label_is_current(*label)}
+            # Hidden from every role. Which of the two labels is newer cannot be known here.
+            corpus = [c for c in stored if (c.document_id, c.department) not in wrong]
+            with self._state:
+                self._mislabelled = len({document_id for document_id, _ in wrong})
             if not corpus:
                 raise ValueError("Index is empty")
             # Every role shares one index, so scores do not depend on who is asking.

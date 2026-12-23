@@ -208,7 +208,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-12 | Nothing. | Nothing. | Not met. One installation holds one set of documents, but there is no packaged installation to verify. |
 | NFR-13 | `src/retrieval/bm25.py` | Nothing. | Not met. |
 | NFR-14 | `src/api/app.py` | Nothing. | Not met. One health check covers both purposes and reads the database. |
-| NFR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_live_index.py::test_simultaneous_first_requests_build_once` | Partly met. Simultaneous first requests share one build, but it still starts with the first request instead of before traffic, and invalid configuration does not stop startup. |
+| NFR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_startup.py`, `tests/test_stored_labels.py`, `tests/test_live_index.py` | Partly met. The index is built before traffic is accepted, and missing or invalid configuration stops startup. The 30 second limit at 40,000 chunks has not been measured on server hardware. |
 | NFR-16 | Nothing. | Nothing. | Not met. |
 | NFR-17 | Nothing. | Nothing. | Not met. |
 | NFR-18 | `requirements.txt`, `.github/workflows/secrets.yml` | The workflow itself | Partly met. Versions are pinned and secrets are scanned. Hash checking, pinned actions and vulnerability scanning are missing. |

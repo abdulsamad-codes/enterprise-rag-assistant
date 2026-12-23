@@ -65,13 +65,13 @@ def age(path):
 @pytest.fixture
 def path(tmp_path):
     database = tmp_path / "chunks.db"
-    put(database, "general/a.md", "holiday policy")
-    put(database, "general/b.md", "travel policy")
+    put(database, "company/a.md", "holiday policy")
+    put(database, "company/b.md", "travel policy")
     age(database)
     return database
 
 
-BOTH = {"general/a.md#000", "general/b.md#000"}
+BOTH = {"company/a.md#000", "company/b.md#000"}
 
 
 def counting_builds(monkeypatch, delay=0.0):
@@ -92,19 +92,21 @@ def test_a_deleted_document_disappears_without_a_restart(path):
     live = LiveIndex(path, clock=clock)
     assert ids(live) == BOTH
 
-    remove(path, "general/b.md")
+    remove(path, "company/b.md")
     clock.now += RETRY_PAUSE
 
-    wait_for(live, {"general/a.md#000"})
+    wait_for(live, {"company/a.md#000"})
     assert live.get()[0].search("travel", frozenset({"general"})) == []
 
 
-def test_a_reclassified_document_changes_department_without_a_restart(path):
+def test_a_document_relabelled_while_running_is_withdrawn_without_a_restart(path):
     clock = Clock()
     live = LiveIndex(path, clock=clock)
     assert live.get()[0].search("travel", frozenset({"general"}))
 
-    put(path, "general/b.md", "travel policy", department="finance")
+    # The label comes from the path rules, and a running service has read those already. A new
+    # label therefore means the rules have changed: nobody sees the page until the restart.
+    put(path, "company/b.md", "travel policy", department="finance")
     clock.now += RETRY_PAUSE
 
     deadline = time.monotonic() + 5
@@ -114,7 +116,22 @@ def test_a_reclassified_document_changes_department_without_a_restart(path):
     ):
         time.sleep(0.01)
     assert live.get()[0].search("travel", frozenset({"general"})) == []
-    assert live.get()[0].search("travel", frozenset({"finance"}))
+    assert live.get()[0].search("travel", frozenset({"finance"})) == []
+
+
+def test_a_document_moved_to_another_folder_changes_department_without_a_restart(path):
+    clock = Clock()
+    live = LiveIndex(path, clock=clock)
+    live.get()
+
+    remove(path, "company/b.md")
+    put(path, "finance/b.md", "travel policy", department="finance")
+    clock.now += RETRY_PAUSE
+
+    wait_for(live, {"company/a.md#000", "finance/b.md#000"})
+    index = live.get()[0]
+    assert index.search("travel", frozenset({"general"})) == []
+    assert index.search("travel", frozenset({"finance"}))
 
 
 def test_an_unchanged_store_is_never_rebuilt(path, monkeypatch):
@@ -140,7 +157,7 @@ def test_a_request_is_not_held_up_by_a_rebuild(path, monkeypatch):
         return real(chunks)
 
     monkeypatch.setattr(live_index, "BM25Index", slow)
-    remove(path, "general/b.md")
+    remove(path, "company/b.md")
     clock.now += RETRY_PAUSE
     try:
         started = time.monotonic()
@@ -149,7 +166,7 @@ def test_a_request_is_not_held_up_by_a_rebuild(path, monkeypatch):
         assert time.monotonic() - started < 2
     finally:
         release.set()
-    wait_for(live, {"general/a.md#000"})
+    wait_for(live, {"company/a.md#000"})
 
 
 def test_a_quiet_service_never_answers_from_an_old_copy(path):
@@ -157,11 +174,11 @@ def test_a_quiet_service_never_answers_from_an_old_copy(path):
     live = LiveIndex(path, clock=clock)
     live.get()
 
-    remove(path, "general/b.md")
+    remove(path, "company/b.md")
     # Nobody asked anything for a long time, so nothing noticed the change until now.
     clock.now += MAX_STALE
 
-    assert ids(live) == {"general/a.md#000"}
+    assert ids(live) == {"company/a.md#000"}
 
 
 def test_the_old_copy_is_refused_once_the_time_limit_passes(path):
@@ -194,8 +211,8 @@ def test_an_emptied_store_stops_serving_old_content(path):
     clock = Clock()
     live = LiveIndex(path, clock=clock)
     live.get()
-    remove(path, "general/a.md")
-    remove(path, "general/b.md")
+    remove(path, "company/a.md")
+    remove(path, "company/b.md")
     clock.now += MAX_STALE
 
     with pytest.raises(IndexUnavailable):
@@ -211,10 +228,10 @@ def test_the_service_recovers_when_the_store_returns(path):
     with pytest.raises(IndexUnavailable):
         live.get()
 
-    put(path, "general/c.md", "new policy")
+    put(path, "company/c.md", "new policy")
     clock.now += 1
 
-    assert ids(live) == {"general/c.md#000"}
+    assert ids(live) == {"company/c.md#000"}
 
 
 def test_a_failed_background_rebuild_is_tried_again(path):
@@ -230,10 +247,10 @@ def test_a_failed_background_rebuild_is_tried_again(path):
     assert live._refreshing.acquire(timeout=5)
     live._refreshing.release()
     path.write_bytes(good)
-    remove(path, "general/b.md")
+    remove(path, "company/b.md")
     clock.now += RETRY_PAUSE
 
-    wait_for(live, {"general/a.md#000"})
+    wait_for(live, {"company/a.md#000"})
 
 
 def test_simultaneous_first_requests_build_once(path, monkeypatch):
@@ -278,18 +295,18 @@ def test_a_change_the_file_times_cannot_show_is_still_found(path):
     before = path.stat()
     clock = Clock()
     live = LiveIndex(path, clock=clock)
-    assert live.get()[1]["general/b.md#000"].text == "travel policy"
+    assert live.get()[1]["company/b.md#000"].text == "travel policy"
 
-    put(path, "general/b.md", "travel POLICY")
+    put(path, "company/b.md", "travel POLICY")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     clock.now += RETRY_PAUSE
 
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        if live.get()[1]["general/b.md#000"].text == "travel POLICY":
+        if live.get()[1]["company/b.md#000"].text == "travel POLICY":
             break
         time.sleep(0.01)
-    assert live.get()[1]["general/b.md#000"].text == "travel POLICY"
+    assert live.get()[1]["company/b.md#000"].text == "travel POLICY"
 
 
 def test_a_missing_store_is_not_created(tmp_path):
@@ -329,11 +346,11 @@ def test_a_long_ingestion_does_not_cause_constant_rebuilds(path, monkeypatch):
     # Each write is a change, but rebuilding for every one would slow all other requests.
     clock.now += RETRY_PAUSE - 1
     for number in range(5):
-        put(path, f"general/new{number}.md", "new policy")
+        put(path, f"company/new{number}.md", "new policy")
         live.get()
         assert live._refreshing.acquire(timeout=5)
         live._refreshing.release()
     assert len(builds) == 1
 
     clock.now += 1
-    wait_for(live, BOTH | {f"general/new{number}.md#000" for number in range(5)})
+    wait_for(live, BOTH | {f"company/new{number}.md#000" for number in range(5)})

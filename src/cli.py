@@ -15,6 +15,7 @@ from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
 from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
 from src.retrieval.bm25 import BM25Index
+from src.retrieval.settings import TOP_K
 
 # Paths are relative to the repo root, where these commands are run from.
 MANIFEST_PATH = Path("docs/data-manifest.csv")
@@ -210,7 +211,7 @@ def main(argv: list[str] | None = None, client_factory=_default_client_factory) 
     # A dev tool takes the role as typed; the API must take it from a signed token.
     ask_parser.add_argument("--role", required=True)
     ask_parser.add_argument("--db", default=DEFAULT_DB)
-    ask_parser.add_argument("--k", type=int, default=3)
+    ask_parser.add_argument("--k", type=int, default=TOP_K)
     ask_parser.add_argument(
         "--answer",
         action="store_true",

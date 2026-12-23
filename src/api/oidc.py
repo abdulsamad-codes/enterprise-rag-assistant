@@ -58,11 +58,19 @@ def _is_https(url: object) -> bool:
         return False
 
 
+def _is_local(url: str) -> bool:
+    """Plain http inside one computer, for development."""
+    try:
+        parts = urlsplit(url)
+        return parts.scheme == "http" and parts.hostname == "localhost"
+    except ValueError:
+        return False  # Python's own message can quote the address.
+
+
 def ui_address_from_env() -> str:
     """Read OIDC_UI_URL, where the browser goes after signing in, carrying a ticket."""
     address = os.environ.get("OIDC_UI_URL", "")
-    parts = urlsplit(address)
-    local = parts.scheme == "http" and parts.hostname == "localhost"
+    local = _is_local(address)
     # We add the query ourselves, so an address that already has one is refused.
     if not (local or _is_https(address)) or "?" in address or "#" in address:
         raise ValueError("OIDC_UI_URL must be an https address without a query")
@@ -89,22 +97,20 @@ class OidcSettings:
             value = getattr(self, name)
             # Outer spaces are a copying mistake that would otherwise fail at the first sign-in.
             if not isinstance(value, str) or not value or value != value.strip():
-                raise ValueError(f"OIDC {name} is missing or has spaces around it")
+                raise ValueError(f"OIDC_{name.upper()} is missing or has spaces around it")
         if not _is_https(self.issuer):
-            raise ValueError("OIDC issuer must be an https address")
+            raise ValueError("OIDC_ISSUER must be an https address")
         # The code travels to this address. Plain http is safe only inside one computer.
-        redirect = urlsplit(self.redirect_uri)
-        local = redirect.scheme == "http" and redirect.hostname == "localhost"
-        if not local and not _is_https(self.redirect_uri):
-            raise ValueError("OIDC redirect_uri must be an https address")
+        if not _is_local(self.redirect_uri) and not _is_https(self.redirect_uri):
+            raise ValueError("OIDC_REDIRECT_URI must be an https address")
         if not self.group_roles:
-            raise ValueError("OIDC group_roles must list at least one group")
+            raise ValueError("OIDC_GROUP_ROLES must list at least one group")
         seen = set()
         for group, role in self.group_roles:
             if not isinstance(group, str) or not group.strip() or group in seen:
-                raise ValueError("OIDC group_roles has a blank or repeated group")
+                raise ValueError("OIDC_GROUP_ROLES has a blank or repeated group")
             if not isinstance(role, str) or role not in ROLE_DEPARTMENTS:
-                raise ValueError("OIDC group_roles has an unknown role")
+                raise ValueError("OIDC_GROUP_ROLES has an unknown role")
             seen.add(group)
 
     @classmethod

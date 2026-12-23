@@ -202,8 +202,14 @@ def path(tmp_path, monkeypatch):
     return log
 
 
+class NoProvider:
+    def generate(self, _prompt):
+        raise AssertionError("the model must not be called")
+
+
 def api():
     return create_app(
+        client_factory=NoProvider,
         chunks=[Chunk("general/a.md#000", "general/a.md", "general", "holiday form")],
         auth=TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")}),
     )
