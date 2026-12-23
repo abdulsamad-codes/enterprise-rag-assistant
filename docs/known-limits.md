@@ -50,7 +50,8 @@ Neither is recorded by a test. Both were measured against `build_prompt` while c
 These are not recorded by any test. They were found by review, so there is no runnable specification for them yet.
 
 - Questions asked while an ingestion is running can be answered from a mix of old and new documents. The service follows every committed change, and ingestion commits one document at a time. The mix disappears within a minute of the run finishing, but remains after a run that failed part way. FR-24 covers this.
-- Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this.
+- Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this when local accounts stay off.
+- A ticket from company sign-in is not tied to the browser that receives it. Someone could send a colleague a link with their own fresh ticket, and the colleague would then be signed in as the sender. It gives no access to the colleague's documents, and works once within 60 seconds. The interface should show who is signed in.
 - Live tokens are remembered in memory, so a restart signs everyone out, and a second API worker would refuse tokens issued by the first. Version 1 runs one worker.
 - Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
 - `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.

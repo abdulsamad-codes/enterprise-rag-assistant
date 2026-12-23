@@ -191,7 +191,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-07 | `.github/workflows/secrets.yml` (Gitleaks, failing the build on a detection, on every pull request and branch push) | The workflow itself; a deliberately planted synthetic secret was shown to fail the build before the test commit was removed from history. Roadmap item 29, merged as `ea80a90`. | Met for committed secrets. It scans git history, not the working tree, so git-ignored paths are never examined, and a real leak is remedied by rotating the key, never by rewriting history. |
 | FR-14 | `src/ingestion/ingest.py`, `src/core/chunk_store.py` (`document_ids`, `delete_document`), `src/cli.py` (`--max-removed-share`) | `tests/test_ingest_removal.py` | Met. |
 | FR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_live_index.py`, `tests/test_api.py::test_a_deleted_document_stops_being_served_without_a_restart` | Met. |
-| FR-16 | Nothing. | Nothing. | Not met. Local accounts only. |
+| FR-16 | `src/api/oidc.py`, `src/api/auth.py`, `src/api/app.py` | `tests/test_oidc.py`, `tests/test_company_sign_in.py` | Partly met. The service side is built and local accounts are off by default. It has only been tested against a simulated provider, and the interface does not use it yet. |
 | FR-17 | `src/api/auth.py`, `src/api/app.py` | `tests/test_token_revocation.py`, `tests/test_api_auth.py` | Partly met. Logout ends a token at once, and issuer and audience are checked. Disabling a user or changing a role or password ends their tokens only when the service is restarted, because users are read at startup. |
 | FR-18 | `src/core/query_log.py`, `src/api/app.py`, `src/cli.py` (`verify-log`) | `tests/test_audit_log.py`, `tests/test_query_log.py` | Partly met. Questions and sign-ins are recorded with user, request ID, time and outcome, one JSON object per line, which monitoring tools can read. Changing or removing a line is detected but not prevented. |
 | FR-19 | `src/api/limits.py`, `src/api/app.py` | `tests/test_limits.py` | Met. Counts are kept in memory, so a restart sets them back to zero. |
@@ -217,4 +217,4 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 
 ### What the matrix shows
 
-Of the 45 requirements, 12 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07, NFR-08), 18 are partly met and 15 are not met. The State column says what each one is missing.
+Of the 45 requirements, 12 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, FR-19, NFR-07, NFR-08), 19 are partly met and 14 are not met. The State column says what each one is missing.

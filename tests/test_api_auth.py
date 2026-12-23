@@ -61,6 +61,7 @@ def test_a_token_without_an_expiry_is_rejected(auth):
 
 def test_authentication_can_be_configured_from_environment(monkeypatch):
     monkeypatch.setenv("API_TOKEN_SECRET", SECRET)
+    monkeypatch.setenv("API_LOCAL_ACCOUNTS", "1")
     monkeypatch.setenv(
         "API_USERS_JSON",
         json.dumps({"alice": {"password_hash": hashed("test-password"), "role": "finance"}}),
@@ -79,6 +80,7 @@ def test_authentication_can_be_configured_from_environment(monkeypatch):
 ])
 def test_invalid_environment_configuration_fails_closed(monkeypatch, configuration):
     monkeypatch.setenv("API_TOKEN_SECRET", SECRET)
+    monkeypatch.setenv("API_LOCAL_ACCOUNTS", "1")
     monkeypatch.setenv("API_USERS_JSON", configuration)
 
     with pytest.raises(ValueError):

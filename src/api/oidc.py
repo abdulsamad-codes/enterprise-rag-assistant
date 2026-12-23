@@ -33,9 +33,11 @@ CLOCK_DIFFERENCE_SECONDS = 60
 class SignInRefused(Exception):
     """This person may not sign in. The reason is for the audit log, never for the reply."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, user: str | None = None) -> None:
         super().__init__("Sign-in refused")
         self.reason = reason
+        # Set only when the provider has proved who it is.
+        self.user = user
 
 
 class ProviderUnavailable(Exception):
@@ -54,6 +56,17 @@ def _is_https(url: object) -> bool:
         return parts.scheme == "https" and bool(parts.hostname)
     except ValueError:
         return False
+
+
+def ui_address_from_env() -> str:
+    """Read OIDC_UI_URL, where the browser goes after signing in, carrying a ticket."""
+    address = os.environ.get("OIDC_UI_URL", "")
+    parts = urlsplit(address)
+    local = parts.scheme == "http" and parts.hostname == "localhost"
+    # We add the query ourselves, so an address that already has one is refused.
+    if not (local or _is_https(address)) or "?" in address or "#" in address:
+        raise ValueError("OIDC_UI_URL must be an https address without a query")
+    return address
 
 
 @dataclass(frozen=True)
@@ -178,7 +191,8 @@ class OidcClient:
         if not isinstance(code, str) or not code:
             raise SignInRefused("code_missing")
         claims = self._read_id_token(self._exchange(code, started["verifier"]), started["nonce"])
-        return self._user(claims), self._role(claims)
+        user = self._user(claims)
+        return user, self._role(claims, user)
 
     def _read_cookie(self, cookie: str | None) -> dict:
         try:
@@ -260,15 +274,15 @@ class OidcClient:
             raise SignInRefused("invalid_token")
         return user
 
-    def _role(self, claims: dict) -> str:
+    def _role(self, claims: dict, user: str) -> str:
         groups = claims.get(self._settings.groups_claim)
         # Entra leaves the list out for a user in too many groups. That is not "no groups".
         if not isinstance(groups, list):
-            raise SignInRefused("groups_missing")
+            raise SignInRefused("groups_missing", user)
         for group, role in self._settings.group_roles:
             if group in groups:
                 return role
-        raise SignInRefused("no_role")
+        raise SignInRefused("no_role", user)
 
     def _key(self, key_id: str | None) -> jwt.PyJWK:
         now = self._now()
