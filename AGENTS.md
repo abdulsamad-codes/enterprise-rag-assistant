@@ -62,7 +62,7 @@ Phases 1 and 2 (requirements, design) are finished and tagged (`v0.2-requirement
 
 **While Claude Code is unavailable, `docs/04-handover.md` is in force.** It names which agent works in which clone, and sets the rule that no agent verifies its own work. Read it before starting.
 
-Test counts depend on the presence of `data/` and symlink privileges. The baseline at `0f3f6e6` measured 477 passed, 2 skipped and 25 xfailed without `data/` and with symlinks refused. This incremental-ingestion branch measured 487 passed, 2 skipped and 22 xfailed in the same environment. Data-present and symlink-permitted results have not been measured.
+Test counts depend on the presence of `data/` and symlink privileges. Measured on this citation-fence branch with symlinks refused: 496 passed, 1 skipped and 22 xfailed with `data/`, and 495 passed, 2 skipped and 22 xfailed without it. `main` at `d9ac7f1` measured 488 passed, 1 skipped and 22 xfailed with `data/`. Symlink-permitted results, which CI produces, have not been measured here. Measure the figure; never infer it from the last one plus the tests you added.
 
 Done:
 
@@ -151,7 +151,7 @@ For every new function:
 When he opens a session, do this first and report briefly:
 
 1. `git branch --show-current`, `git status`, `git log --oneline -5`.
-2. Activate `.venv` and run `pytest -q`. The incremental-ingestion branch measured 487 passed, 2 skipped and 22 xfailed without `data/` when symlink creation was refused. Re-measure in each environment. `test_page_symlink_cannot_read_outside_its_department` skips when symlink creation is refused and xfails when it is permitted. An unexpected pass (XPASS) means the gap was fixed and its marker should go.
+2. Activate `.venv` and run `pytest -q`. The citation-fence branch measured 496 passed, 1 skipped and 22 xfailed with `data/` when symlink creation was refused, and 495 passed, 2 skipped and 22 xfailed without it. Re-measure in each environment. `test_page_symlink_cannot_read_outside_its_department` skips when symlink creation is refused and xfails when it is permitted. An unexpected pass (XPASS) means the gap was fixed and its marker should go.
 3. Read `docs/03-roadmap.md` for what is next, then `docs/01-requirements.md`, `docs/02-design.md` and `docs/data-sources.md` if you have not read them this session.
 4. Tell him which item in section 6 is next, and wait for his instructions.
 
