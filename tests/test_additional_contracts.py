@@ -134,12 +134,14 @@ def test_chunk_store_reads_union_of_departments_in_stable_order():
         store.close()
 
 
-def test_ingest_of_header_only_manifest_returns_zero_and_stores_nothing(tmp_path):
+def test_ingest_of_header_only_manifest_is_refused_and_stores_nothing(tmp_path):
     manifest = tmp_path / "manifest.csv"
     manifest.write_text("source_path,department,sha256\n", encoding="utf-8")
     store = ChunkStore(":memory:")
     try:
-        assert ingest(manifest, tmp_path / "data", store) == 0
+        # Refused since FR-14: unlisted pages are removed, so this would empty the store.
+        with pytest.raises(ValueError, match="lists no pages"):
+            ingest(manifest, tmp_path / "data", store)
         assert store.count() == 0
     finally:
         store.close()

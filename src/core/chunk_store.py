@@ -40,6 +40,14 @@ class ChunkStore:
         # SQLite always returns one count row for this query.
         return int(row[0])
 
+    def document_ids(self) -> set[str]:
+        # Read both tables: chunks stored without a checksum have no documents row, and
+        # missing them here would leave them searchable after they leave the manifest.
+        rows = self._connection.execute(
+            "SELECT document_id FROM chunks UNION SELECT document_id FROM documents"
+        )
+        return {row[0] for row in rows}
+
     def get_document_state(self, document_id: str) -> tuple[str, str] | None:
         # Missing metadata means the document must be processed again.
         row = self._connection.execute(

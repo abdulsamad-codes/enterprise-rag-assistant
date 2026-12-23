@@ -138,10 +138,13 @@ def test_cli_closes_store_when_ingestion_fails(monkeypatch):
         def __init__(self, _path):
             pass
 
+        def document_ids(self):
+            return set()
+
         def close(self):
             closed.append(True)
 
-    def fail_ingestion(*_args):
+    def fail_ingestion(*_args, **_kwargs):
         raise OSError("unreadable page")
 
     monkeypatch.setattr(cli, "ChunkStore", FailingStore)
