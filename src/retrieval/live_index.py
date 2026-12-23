@@ -1,0 +1,160 @@
+"""Keep the in-memory search index in step with the chunk store while serving (FR-15)."""
+
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Lock, Thread
+
+from src.core.chunk_store import ChunkStore
+from src.core.config import KNOWN_DEPARTMENTS
+from src.ingestion.chunking import Chunk
+from src.retrieval.bm25 import BM25Index
+
+# Seconds a loaded copy may answer after it was last known to match the store. FR-15 allows
+# 60 from the change to the last answer using old content; the rest is for that answer,
+# which is limited to 10 seconds (NFR-01).
+MAX_STALE = 50.0
+
+# Seconds between background attempts, so a long ingestion does not cause back-to-back
+# rebuilds and a broken store is not retried on every request.
+RETRY_PAUSE = 5.0
+
+# Two writes can share one file time. A copy loaded this soon after a write is loaded again.
+SETTLE = 2.0
+
+# Seconds a request may wait for another request's load before giving up.
+WAIT_LIMIT = 8.0
+
+
+class IndexUnavailable(Exception):
+    """No copy of the store is recent enough to answer from."""
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    # Replaced as a whole and never edited, so a request cannot see half of an update.
+    index: BM25Index
+    by_id: dict[str, Chunk]
+    fingerprint: tuple
+    settled: bool
+
+
+class LiveIndex:
+    """Serve one index, rebuilt whenever the database file changes.
+
+    A changed store is reloaded in the background while the old copy answers, but only
+    until MAX_STALE. After that a request waits for the reload, and fails if there is none:
+    an old copy may contain a page that has since been withdrawn.
+    """
+
+    def __init__(self, database, *, clock=time.monotonic) -> None:
+        self._database = Path(database)
+        self._clock = clock
+        # Guards the fields below. Held only for moments, never during a load.
+        self._state = Lock()
+        self._snapshot: _Snapshot | None = None
+        self._confirmed = float("-inf")
+        self._finished = float("-inf")
+        self._failed = float("-inf")
+        # Held for a whole load, so there is only ever one at a time.
+        self._refreshing = Lock()
+
+    def get(self) -> tuple[BM25Index, dict[str, Chunk]]:
+        """Return the index and its chunks by ID, or raise IndexUnavailable."""
+        # Read the clock before the file, so the copy is never dated later than it was seen.
+        now = self._clock()
+        try:
+            seen = self._fingerprint()
+        except OSError:
+            seen = None
+
+        with self._state:
+            snapshot = self._snapshot
+            current = snapshot is not None and seen == snapshot.fingerprint and snapshot.settled
+            if current:
+                self._confirmed = max(self._confirmed, now)
+            usable = snapshot is not None and now - self._confirmed < MAX_STALE
+
+        if not usable:
+            snapshot = self._load_now(now)
+        elif not current and seen is not None:
+            self._load_in_background(now)
+        return snapshot.index, snapshot.by_id
+
+    def _fingerprint(self) -> tuple:
+        # Only file details, never the contents: on Linux, opening and closing the file here
+        # would silently drop the locks SQLite holds on it elsewhere in this process.
+        details = os.stat(self._database)
+        return details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns
+
+    def _load_now(self, asked: float) -> _Snapshot:
+        if not self._refreshing.acquire(timeout=WAIT_LIMIT):
+            raise IndexUnavailable("Index unavailable")
+        try:
+            with self._state:
+                # Another request may have finished the work while this one waited.
+                if self._snapshot is not None and asked - self._confirmed < MAX_STALE:
+                    return self._snapshot
+                # Share its failure too, or each waiting request would repeat a slow one.
+                if self._failed >= asked:
+                    raise IndexUnavailable("Index unavailable")
+            return self._load()
+        finally:
+            self._refreshing.release()
+
+    def _load_in_background(self, now: float) -> None:
+        with self._state:
+            if now - self._finished < RETRY_PAUSE:
+                return
+        if not self._refreshing.acquire(blocking=False):
+            return  # A load is already running.
+
+        def work() -> None:
+            try:
+                self._load()
+            except IndexUnavailable:
+                pass  # The old copy answers until MAX_STALE, and a later request retries.
+            finally:
+                self._refreshing.release()
+
+        try:
+            Thread(target=work, name="index-refresh", daemon=True).start()
+        except RuntimeError:
+            self._refreshing.release()
+
+    def _load(self) -> _Snapshot:
+        """Load the store and swap the new copy in. The caller holds _refreshing."""
+        begun = self._clock()
+        try:
+            # Taken before reading, so a write during the load shows up as a change next time.
+            fingerprint = self._fingerprint()
+            settled = abs(time.time() - fingerprint[2] / 1e9) > SETTLE
+            store = ChunkStore(str(self._database), must_exist=True)
+            try:
+                corpus = store.get_chunks(KNOWN_DEPARTMENTS)
+            finally:
+                store.close()
+            if not corpus:
+                raise ValueError("Index is empty")
+            # Every role shares one index, so scores do not depend on who is asking.
+            snapshot = _Snapshot(
+                BM25Index(corpus),
+                {chunk.chunk_id: chunk for chunk in corpus},
+                fingerprint,
+                settled,
+            )
+        except (OSError, sqlite3.Error, ValueError):
+            with self._state:
+                self._failed = self._clock()
+            # Driver messages can quote the path, so none of them is passed on.
+            raise IndexUnavailable("Index unavailable") from None
+        else:
+            with self._state:
+                self._snapshot = snapshot
+                self._confirmed = begun
+            return snapshot
+        finally:
+            with self._state:
+                self._finished = self._clock()

@@ -173,7 +173,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-02 | `src/ingestion/departments.py`, `src/ingestion/chunking.py` (`Chunk.document_id`, `.department`, `.title`), `src/core/chunk_store.py` | `tests/test_departments.py`, `tests/test_chunking.py`, `tests/test_chunk_store.py` | Met. |
 | FR-03 | `src/generation/prompt.py` (the documents block), `src/generation/answer.py` | `tests/test_prompt.py::test_prompt_contains_every_chunk_text`, `::test_question_comes_after_the_documents`, `tests/test_answer.py` | Met as a mechanism: the model is given the retrieved chunks and nothing else. Whether its answers stay faithful to them is NFR-02, still unmeasured. |
 | FR-04 | `src/generation/citations.py` | `tests/test_citations.py::test_an_answer_citing_nothing_is_not_found`, `::test_an_answer_with_no_valid_citation_left_is_not_found` | Partly met. Those two pin the contrapositive, so a successful answer must carry a citation. But a citation is a chunk ID (`source_path#000`), not the document title with a section or page this requirement asks for. Roadmap item 22. |
-| FR-05 | `src/core/config.py` (`allowed_departments`), `src/retrieval/bm25.py` (`search` masks before top-k), `src/core/chunk_store.py` (`get_chunks` filters in SQL) | `tests/test_config.py`, `tests/test_bm25.py::test_search_never_returns_a_disallowed_department`, `tests/test_retrieval_contracts.py`, `tests/test_api.py::test_question_cannot_override_the_token_role` | Partly met. The filter works on the labels it is given, but those can be out of date: a document moved to a restricted department keeps its old, widely readable copy, and a running service keeps serving deleted documents. Closed by FR-14 and FR-15. |
+| FR-05 | `src/core/config.py` (`allowed_departments`), `src/retrieval/bm25.py` (`search` masks before top-k), `src/core/chunk_store.py` (`get_chunks` filters in SQL) | `tests/test_config.py`, `tests/test_bm25.py::test_search_never_returns_a_disallowed_department`, `tests/test_retrieval_contracts.py`, `tests/test_api.py::test_question_cannot_override_the_token_role` | Met. FR-14 and FR-15 keep the department labels it relies on up to date. |
 | FR-06 | `src/generation/citations.py` (`NOT_FOUND`), `src/api/app.py` (the no-matches path) | `tests/test_citations.py`, `tests/test_api.py::test_unanswered_query_logs_only_permitted_results` | Partly met. "Insufficient" currently means no permitted chunk matched, or no valid citation survived. The score threshold of design rule 6 does not exist, so a weak-but-nonzero match is still answered. Roadmap item 25. |
 | FR-07 | `src/api/app.py`, `src/api/auth.py` | `tests/test_api.py`, `tests/test_api_auth.py` | Partly met. The REST API is built and tested; the chat interface is not. Roadmap item 27. |
 | FR-08 | `src/core/query_log.py`, `src/api/app.py` (`record_query`) | `tests/test_query_log.py`, `tests/test_api.py::test_successful_query_logs_scores_citations_and_token_counts`, `::test_provider_failure_is_logged_without_fabricated_tokens` | Met. |
@@ -189,8 +189,8 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-05 | Same as FR-01. | Same as FR-01. | Partly met. Markdown only. Roadmap item 21. |
 | NFR-06 | Nothing. | Nothing. | Not met. There is no `Dockerfile`, and no clean setup has been timed. Roadmap item 28. |
 | NFR-07 | `.github/workflows/secrets.yml` (Gitleaks, failing the build on a detection, on every pull request and branch push) | The workflow itself; a deliberately planted synthetic secret was shown to fail the build before the test commit was removed from history. Roadmap item 29, merged as `ea80a90`. | Met for committed secrets. It scans git history, not the working tree, so git-ignored paths are never examined, and a real leak is remedied by rotating the key, never by rewriting history. |
-| FR-14 | Nothing. | Nothing. | Not met. Documents absent from the manifest stay in the store. |
-| FR-15 | Nothing. | Nothing. | Not met. The index is cached until restart. |
+| FR-14 | `src/ingestion/ingest.py`, `src/core/chunk_store.py` (`document_ids`, `delete_document`), `src/cli.py` (`--max-removed-share`) | `tests/test_ingest_removal.py` | Met. |
+| FR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_live_index.py`, `tests/test_api.py::test_a_deleted_document_stops_being_served_without_a_restart` | Met. |
 | FR-16 | Nothing. | Nothing. | Not met. Local accounts only. |
 | FR-17 | `src/api/auth.py` | `tests/test_api_auth.py` | Partly met. Removed users and changed roles are rejected. A changed password is not, and there is no logout, issuer or audience. |
 | FR-18 | `src/core/query_log.py` | `tests/test_query_log.py` | Partly met. Questions are logged without a user, request ID or removed citations. Sign-ins are not logged. |
@@ -208,7 +208,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-12 | Nothing. | Nothing. | Not met. One installation holds one set of documents, but there is no packaged installation to verify. |
 | NFR-13 | `src/retrieval/bm25.py` | Nothing. | Not met. |
 | NFR-14 | `src/api/app.py` | Nothing. | Not met. One health check covers both purposes and reads the database. |
-| NFR-15 | `src/api/app.py` | Nothing. | Not met. The first requests build the index, and simultaneous ones each build their own. |
+| NFR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_live_index.py::test_simultaneous_first_requests_build_once` | Partly met. Simultaneous first requests share one build, but it still starts with the first request instead of before traffic, and invalid configuration does not stop startup. |
 | NFR-16 | Nothing. | Nothing. | Not met. |
 | NFR-17 | Nothing. | Nothing. | Not met. |
 | NFR-18 | `requirements.txt`, `.github/workflows/secrets.yml` | The workflow itself | Partly met. Versions are pinned and secrets are scanned. Hash checking, pinned actions and vulnerability scanning are missing. |
@@ -217,4 +217,4 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 
 ### What the matrix shows
 
-Of the 45 requirements, 7 are met (FR-02, FR-03, FR-08, FR-11, FR-12, FR-13, NFR-07), 18 are partly met and 20 are not met. The State column says what each one is missing.
+Of the 45 requirements, 10 are met (FR-02, FR-03, FR-05, FR-08, FR-11, FR-12, FR-13, FR-14, FR-15, NFR-07), 18 are partly met and 17 are not met. The State column says what each one is missing.

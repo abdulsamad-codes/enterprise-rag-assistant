@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -15,14 +16,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from src.api.auth import TokenAuth
-from src.core.chunk_store import ChunkStore
-from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
+from src.core.config import allowed_departments
 from src.core.query_log import QueryLogger
 from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
+from src.retrieval.live_index import IndexUnavailable, LiveIndex
 
 
 class LoginRequest(BaseModel):
@@ -54,6 +55,7 @@ def create_app(
     client_factory=GroqClient,
     auth: TokenAuth | None = None,
     db_path: str | None = None,
+    clock=time.monotonic,
 ) -> FastAPI:
     """Build the app with optional test dependencies; production reads configuration from the environment."""
     logger = None
@@ -117,23 +119,18 @@ def create_app(
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
     @lru_cache(maxsize=1)
+    def supplied_index():
+        # A corpus handed in by the caller has no file behind it, so it never changes.
+        if not supplied_chunks:
+            raise ValueError("Index is empty")
+        return BM25Index(supplied_chunks), {chunk.chunk_id: chunk for chunk in supplied_chunks}
+
+    live_index = LiveIndex(database, clock=clock)
+
     def get_index():
-        # The offline corpus is loaded once so every role uses the same BM25 statistics.
         try:
-            if supplied_chunks is not None:
-                corpus = supplied_chunks
-            else:
-                if not Path(database).is_file():
-                    raise ValueError("Database unavailable")
-                store = ChunkStore(database)
-                try:
-                    corpus = store.get_chunks(KNOWN_DEPARTMENTS)
-                finally:
-                    store.close()
-            if not corpus:
-                raise ValueError("Index is empty")
-            return BM25Index(corpus), {chunk.chunk_id: chunk for chunk in corpus}
-        except (OSError, sqlite3.Error, ValueError):
+            return supplied_index() if supplied_chunks is not None else live_index.get()
+        except (IndexUnavailable, ValueError):
             raise HTTPException(status_code=503, detail="service unavailable") from None
 
     def verified_role(
@@ -155,11 +152,10 @@ def create_app(
         return {"token": token}
 
     def probe_store() -> None:
-        """Read the chunk store directly, so health does not depend on the cached index.
+        """Read the chunk store directly, so health does not depend on the loaded index.
 
-        get_index is cached for the process's life, so after its first success no later call
-        touches the store at all. Health asking it again therefore only ever repeats that
-        first answer, which is why a deleted database still reported ok.
+        get_index keeps answering from memory for a short time after the store is lost, so
+        asking it alone would report a deleted database as ok until that time runs out.
         """
         if supplied_chunks is not None:
             # The corpus was handed in, so there is no file whose loss health could report.

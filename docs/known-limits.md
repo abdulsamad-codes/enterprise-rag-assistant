@@ -47,9 +47,9 @@ Neither is recorded by a test. Both were measured against `build_prompt` while c
 
 ## Service
 
-These two are not recorded by any test. They were found by review of the `/health` probe, not by a failing assertion, so there is no runnable specification for them yet.
+These are not recorded by any test. They were found by review, so there is no runnable specification for them yet.
 
-- `/health` can report `ok` over a permanently stale index. `get_index` is cached for the process's life, so a database that is deleted and then restored with different content leaves the probe reading the new file while `/ask` keeps answering from the old corpus. Health cannot tell "store healthy and index current" from "store healthy and index stale".
+- Questions asked while an ingestion is running can be answered from a mix of old and new documents. The service follows every committed change, and ingestion commits one document at a time. The mix disappears within a minute of the run finishing, but remains after a run that failed part way. FR-24 covers this.
 - A concurrent writer can make `/health` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. An orchestrator could restart a working process over it. The design has ingestion running offline rather than while serving, which is what bounds the risk today.
 
 ## Storage
