@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from src.api.app import create_app
 from src.api.auth import TokenAuth
+from src.core.query_log import QueryLogger
 from src.ingestion.chunking import Chunk
 
 
@@ -274,3 +275,67 @@ def test_successful_query_logs_scores_citations_and_token_counts(auth, query_eve
     assert event["retrieved"][0][1] > 0
     assert event["citations"] == ["finance/expenses.md#000"]
     assert (event["prompt_tokens"], event["completion_tokens"]) == (12, 5)
+
+
+def test_the_api_serves_again_once_the_query_log_recovers(auth, tmp_path, monkeypatch):
+    """One transient log-write failure must not end the service for the process's lifetime.
+
+    This is the whole defect at the level a user feels it. The answer is already computed
+    and paid for when record_query runs, so a log failure discards a working answer; that
+    is the intended fail-closed policy. What is not intended is that it never comes back.
+    """
+    import time
+
+    from src.generation.answer import Completion
+
+    class Provider:
+        def generate(self, _prompt):
+            return Completion(
+                '{"answer": "Claim it in the portal.", "citations": ["finance/expenses.md#000"]}',
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    chunks = [
+        Chunk("finance/expenses.md#000", "finance/expenses.md", "finance", "expense reimbursement")
+    ]
+    # A real logger writing to a real file, with only the handler's write made controllable,
+    # so the recovery under test is the logger's own and not the test's.
+    created = []
+    real_logger_class = QueryLogger
+
+    def make_logger(**kwargs):
+        logger = real_logger_class(path=tmp_path / "queries.jsonl", retry_delay=0.01)
+        created.append(logger)
+        return logger
+
+    monkeypatch.setattr("src.api.app.QueryLogger", make_logger)
+    client = TestClient(create_app(chunks=chunks, client_factory=Provider, auth=auth))
+    headers = login(client, "alice")
+
+    assert client.post("/ask", json={"question": "reimbursement"}, headers=headers).status_code == 200
+    logger, = created
+    handler = logger._handler
+
+    # The disk fails. The in-flight event is accepted, then the write behind it raises.
+    real_handle = handler.handle
+    handler.handle = lambda _record: (_ for _ in ()).throw(OSError("disk full"))
+    client.post("/ask", json={"question": "reimbursement"}, headers=headers)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and not logger._failed:
+        time.sleep(0.005)
+    assert logger._failed, "the write failure should have been observed"
+
+    # While it is broken, the service refuses rather than serving an unlogged answer.
+    assert client.post("/ask", json={"question": "reimbursement"}, headers=headers).status_code == 503
+
+    # The disk is repaired. Nothing is restarted.
+    handler.handle = real_handle
+
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and logger._failed:
+        time.sleep(0.005)
+    response = client.post("/ask", json={"question": "reimbursement"}, headers=headers)
+
+    assert response.status_code == 200, "the service must recover without a restart"
+    assert response.json()["citations"] == ["finance/expenses.md#000"]
