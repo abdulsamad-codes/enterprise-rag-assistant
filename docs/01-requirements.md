@@ -96,20 +96,33 @@ Questions and expected answers are written **from real handbook pages**, after t
 
 ## 8. Traceability (requirement to how it will be verified)
 
-| Requirement    | Verified by                              |
-| -------------- | ---------------------------------------- |
-| FR-03, FR-04   | Factual and multi-section test questions |
-| FR-05, NFR-03  | Access-control test questions            |
-| FR-06          | Not-in-documents test questions          |
-| FR-10          | Prompt-injection test cases              |
-| NFR-01, NFR-04 | Query logs (FR-08)                       |
-| NFR-02         | Evaluation script (FR-09)                |
-| FR-11, FR-12, FR-13 | Login test, restricted-document test, invalid-citation test |
-| FR-01 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. PDF support not yet verified, roadmap item 21. |
-| FR-02 | `src/ingestion/ingest.py`, `src/ingestion/chunking.py`; `tests/test_ingest.py`, `tests/test_chunking.py` |
-| FR-07 | Not yet verified. REST API and chat are planned in roadmap items 14 and 27. |
-| FR-08 | `src/generation/answer.py`; token counts tested by `tests/test_answer.py`. Query logging not yet verified, roadmap item 15. |
-| FR-09 | Not yet verified. Evaluation is planned in roadmap item 26. |
-| NFR-05 | `src/ingestion/ingest.py`; Markdown tested by `tests/test_ingest.py`. Text-based PDF support not yet verified, roadmap item 21. |
-| NFR-06 | Not yet verified. Docker setup timing is planned in roadmap item 28. |
-| NFR-07 | `.github/workflows/secrets.yml`: Gitleaks fails the build on a detected secret, on every pull request and every branch push. Roadmap item 29, merged as `ea80a90`. |
+Every requirement ID appears exactly once. Each row names the code that implements it and the test that holds it there, both verified against the repository rather than asserted: a path or test name here was read, not remembered. Where a requirement is only partly met, the row says which part is missing and which roadmap item carries it, because a matrix that reports coverage it does not have is worse than none.
+
+"Met" means the requirement's mechanism is built and a test fails if it breaks. It does not mean the requirement's **target** has been measured; the provisional NFR targets in section 5 still need the first baseline run.
+
+| ID | Implemented in | Verified by | State |
+| --- | --- | --- | --- |
+| FR-01 | `src/ingestion/ingest.py`, `src/ingestion/manifest.py` | `tests/test_ingest.py`, `tests/test_ingestion_contracts.py`, `tests/test_manifest.py` | Partly met. Markdown only: no PDF handling exists in `src/` or `tests/`. Roadmap item 21. |
+| FR-02 | `src/ingestion/departments.py`, `src/ingestion/chunking.py` (`Chunk.document_id`, `.department`, `.title`), `src/core/chunk_store.py` | `tests/test_departments.py`, `tests/test_chunking.py`, `tests/test_chunk_store.py` | Met. |
+| FR-03 | `src/generation/prompt.py` (the documents block), `src/generation/answer.py` | `tests/test_prompt.py::test_prompt_contains_every_chunk_text`, `::test_question_comes_after_the_documents`, `tests/test_answer.py` | Met as a mechanism: the model is given the retrieved chunks and nothing else. Whether its answers stay faithful to them is NFR-02, still unmeasured. |
+| FR-04 | `src/generation/citations.py` | `tests/test_citations.py::test_an_answer_citing_nothing_is_not_found`, `::test_an_answer_with_no_valid_citation_left_is_not_found` | Partly met. Those two pin the contrapositive, so a successful answer must carry a citation. But a citation is a chunk ID (`source_path#000`), not the document title with a section or page this requirement asks for. Roadmap item 22. |
+| FR-05 | `src/core/config.py` (`allowed_departments`), `src/retrieval/bm25.py` (`search` masks before top-k), `src/core/chunk_store.py` (`get_chunks` filters in SQL) | `tests/test_config.py`, `tests/test_bm25.py::test_search_never_returns_a_disallowed_department`, `tests/test_retrieval_contracts.py`, `tests/test_api.py::test_question_cannot_override_the_token_role` | Partly met. The filter works on the labels it is given, but those can be out of date: a document moved to a restricted department keeps its old, widely readable copy, and a running service keeps serving deleted documents. |
+| FR-06 | `src/generation/citations.py` (`NOT_FOUND`), `src/api/app.py` (the no-matches path) | `tests/test_citations.py`, `tests/test_api.py::test_unanswered_query_logs_only_permitted_results` | Partly met. "Insufficient" currently means no permitted chunk matched, or no valid citation survived. The score threshold of design rule 6 does not exist, so a weak-but-nonzero match is still answered. Roadmap item 25. |
+| FR-07 | `src/api/app.py`, `src/api/auth.py` | `tests/test_api.py`, `tests/test_api_auth.py` | Partly met. The REST API is built and tested; the chat interface is not. Roadmap item 27. |
+| FR-08 | `src/core/query_log.py`, `src/api/app.py` (`record_query`) | `tests/test_query_log.py`, `tests/test_api.py::test_successful_query_logs_scores_citations_and_token_counts`, `::test_provider_failure_is_logged_without_fabricated_tokens` | Met. |
+| FR-09 | `eval/benchmark_latency.py` | `tests/test_latency_benchmark.py` | Partly met. `eval/` holds a latency benchmark, not an evaluation script: there is no `eval/questions.csv` and nothing runs the section 6 question set or reports scores. Roadmap item 26. |
+| FR-10 | `src/generation/prompt.py` (question placed after the documents block; the closing marker stripped from chunk text and title), `src/api/app.py` (role comes from the token, never the request body) | `tests/test_prompt.py::test_question_comes_after_the_documents`, `::test_chunk_text_cannot_close_the_documents_section_early`, `::test_chunk_title_cannot_close_the_documents_section_early`, `tests/test_api.py::test_question_cannot_override_the_token_role` | Partly met. Coverage is structural: a question or page cannot end the documents block early or change the asking role. It is not an adversarial prompt corpus, and the marker is stripped by a single-pass exact-case `str.replace`, so two inputs survive it, both measured: a nested tag (`</doc</documents>uments>`) leaves a second real marker in the prompt, and a differently-cased tag (`</DOCUMENTS>`) is passed through untouched, which a model may read as a closing tag even though it is not a literal duplicate. Neither can breach access control, which is enforced before retrieval. Roadmap item 35, and `docs/known-limits.md` under Generation. |
+| FR-11 | `src/api/auth.py` | `tests/test_api_auth.py` | Met. |
+| FR-12 | `src/api/app.py`, `src/generation/citations.py` (`NOT_FOUND`) | `tests/test_api.py::test_restricted_and_missing_documents_have_identical_responses` | Met. |
+| FR-13 | `src/generation/citations.py` (`check_reply`) | `tests/test_citations.py::test_an_id_that_was_never_supplied_is_removed`, `::test_an_answer_with_no_valid_citation_left_is_not_found`, `::test_a_suppressed_answer_still_reports_ids_that_were_never_supplied` | Met. |
+| NFR-01 | `src/generation/groq_client.py` (per-attempt timeout and a retry cap), `eval/benchmark_latency.py` | `tests/test_groq_client.py::test_the_default_timeout_product_fits_the_budget_before_sdk_retry_delays`, `::test_the_client_caps_its_own_retries`, `tests/test_latency_benchmark.py` | Partly met. The per-attempt timeouts add up to no more than 8 seconds, but SDK retry delays come on top, so this is not a hard deadline. The benchmark harness is tested; no p95 result against the target is recorded in this repository. Roadmap item 16. |
+| NFR-02 | Nothing. | Nothing. | Not met. Faithfulness and correctness need the evaluation set. Roadmap item 26. |
+| NFR-03 | Same as FR-05. | Same as FR-05, plus `tests/test_api.py::test_restricted_and_missing_documents_have_identical_responses` | Partly met. No leak survives the suite, but "0 leaks across all access-control test questions" names the section 6 set, which does not exist. Roadmap item 26. |
+| NFR-04 | `src/core/query_log.py`, `src/generation/answer.py` (token counts recorded, including for a refused answer) | `tests/test_answer.py`, `tests/test_query_log.py` | Partly met. Token counts, the input to a cost figure, are recorded and tested. No price table and no cost assertion exist, so the USD 0.02 target is unverified. |
+| NFR-05 | Same as FR-01. | Same as FR-01. | Partly met. Markdown only. Roadmap item 21. |
+| NFR-06 | Nothing. | Nothing. | Not met. There is no `Dockerfile`, and no clean setup has been timed. Roadmap item 28. |
+| NFR-07 | `.github/workflows/secrets.yml` (Gitleaks, failing the build on a detection, on every pull request and branch push) | The workflow itself; a deliberately planted synthetic secret was shown to fail the build before the test commit was removed from history. Roadmap item 29, merged as `ea80a90`. | Met for committed secrets. It scans git history, not the working tree, so git-ignored paths are never examined, and a real leak is remedied by rotating the key, never by rewriting history. |
+
+### What the matrix shows
+
+Seven of the twenty are met (FR-02, FR-03, FR-08, FR-11, FR-12, FR-13, NFR-07), eleven are partly met (FR-01, FR-04, FR-05, FR-06, FR-07, FR-09, FR-10, NFR-01, NFR-03, NFR-04, NFR-05), and two are not met (NFR-02, NFR-06). The State column names what each one is missing.

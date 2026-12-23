@@ -25,6 +25,13 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - CRLF paragraph breaks are not recognized by the paragraph splitter. Windows paragraphs should respect the same word limit as Unix paragraphs. Recorded by `tests/test_known_gaps_chunking_newlines.py::test_windows_paragraphs_respect_the_word_limit`.
 - Chunk titles are not searchable: BM25 indexes only the chunk text, not the `title` field.
 
+## Generation
+
+Neither is recorded by a test. Both were measured against `build_prompt` while completing the traceability matrix, not reasoned about.
+
+- The closing document marker is stripped from chunk text and title by a single-pass exact-case `str.replace`, so a nested tag survives it. A chunk containing `</doc</documents>uments>` yields a prompt with two real `</documents>` markers, letting a page end the documents block early. Access control is unaffected: it is enforced before retrieval, so an escaped block can only reach chunks the role was already permitted.
+- A differently-cased closing tag, `</DOCUMENTS>`, is passed through untouched. It is not a literal duplicate of the marker, so it does not end the block for a case-sensitive reader, but a model may still read it as one.
+
 ## Markdown
 
 - A quoted whitespace-only title is returned as a title. It should be treated as missing. Recorded by `tests/test_known_gaps_markdown.py::test_whitespace_only_quoted_title_is_missing`.
