@@ -236,6 +236,7 @@ Token counts are **not** in the response either. They exist for the query log (F
 | Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
 | Question empty, whitespace or over 2,000 characters | 422 | which field was wrong |
 | Body over 64 KB | 413 | `"request too large"` |
+| Ten failed sign-ins for one name in 15 minutes | 429 | the same for a real and an unknown name |
 | Usage limit reached (questions per minute, questions at once, or tokens per day) | 429 | one message for all of them, and a `Retry-After` header |
 | Provider failed, timed out, or exhausted its retries | 503 | `"service unavailable"` |
 | Chunk store unreachable, or index not built | 503 | identical to the row above |
@@ -257,6 +258,8 @@ No re-prompting after an invalid citation (design rule 7), no partial responses,
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
+- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. This shows tampering but does not prevent it. The full protection is a copy in the customer's monitoring system.
+- **What the audit log leaves out:** a name that is not configured, because it may be a password typed into the wrong field, and removed citations that are not shaped like a chunk ID, because the model could put document text there. Both are still counted.
 - **Evaluation runner** (FR-09): reads `eval/questions.csv`, calls the system as each test role, and scores the results. Because LLM-based scoring makes many calls, the runner limits how many run at once and retries with increasing delays when the provider returns a rate-limit error. Results are cached so a crashed run can resume.
 - **Baseline comparison:** we measure vector-only search first, then hybrid, then hybrid plus reranker. These before/after numbers are the main portfolio evidence.
 

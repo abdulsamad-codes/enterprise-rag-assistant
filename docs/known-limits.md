@@ -50,6 +50,9 @@ Neither is recorded by a test. Both were measured against `build_prompt` while c
 These are not recorded by any test. They were found by review, so there is no runnable specification for them yet.
 
 - Questions asked while an ingestion is running can be answered from a mix of old and new documents. The service follows every committed change, and ingestion commits one document at a time. The mix disappears within a minute of the run finishing, but remains after a run that failed part way. FR-24 covers this.
+- Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this.
+- Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
+- `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.
 - A concurrent writer can make `/health` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. An orchestrator could restart a working process over it. The design has ingestion running offline rather than while serving, which is what bounds the risk today.
 

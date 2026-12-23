@@ -1,12 +1,64 @@
-"""Asynchronous, privacy-conscious JSONL query logging."""
+"""Asynchronous, privacy-conscious audit log: one JSON object per line.
 
+Each line carries a hash of the line before it, so a changed, removed or reordered line
+breaks the chain and verify_log reports it. This shows tampering but cannot prevent it:
+someone who can write the file can also rebuild the chain. The full protection is a copy in
+the customer's own monitoring system, which can read these files as they are.
+"""
+
+import hashlib
 import json
 import logging
+import re
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Lock, Thread
 from datetime import datetime, timezone
+
+
+# Enough to look back over the longest possible last line.
+_TAIL_BYTES = 1_000_000
+
+# The model writes the citations that get removed. Only text shaped like a chunk ID is
+# stored, because anything else could be part of a document, a question or an answer.
+_CHUNK_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}#[0-9]{3,6}")
+_MAX_REMOVED = 20
+
+
+def _hash(line: bytes) -> str:
+    return hashlib.sha256(line).hexdigest()
+
+
+def log_files(path: str | Path) -> list[Path]:
+    """Return the log's files, oldest first: the dated older ones, then the current one."""
+    path = Path(path)
+    older = sorted(path.parent.glob(path.name + ".*"))
+    return older + ([path] if path.is_file() else [])
+
+
+def verify_log(paths: list[Path]) -> tuple[int, str | None]:
+    """Check the chain over these files, oldest first.
+
+    Returns the number of good records and the first problem, or None. The first line has
+    nothing before it to compare with, because older files are deleted after a while. The
+    last line is only covered once another follows it.
+    """
+    count, previous = 0, None
+    for path in paths:
+        for number, line in enumerate(Path(path).read_bytes().splitlines(), start=1):
+            place = f"{Path(path).name}, line {number}"
+            try:
+                record = json.loads(line)
+            except ValueError:
+                return count, f"{place} is not a valid record"
+            if not isinstance(record, dict):
+                return count, f"{place} is not a valid record"
+            if previous is not None and record.get("previous") != previous:
+                return count, f"the record before {place} was changed or removed"
+            previous = _hash(line)
+            count += 1
+    return count, None
 
 
 class _QueryFileHandler(TimedRotatingFileHandler):
@@ -21,10 +73,16 @@ class QueryLogger:
     ) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Read before the file is opened for writing, so a restart continues the chain.
+        self._previous, torn = self._last_line(path)
         self._handler = _QueryFileHandler(
             path, when="midnight", backupCount=7, utc=True, encoding="utf-8"
         )
         self._handler.setFormatter(logging.Formatter("%(message)s"))
+        if torn:
+            # A crash cut the last line short. Start a new one instead of adding to it.
+            self._handler.stream.write("\n")
+            self._handler.flush()
         self._content_logging = content_logging
         # Bound memory use if the disk cannot keep up with requests.
         self._queue: Queue[dict | None] = Queue(maxsize=1024)
@@ -40,19 +98,53 @@ class QueryLogger:
         self._worker = Thread(target=self._write, name="query-log", daemon=True)
         self._worker.start()
 
+    @staticmethod
+    def _last_line(path: Path) -> tuple[str | None, bool]:
+        """Return the hash of the last line written, and whether it was cut short."""
+        for file in reversed(log_files(path)):
+            with file.open("rb") as stream:
+                size = stream.seek(0, 2)
+                stream.seek(max(0, size - _TAIL_BYTES))
+                tail = stream.read()
+            if tail.strip():
+                torn = file == path and not tail.endswith(b"\n")
+                return _hash(tail.splitlines()[-1]), torn
+        return None, False
+
+    @staticmethod
+    def _safe(value: str | None) -> str | None:
+        # Remove control characters before truncation so a value cannot forge log lines.
+        if value is None:
+            return None
+        return "".join(char if char.isprintable() else "_" for char in value)[:64]
+
+    def record_sign_in(self, *, user: str | None, status: str, request_id: str) -> None:
+        """Record an attempt to sign in. An unknown name is passed as None, never as typed."""
+        self._add({
+            "event": "sign_in",
+            "request_id": request_id,
+            "user": self._safe(user),
+            "status": status,
+        })
+
     def record(
         self, *, role: str, retrieved: list[tuple[str, float]], citations: list[str],
         latency_ms: float, status: str, prompt_tokens: int | None = None,
         completion_tokens: int | None = None, question: str | None = None,
-        answer: str | None = None,
+        answer: str | None = None, user: str | None = None, request_id: str | None = None,
+        removed: tuple[str, ...] = (),
     ) -> None:
-        # Remove control characters before truncation so a role cannot forge log lines.
-        safe_role = "".join(char if char.isprintable() else "_" for char in role)[:64]
+        """Record one question."""
+        shown = [item for item in removed if _CHUNK_ID.fullmatch(item)][:_MAX_REMOVED]
         event = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "role": safe_role,
+            "event": "question",
+            "request_id": request_id,
+            "user": self._safe(user),
+            "role": self._safe(role),
             "retrieved": [{"chunk_id": chunk_id, "score": score} for chunk_id, score in retrieved],
             "citations": list(citations),
+            "removed_citations": shown,
+            "removed_other": len(removed) - len(shown),
             "latency_ms": latency_ms,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
@@ -60,7 +152,10 @@ class QueryLogger:
         }
         if self._content_logging:
             event.update(question=question, answer=answer)
+        self._add(event)
 
+    def _add(self, event: dict) -> None:
+        event = {"timestamp": datetime.now(timezone.utc).isoformat(), **event}
         with self._lock:
             if self._closed or self._failed:
                 raise RuntimeError("Query log unavailable")
@@ -107,13 +202,17 @@ class QueryLogger:
     def _emit(self, event: dict) -> bool:
         """Write one event, reporting success rather than raising: the caller is a thread."""
         try:
-            message = json.dumps(event, ensure_ascii=True, allow_nan=False)
+            message = json.dumps(
+                {**event, "previous": self._previous}, ensure_ascii=True, allow_nan=False
+            )
             record = logging.LogRecord("query", logging.INFO, "", 0, message, (), None)
             self._handler.handle(record)
         except Exception:
             # Never re-raised and never printed: the record may hold opted-in content, and
             # a dead writer thread would fail every later request silently.
             return False
+        # Moved on only after a successful write, so a retry links to the same line.
+        self._previous = _hash(message.encode("ascii"))
         return True
 
     def close(self, timeout: float = 5.0) -> None:

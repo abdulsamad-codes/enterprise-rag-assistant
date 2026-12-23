@@ -280,6 +280,9 @@ def events(monkeypatch):
         def record(self, **event):
             recorded.append(event)
 
+        def record_sign_in(self, **_event):
+            pass
+
         def close(self):
             pass
 
