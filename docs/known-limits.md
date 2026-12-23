@@ -62,7 +62,7 @@ These are not recorded by any test. They were found by review, so there is no ru
 - Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
 - `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.
-- A concurrent writer can make `/health` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. An orchestrator could restart a working process over it. The design has ingestion running offline rather than while serving, which is what bounds the risk today.
+- A concurrent writer can make `/health/ready` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. Traffic may pause for a moment. A supervisor must use `/health/live` to decide on restarts, which this does not affect.
 
 ## Build and supply chain
 

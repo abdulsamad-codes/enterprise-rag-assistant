@@ -119,8 +119,8 @@ class BodyLimit:
 class Limits:
     per_minute: int = 20
     at_once_per_user: int = 2
-    # Each question holds one of the server's 40 worker threads while the model answers.
-    # Staying well below 40 keeps sign-in and health checks responsive.
+    # Each question holds a thread of its own while the model answers. Those threads are
+    # separate from the ones sign-in uses, so this may be raised if the memory allows it.
     at_once: int = 20
     tokens_per_day_per_user: int = 200_000
     tokens_per_day: int = 5_000_000

@@ -216,7 +216,9 @@ Every chunk carries:
 | `GET /auth/oidc/callback` | The provider sends the browser back here (6.3)      | Signed cookie  |
 | `POST /auth/ticket` | Exchange a one-time ticket for a token (6.3)              | Ticket         |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, found flag | Token required |
-| `GET /health`      | Service status and index consistency check                 | None           |
+| `GET /health/live` | Whether the process is running. Reads nothing, so use it to decide on a restart | None |
+| `GET /health/ready` | Whether questions can be answered: the index and the database are both usable. Use it to decide whether to send traffic | None |
+| `GET /health` | The same as `/health/ready` | None |
 
 Ingestion and evaluation are command-line scripts, not API endpoints, so there is no remote way to change documents.
 
@@ -233,7 +235,9 @@ The role is **not** in the request and **not** echoed in the response. It is rea
 
 Token counts are **not** in the response either. They exist for the query log (FR-08) and the cost figure (NFR-04), both of which are ours, not the caller's. A client that could read its own token count could measure the size of the retrieved context, which says something about what was retrieved even when the answer says nothing.
 
-`POST /auth/login` returns `{"token": "..."}`. `POST /auth/logout` returns 204 with no body. `GET /health` returns a status only.
+`POST /auth/login` returns `{"token": "..."}`. `POST /auth/logout` returns 204 with no body. The health checks return a status only.
+
+A question waits seconds for the model, so each one runs in a thread of its own. `LIMIT_QUESTIONS_AT_ONCE` bounds how many run together. Sign-in and the readiness check use the shared threads, which questions cannot fill (NFR-14).
 
 ### 6.2 Status codes, and what each one may not reveal
 

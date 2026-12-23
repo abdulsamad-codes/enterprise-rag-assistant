@@ -112,3 +112,11 @@ def test_chunk_text_cannot_close_the_documents_section_early():
     prompt = build_prompt("question", chunks)
 
     assert prompt.count(DOCUMENTS_END) == 1
+
+
+@pytest.mark.parametrize("word", ["employee", "company", "staff", "business", "handbook"])
+def test_the_instructions_fit_any_kind_of_organisation(word):
+    # A university has students, not employees, and the model repeats the words it is given.
+    prompt = build_prompt("q", [Chunk("a#000", "a", "general", "t")])
+
+    assert word not in prompt.lower()
