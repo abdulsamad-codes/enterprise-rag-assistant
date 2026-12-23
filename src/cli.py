@@ -33,11 +33,37 @@ def _fail(message: str, exit_code: int) -> int:
 
 
 def _ingest(args: argparse.Namespace) -> int:
-    store = ChunkStore(args.db)
+    # Checked before the store is opened, so a run that was always going to fail cannot
+    # leave an empty database behind as a side effect.
+    if not MANIFEST_PATH.is_file():
+        return _fail(f"no manifest at {MANIFEST_PATH}", 1)
+
+    try:
+        store = ChunkStore(args.db)
+    except sqlite3.Error:
+        # Reported exactly as the ask command reports it, and for the same reason: the
+        # driver's message quotes the path, and we have no guarantee of what a path holds.
+        return _fail(f"{args.db} is not a readable database", 1)
+
     try:
         count = ingest(MANIFEST_PATH, DATA_ROOT, store)
+    except sqlite3.Error:
+        # SQLite validates lazily, so a damaged file can open and fail on first write.
+        return _fail(f"{args.db} is not a readable database", 1)
+    except ValueError as error:
+        # ingest() raises ValueError for a manifest it refuses: a missing header, a
+        # missing column, a row whose department disagrees with its path, or a checksum
+        # that does not match the bytes on disk. Each message is ours and names the row at
+        # fault, which is the whole diagnostic value of the command, so it is printed.
+        return _fail(str(error), 1)
+    except OSError:
+        # A page the manifest lists but data/ does not hold. ingest() lets the read fail
+        # rather than skip the page silently; the exception's message is a filesystem path
+        # assembled from manifest content, so ours names the two folders instead.
+        return _fail(f"a page listed in {MANIFEST_PATH} is missing from {DATA_ROOT}", 1)
     finally:
         store.close()
+
     print(f"ingested {count} chunks into {args.db}")
     return 0
 
