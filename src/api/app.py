@@ -154,11 +154,43 @@ def create_app(
             raise HTTPException(status_code=401, detail="invalid credentials")
         return {"token": token}
 
+    def probe_store() -> None:
+        """Read the chunk store directly, so health does not depend on the cached index.
+
+        get_index is cached for the process's life, so after its first success no later call
+        touches the store at all. Health asking it again therefore only ever repeats that
+        first answer, which is why a deleted database still reported ok.
+        """
+        if supplied_chunks is not None:
+            # The corpus was handed in, so there is no file whose loss health could report.
+            return
+        # Read-only, and deliberately not through ChunkStore: its constructor runs
+        # CREATE TABLE IF NOT EXISTS, so opening a deleted path would CREATE an empty
+        # database. Health would then report the empty store it had just made and hide the
+        # loss for good. Read-only mode also refuses to open a missing file, which is the
+        # check for existence, without a separate race-prone test for it.
+        uri = Path(database).resolve().as_uri() + "?mode=ro"
+        connection = sqlite3.connect(uri, uri=True)
+        try:
+            # A real read. SQLite validates lazily, so a damaged file opens without
+            # complaint and only a query finds the damage; asking whether the path exists
+            # would call a corrupt database healthy.
+            row = connection.execute("SELECT COUNT(*) FROM chunks").fetchone()
+        finally:
+            connection.close()
+        if not row[0]:
+            # An empty store serves nothing, and get_index already refuses one. Reporting it
+            # as healthy would make the two endpoints disagree about the same database.
+            raise ValueError("Store is empty")
+
     @app.get("/health")
     def health():
         try:
             get_index()
-        except HTTPException:
+            probe_store()
+        except (HTTPException, OSError, sqlite3.Error, ValueError):
+            # Nothing from the probe reaches the caller: a driver message quotes the path,
+            # and there is no guarantee of what a path holds.
             return JSONResponse(status_code=503, content={"status": "unavailable"})
         return {"status": "ok"}
 

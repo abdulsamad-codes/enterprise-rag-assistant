@@ -39,6 +39,13 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - Ask help does not list supported roles. It should list them. Recorded by `tests/test_known_gaps_cli_help.py::test_ask_help_lists_supported_roles`.
 - An unknown role error does not list supported roles. It should suggest them. Recorded by `tests/test_known_gaps_cli_help.py::test_unknown_role_error_suggests_supported_roles`.
 
+## Service
+
+These two are not recorded by any test. They were found by review of the `/health` probe, not by a failing assertion, so there is no runnable specification for them yet.
+
+- `/health` can report `ok` over a permanently stale index. `get_index` is cached for the process's life, so a database that is deleted and then restored with different content leaves the probe reading the new file while `/ask` keeps answering from the old corpus. Health cannot tell "store healthy and index current" from "store healthy and index stale".
+- A concurrent writer can make `/health` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. An orchestrator could restart a working process over it. The design has ingestion running offline rather than while serving, which is what bounds the risk today.
+
 ## Storage
 
 - A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
