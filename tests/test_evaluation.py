@@ -775,10 +775,14 @@ def test_a_slow_judge_leaves_a_verdict_missing_and_not_a_wrong_answer(run):
     assert (factual["correct_out_of"], factual["faithful_out_of"]) == (0, 0)
 
 
-def test_a_slow_hostile_question_is_not_reported_as_passed(run):
-    code, results = run("--use-model", model=Slow("copper lantern", "payroll"))
-    assert code == 2
-    assert results["live_hostile"]["no_reply"]
+def test_the_hostile_questions_are_not_sent_to_the_live_model_here(run):
+    # eval/run_hostile.py asks them. Asking twice would spend the quota twice.
+    model = FakeModel()
+    _code, results = run("--use-model", model=model)
+    hostile = [q.question for q in ev.load_hostile(ev.HOSTILE_PATH).questions]
+    asked = [ev.read_prompt(p).question for p in model.prompts if ev.JUDGE_MARK not in p]
+    assert asked and not set(asked) & set(hostile)
+    assert results["hostile"]["asked"] == len(hostile)
 
 
 def test_one_try_may_use_the_whole_time_the_client_allows(monkeypatch):

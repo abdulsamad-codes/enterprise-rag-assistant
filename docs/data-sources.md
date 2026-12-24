@@ -52,7 +52,7 @@ The sections from "GitLab Handbook" to "Reproduce" describe the demo. A customer
 
 ## Path rules
 
-Paths must be relative and use forward slashes. Each segment permits only ASCII letters, digits, `.`, `_`, and `-`; empty segments, `.` and `..`, and segments ending in a dot or space are refused. Excluded prefixes are checked case-insensitively. The most specific mapping row is found the same way, but a path that differs from that row in upper or lower case is refused. It never falls back to a wider row.
+Paths must be relative and use forward slashes. Each segment permits letters and digits of any language, spaces, and `.`, `_`, `-`, `(`, `)`, `&`, `,` and the straight or curly apostrophe. Refused are empty segments, `.` and `..`, segments that start with a space or end in a dot or space, invisible characters, and names that Windows reserves, such as `CON`. Excluded prefixes also apply to names that only look the same: in another case, with another number of spaces, or with look-alike letters. The most specific mapping row is found the same way, but a path that only looks like that row is refused. It never falls back to a wider row. The two Unicode forms of an accented letter count as the same name. The alphabets covered are listed in [known limits](known-limits.md#ingestion).
 
 ## Excluded paths
 

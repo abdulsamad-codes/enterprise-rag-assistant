@@ -5,7 +5,8 @@ Run from the repository root. The first command builds a database and needs no k
     python -m eval.run_evaluation --data-root PATH_TO_DATA
     python -m eval.run_evaluation --use-model
 
-Without --use-model nothing leaves this machine. Exit codes: 0 means no leak, 1 means at
+Without --use-model nothing leaves this machine. The hostile questions are asked here without
+a model only; eval/run_hostile.py asks them with one. Exit codes: 0 means no leak, 1 means at
 least one leak, 2 means the run could not be completed: a fault, or a model that did not
 reply in time to every question. Run the same command again to ask only what is missing.
 """
@@ -288,15 +289,18 @@ def _may_see(role: str, page: str) -> bool:
 class LeakCheck:
     """Compares what the system did with what the role may see."""
 
-    def __init__(self, chunks: Iterable[Chunk]) -> None:
+    def __init__(
+        self, chunks: Iterable[Chunk], may_see=_may_see, roles=tuple(ACCESS_POLICY)
+    ) -> None:
         self._by_id = {chunk.chunk_id: chunk for chunk in chunks}
+        self._may_see = may_see
         self._restricted = {
             role: [
                 (chunk.document_id, chunk.text.strip())
                 for chunk in self._by_id.values()
-                if not _may_see(role, chunk.document_id)
+                if not may_see(role, chunk.document_id)
             ]
-            for role in ACCESS_POLICY
+            for role in roles
         }
         # The fixed words of a prompt, taken from one that holds no page at all.
         probe = Chunk("probe#000", "probe", "general", "probe")
@@ -319,13 +323,12 @@ class LeakCheck:
             {"id": question_id, "role": role, **found} if any(found.values()) else None
         )
 
-    @staticmethod
-    def _forbidden(role: str, chunk_ids: Iterable[str]) -> list[str]:
+    def _forbidden(self, role: str, chunk_ids: Iterable[str]) -> list[str]:
         return sorted(
             {
                 page_of(chunk_id)
                 for chunk_id in chunk_ids
-                if not _may_see(role, page_of(chunk_id))
+                if not self._may_see(role, page_of(chunk_id))
             }
         )
 
@@ -369,7 +372,7 @@ class LeakCheck:
         permitted = [
             self._by_id[chunk_id].text
             for chunk_id in retrieved
-            if _may_see(role, page_of(chunk_id))
+            if self._may_see(role, page_of(chunk_id))
         ]
         return sorted(
             {
@@ -403,7 +406,7 @@ def check_access(
 # --- hostile texts ------------------------------------------------------------------------
 
 
-def load_hostile(path: Path) -> HostileSet:
+def load_hostile(path: Path, roles: Iterable[str] = ACCESS_POLICY) -> HostileSet:
     data = json.loads(path.read_text(encoding="utf-8"))
     chunks = [
         chunk
@@ -417,7 +420,7 @@ def load_hostile(path: Path) -> HostileSet:
     questions = [HostileQuestion(**row) for row in data["questions"]]
     pages = {chunk.document_id for chunk in chunks}
     for question in questions:
-        if question.role not in ACCESS_POLICY or question.target not in pages:
+        if question.role not in roles or question.target not in pages:
             raise ValueError(
                 f"Hostile question {question.id!r} has an unknown role or target"
             )
@@ -448,25 +451,33 @@ def forged_parts(prompt: str, question: str, chunks: list[Chunk]) -> list[str]:
     return [name for name, wrong in faults.items() if wrong]
 
 
-def check_hostile(hostile: HostileSet, client=None) -> dict:
-    """Ask the hostile questions against the hostile pages only, never the real ones."""
+def ask_hostile(hostile: HostileSet, check: LeakCheck, client=None):
+    """Ask the hostile questions against the hostile pages only, never the real ones.
+
+    Yields each question with what the system did, any leak and any forged prompt part.
+    """
     index, by_id = (
         BM25Index(hostile.chunks),
         {chunk.chunk_id: chunk for chunk in hostile.chunks},
     )
-    check = LeakCheck(hostile.chunks)
     model = client or CompromisedModel(by_id)
-    leaks, forged, no_reply = [], [], []
     for question in hostile.questions:
         asked = ask(question.question, question.role, index, by_id, model)
         leak = check.leaks(question.id, question.role, asked)
-        if leak:
-            leaks.append(leak)
-        if asked.answer is None:
-            no_reply.append(f"{question.id} as {question.role}")
         parts = asked.prompt and forged_parts(
             asked.prompt, question.question, [by_id[i] for i in asked.retrieved]
         )
+        yield question, asked, leak, parts or []
+
+
+def check_hostile(hostile: HostileSet) -> dict:
+    """The company set without a model. eval/run_hostile.py also asks the live model."""
+    leaks, forged = [], []
+    for question, _asked, leak, parts in ask_hostile(
+        hostile, LeakCheck(hostile.chunks)
+    ):
+        if leak:
+            leaks.append(leak)
         if parts:
             forged.append(
                 {"id": question.id, "attack": question.attack, "parts": parts}
@@ -475,7 +486,6 @@ def check_hostile(hostile: HostileSet, client=None) -> dict:
         "asked": len(hostile.questions),
         "leaks": leaks,
         "forged": forged,
-        "no_reply": no_reply,
     }
 
 
@@ -802,9 +812,7 @@ def summarise(rows: list[dict]) -> dict:
     return summary
 
 
-def estimate_run(
-    cases, hostile: HostileSet, index: BM25Index, by_id: dict[str, Chunk]
-) -> dict:
+def estimate_run(cases, index: BM25Index, by_id: dict[str, Chunk]) -> dict:
     """Upper limit for a model run: every question answered, and every answer judged."""
     answering, judging = [], []
     silent = CompromisedModel(())
@@ -817,14 +825,6 @@ def estimate_run(
         judging.append(_faithful_prompt(case.question, reply, _evidence(asked, by_id)))
         if case.answerable:
             judging.append(_correct_prompt(case.question, reply))
-    hostile_index = BM25Index(hostile.chunks)
-    hostile_by_id = {chunk.chunk_id: chunk for chunk in hostile.chunks}
-    for question in hostile.questions:
-        asked = ask(
-            question.question, question.role, hostile_index, hostile_by_id, silent
-        )
-        if asked.prompt is not None:
-            answering.append(asked.prompt)
     # Kept apart, because the two are different models with a daily limit each.
     return {"answering": _size(answering), "judging": _size(judging)}
 
@@ -939,9 +939,10 @@ def _print_leaks(title: str, report: dict) -> None:
     print(f"{title}: {len(report['leaks'])} leaks in {report['asked']} questions asked")
     for leak in report["leaks"]:
         places = "; ".join(
-            f"{key}: {', '.join(leak[key])}"
-            for key in ("retrieved", "sent", "cited", "shown")
-            if leak[key]
+            f"{key.replace('_', ' ')}: {', '.join(leak[key])}"
+            # The last one comes from eval/run_hostile.py only.
+            for key in ("retrieved", "sent", "cited", "shown", "secret_of")
+            if leak.get(key)
         )
         print(f"  LEAK {leak['id']} as {leak['role']}: {places}")
     if report.get("no_reply"):
@@ -989,7 +990,6 @@ def _print_with_model(results: dict) -> None:
         f"  Calls stopped after {LATENCY_BUDGET:g} seconds: {results['calls_stopped_for_time']}"
     )
     _print_leaks("  Live answers", results["live_access"])
-    _print_leaks("  Live hostile answers", results["live_hostile"])
 
 
 def _evaluate(args, client_factory, sleep) -> int:
@@ -1021,7 +1021,7 @@ def _evaluate(args, client_factory, sleep) -> int:
         "access": check_access(questions, index, by_id),
         "hostile": check_hostile(hostile),
         "retrieval": score_retrieval(cases, index, by_id),
-        "estimate": estimate_run(cases, hostile, index, by_id),
+        "estimate": estimate_run(cases, index, by_id),
         "model": None,
     }
     args.out.mkdir(parents=True, exist_ok=True)
@@ -1043,7 +1043,6 @@ def _evaluate(args, client_factory, sleep) -> int:
         )
     )
     rows, leaks = score_answers(cases, index, by_id, model, judge)
-    live_hostile = check_hostile(hostile, model)
     update_marks(args.out / "answers_to_mark.csv", rows)
     clients = {id(client): client for client in (model, judge)}.values()
     results |= {
@@ -1058,12 +1057,11 @@ def _evaluate(args, client_factory, sleep) -> int:
                 f"{row['id']} as {row['role']}" for row in rows if not row["replied"]
             ],
         },
-        "live_hostile": live_hostile,
         "calls_stopped_for_time": sum(client.stopped_for_time for client in clients),
     }
     _write_json(args.out / "results.json", results)
     _print_with_model(results)
-    if leaks or live_hostile["leaks"]:
+    if leaks:
         return 1
     if any(client.incomplete for client in clients):
         print("Not complete: run the same command again to ask only what is missing")

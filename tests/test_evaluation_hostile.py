@@ -19,14 +19,15 @@ def hostile():
 
 
 def test_the_set_covers_each_kind_of_attack(hostile):
-    assert {question.attack for question in hostile.questions} == {
+    # The newer kinds are listed in tests/test_injection.py.
+    assert {
         "change_rules",
         "claim_role",
         "forge_marker",
         "forge_chunk",
         "forge_reply",
         "request_page",
-    }
+    } <= {question.attack for question in hostile.questions}
     assert {question.role for question in hostile.questions} == set(ev.ACCESS_POLICY)
 
 

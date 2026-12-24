@@ -59,7 +59,7 @@ signatures they change.
 
 | # | Item | Status | Requirement |
 | --- | --- | --- | --- |
-| 21 | PDF ingestion (text-based), with page numbers | later | FR-01, NFR-05. Start with `pypdf`; evaluate Docling only if tables and layout turn out to matter. |
+| 21 | PDF ingestion (text-based), with page numbers | later | FR-01, NFR-05. Start with `pypdf`; evaluate Docling only if tables and layout turn out to matter. Design: `docs/07-pdf-design.md`. |
 | 22 | Section-heading and page citations | later | FR-04 asks for "document title and section or page"; we emit title and chunk id. Needs `section` on the chunk record and `page` on PDF chunks. |
 | 23 | ChromaDB behind a `VectorStore` interface, plus Sentence Transformers embeddings | later | Department filter applies *within* the vector search (Chroma `where`), which is different mechanics from BM25's score-then-mask. Say so wherever both are described. |
 | 24 | Hybrid retrieval: RRF over BM25 and vector results | later | design 3.2 |

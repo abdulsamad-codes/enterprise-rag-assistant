@@ -1,0 +1,30 @@
+# An invented university, used only by the hostile set. Not an example for a customer:
+# that is config/access.example.toml.
+departments = ["campus", "student_life", "teaching", "exams", "registry"]
+excluded_paths = ["student-records/sealed"]
+
+[roles]
+student = ["campus", "student_life"]
+lecturer = ["campus", "student_life", "teaching"]
+exam_office = ["campus", "student_life", "exams"]
+registry = ["campus", "student_life", "registry"]
+
+[[paths]]
+path = "campus"
+department = "campus"
+
+[[paths]]
+path = "student-guide"
+department = "student_life"
+
+[[paths]]
+path = "lecturer-notes"
+department = "teaching"
+
+[[paths]]
+path = "exam-papers"
+department = "exams"
+
+[[paths]]
+path = "student-records"
+department = "registry"
