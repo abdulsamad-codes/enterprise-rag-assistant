@@ -13,6 +13,10 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+# Raise this when the text returned for an unchanged PDF changes, for example after a pypdf
+# update. It is stored with each PDF's checksum, so ingest then reads the PDFs again.
+PDF_VERSION = "1"
+
 WORKER = Path(__file__).with_name("pdf_worker.py")
 
 _DAMAGED = "PDF is damaged"
@@ -26,7 +30,6 @@ _REASONS = {
     "memory": "PDF needs too much memory",
     "complex": "PDF is too complex to read",
     "damaged": _DAMAGED,
-    "setup": "the PDF reader cannot start on this computer",
 }
 
 # Above these shares the file does not say which letters its shapes stand for, so search would
@@ -43,6 +46,10 @@ class PdfError(ValueError):
     """The PDF cannot be used. The message is the reason, in our own words."""
 
 
+class PdfReaderError(PdfError):
+    """No PDF can be read on this computer, which says nothing about the file."""
+
+
 @dataclass(frozen=True)
 class Limits:
     file_bytes: int = 50_000_000
@@ -55,11 +62,17 @@ class Limits:
 LIMITS = Limits()
 
 
+def is_pdf(path: str) -> bool:
+    # Compared in lower case, because "PAGE.PDF" is a common name on Windows.
+    return path.lower().endswith(".pdf")
+
+
 def read_pdf(data: bytes, limits: Limits = LIMITS) -> list[str]:
     """Return the text of every page in order, "" for a page without text.
 
     Takes the bytes and not a path, so the file cannot be swapped after its checksum was
-    checked. Raises PdfError when the PDF cannot be used.
+    checked. Raises PdfError when the PDF cannot be used, and its kind PdfReaderError when the
+    reader itself does not work.
     """
     if len(data) > limits.file_bytes:
         raise PdfError("PDF is too large")
@@ -107,6 +120,8 @@ def _pages(output: bytes) -> list[str]:
         raise PdfError(_DAMAGED)
     pages = answer.get("pages")
     if not isinstance(pages, list) or not all(isinstance(page, str) for page in pages):
+        if answer.get("error") == "setup":
+            raise PdfReaderError("the PDF reader cannot start on this computer")
         raise PdfError(_REASONS.get(str(answer.get("error")), _DAMAGED))
     return pages
 

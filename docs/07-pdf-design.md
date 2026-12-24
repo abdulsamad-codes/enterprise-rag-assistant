@@ -1,10 +1,10 @@
 # PDF support: design
 
-**Status:** accepted. The reader process and the chunks with page numbers are built (steps 2 and 3 of section 8); `ingest` does not use them yet. | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
+**Status:** accepted. PDFs are read, listed in the manifest and ingested (steps 1 to 4 of section 8). Answers do not show the page yet (step 5). | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
 
 ## 1. Goal
 
-Companies and universities keep most policies as PDFs. Today those files are skipped and counted. After this work, a PDF that contains text is searched like a Markdown page, under the same access rules, and an answer names the PDF page it came from.
+Companies and universities keep most policies as PDFs. Before this work those files were skipped and counted. After it, a PDF that contains text is searched like a Markdown page, under the same access rules, and an answer names the PDF page it came from.
 
 Not included: reading scanned pages (OCR), tables as tables, Word files.
 
@@ -67,6 +67,8 @@ This contains crashes and hangs. It is **not** a full sandbox: the reader runs a
 
 **Damaged text.** Some PDFs do not say which letters their shapes stand for, and then letters go missing. In one real Arabic file, 41% of the words came out as single letters, with a gap sign where a letter was missing. So a word ends at anything that is not a letter, and those gaps count as unreadable. We treat a PDF as damaged when more than 25% of its words are single letters, or more than 5% of its characters are the sign for an unreadable one (�). This catches bad files only. Two real Urdu laws had about one broken word in five in the sentences we checked, and they stayed at 15%, so they would be accepted.
 
+If the reader itself cannot start on the computer, building the manifest stops too. Skipping would drop every PDF from the manifest, and `ingest` could then remove them from the store.
+
 Nothing is left out without a word. Ingestion stops, as it does today for a missing page, because a listed page that cannot be read means that something changed after the manifest was built.
 
 ## 5. From pages to chunks
@@ -115,7 +117,7 @@ Each step starts with failing tests and stops for review.
 1. Done: the trial in section 10.
 2. Done: add pypdf with hashes and build the reader process with its limits.
 3. Done: chunks with page numbers, and the database column.
-4. Manifest and ingestion.
+4. Done: manifest and ingestion.
 5. `sources` in the API and the command line, then the documents for customers.
 
 ## 9. Decisions for review

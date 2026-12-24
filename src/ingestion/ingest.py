@@ -1,11 +1,11 @@
 import csv
-import hashlib
 from pathlib import Path
 
 from src.core.chunk_store import ChunkStore
-from src.ingestion.chunking import CHUNKING_VERSION, chunk_document
+from src.ingestion.chunking import CHUNKING_VERSION, Chunk, chunk_document, chunk_pdf
 from src.ingestion.departments import department_for
-from src.ingestion.manifest import MANIFEST_COLUMNS, is_link
+from src.ingestion.manifest import MANIFEST_COLUMNS, is_link, page_sha256
+from src.ingestion.pdf_reader import PDF_VERSION, PdfError, is_pdf, read_pdf
 
 # One run may remove at most this share of the stored documents unless the caller raises
 # it. A truncated manifest looks exactly like a large, deliberate removal.
@@ -27,6 +27,19 @@ def _page_path(data_root: Path, department: str, source_path: str) -> Path:
                 "replace the link with a real copy"
             )
     return path
+
+
+def _chunks(source_path: str, department: str, page_bytes: bytes) -> list[Chunk]:
+    if not is_pdf(source_path):
+        # Match Path.read_text's UTF-8 and universal-newline decoding behavior.
+        text = page_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        return chunk_document(source_path, department, text)
+    try:
+        pages = read_pdf(page_bytes)
+    except PdfError as error:
+        # Building the manifest leaves such files out, so something changed since then.
+        raise ValueError(f"Page {source_path!r} cannot be used: {error}") from None
+    return chunk_pdf(source_path, department, pages)
 
 
 def ingest(
@@ -102,20 +115,20 @@ def ingest(
         # A listed page that is missing raises FileNotFoundError: never skip it silently.
         # Read once so the bytes checked against the manifest are the bytes ingested.
         page_bytes = _page_path(data_root, department, source_path).read_bytes()
-        # Manifest hashes normalize Windows line endings for portable comparisons.
-        actual_checksum = hashlib.sha256(page_bytes.replace(b"\r\n", b"\n")).hexdigest()
+        actual_checksum = page_sha256(source_path, page_bytes)
         if actual_checksum != row["sha256"]:
             raise ValueError(f"Manifest checksum mismatch for {source_path!r}")
 
-        # Match Path.read_text's UTF-8 and universal-newline decoding behavior.
-        text = page_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         # The chunks depend on the rules as well as the text. Databases from before the
         # version was stored hold the bare checksum, which never matches.
         fingerprint = f"{CHUNKING_VERSION}:{actual_checksum}"
+        if is_pdf(source_path):
+            # A PDF also depends on how its text is read. Markdown pages keep their fingerprint.
+            fingerprint = f"pdf{PDF_VERSION}:{fingerprint}"
         if store.get_document_state(source_path) == (fingerprint, department):
             # Reuse chunks when the rules, content and access department are unchanged.
             continue
-        chunks = chunk_document(source_path, department, text)
+        chunks = _chunks(source_path, department, page_bytes)
         # An empty changed page must remove old searchable chunks instead of leaving stale text.
         if not chunks:
             store.delete_document(source_path)
