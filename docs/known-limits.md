@@ -4,8 +4,9 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 
 ## Ingestion
 
-- A missing page stops `ingest` partway. Pages processed before it are already
-  stored. Re-running after the page is added completes the load.
+- A missing page, or a listed PDF that can no longer be read, stops `ingest` partway. Pages processed before it are already
+  stored. Re-running after the page is added or repaired completes the load.
+- Only PDFs that contain text are loaded. Scanned, password-protected and damaged PDFs are left out, and the manifest report gives the reason. A PDF in which only some letters come out wrong can still be accepted, and search then misses the broken words.
 - A run that stops on a missing page or a checksum mismatch has already removed the pages that left the manifest. This is deliberate, so that withdrawn access never waits for an unrelated repair, but the command does not report those removals when it fails. Pinned by `tests/test_ingest_removal.py::test_a_page_is_removed_even_when_another_page_cannot_be_loaded`.
 - Ingestion accepts duplicate manifest paths. It should reject them before storing chunks. Recorded by `tests/test_known_gaps.py::test_duplicate_manifest_paths_are_rejected_before_storage`.
 - A file name that contains the zero-width non-joiner (U+200C), as some Urdu and Persian names do, is refused like every other invisible character. The page is left out, and the manifest report lists it. Rename the file to include it. Pinned by `tests/test_any_file_name.py::test_an_unsafe_name_is_refused_in_documents_and_in_rules`.
@@ -14,7 +15,7 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 ## Chunking
 
 - **Run `ingest` once after updating to chunking version 3.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks. Since page numbers were added, the service does not start on an older database until `ingest` has run once.
-- Chunks are numbered within their page, so chunking a page again can move the numbers. A chunk ID in an older log may then point to different text.
+- Chunks are numbered within their document, so chunking it again can move the numbers. A chunk ID in an older log may then point to different text.
 - A chunk can exceed the 300-word limit, but never 1,000 words. A code block or a single line of up to 1,000 words stays whole, and a piece under 20 words joins its neighbour even when that passes 300 words.
 - A code block over 1,000 words is cut between lines into pieces of up to 300 words, so a later piece may not show that it is code. A single line over 1,000 words is cut between words.
 - In scripts without spaces between words, such as Chinese, Japanese and Thai, every two letters count as one word, and so do Korean ones. This is an estimate: a real word can be shorter or longer.

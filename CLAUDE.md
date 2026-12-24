@@ -32,7 +32,8 @@ handbook-source (pinned GitLab Handbook clone, outside the repo)
   -> docs/data-manifest.csv (source_path, department, sha256)     [committed]
   -> pages copied by hand into data/<department>/<source_path>     [git-ignored]
   -> ingest: refuse links and wrong checksums, remove pages that left the manifest
-  -> chunking.chunk_document(source_path, department, text)
+  -> a PDF: pdf_reader.read_pdf -> chunking.chunk_pdf (chunks with a page number)
+  -> Markdown: chunking.chunk_document(source_path, department, text)
        extract_title -> strip_front_matter -> split_into_sections -> split_long_section -> merge short pieces
   -> list[Chunk]  (chunk_id = "<source_path>#000", document_id = source_path, title on every chunk)
   -> ChunkStore.replace_document(document_id, chunks)   (SQLite, single source of truth)
