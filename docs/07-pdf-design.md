@@ -1,6 +1,6 @@
 # PDF support: design
 
-**Status:** draft for review. Nothing here is built. | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
+**Status:** accepted. The reader process is built (step 2 of section 8); nothing uses it yet. | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
 
 ## 1. Goal
 
@@ -65,7 +65,7 @@ This contains crashes and hangs. It is **not** a full sandbox: the reader runs a
 | Needs a password | Skipped: "PDF needs a password" | Stops with an error |
 | Damaged, or over a limit | Skipped, with the reason | Stops with an error |
 
-**Damaged text.** Some PDFs do not say which letters their shapes stand for, and then letters go missing. In one real Arabic file, 41% of the words came out as single letters; in the other files it was at most 10%. We treat a PDF as damaged when more than 25% of its words are single letters, or more than 5% of its characters are the sign for an unreadable one (�). This catches bad files only. Two real Urdu laws had about one broken word in five in the sentences we checked, and they stayed at 15%, so they would be accepted.
+**Damaged text.** Some PDFs do not say which letters their shapes stand for, and then letters go missing. In one real Arabic file, 41% of the words came out as single letters, with a gap sign where a letter was missing. So a word ends at anything that is not a letter, and those gaps count as unreadable. We treat a PDF as damaged when more than 25% of its words are single letters, or more than 5% of its characters are the sign for an unreadable one (�). This catches bad files only. Two real Urdu laws had about one broken word in five in the sentences we checked, and they stayed at 15%, so they would be accepted.
 
 Nothing is left out without a word. Ingestion stops, as it does today for a missing page, because a listed page that cannot be read means that something changed after the manifest was built.
 
@@ -113,7 +113,7 @@ Customers must be told three things:
 Each step starts with failing tests and stops for review.
 
 1. Done: the trial in section 10.
-2. Add pypdf with hashes and build the reader process with its limits.
+2. Done: add pypdf with hashes and build the reader process with its limits.
 3. Chunks with page numbers, and the database column.
 4. Manifest and ingestion.
 5. `sources` in the API and the command line, then the documents for customers.
