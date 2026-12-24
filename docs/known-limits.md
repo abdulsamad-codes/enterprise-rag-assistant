@@ -16,11 +16,12 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 
 ## Chunking
 
-- A short first section stays separate from the next section. It should join the next section. Recorded by `tests/test_known_gaps.py::test_short_first_section_joins_the_next_section`.
-- A short final section stays separate from the preceding section. It should join the preceding section. Recorded by `tests/test_known_gaps.py::test_short_final_section_joins_the_previous_section`.
-- An oversized multiline paragraph is kept whole. It should split between lines when needed. Recorded by `tests/test_known_gaps.py::test_oversized_multiline_paragraph_splits_between_lines`.
-- Paragraph packing can split a fenced code block at a blank line. The block should stay together even when it exceeds the soft limit. Recorded by `tests/test_known_gaps.py::test_code_fence_stays_whole_when_it_contains_blank_lines`.
-- CRLF paragraph breaks are not recognized by the paragraph splitter. Windows paragraphs should respect the same word limit as Unix paragraphs. Recorded by `tests/test_known_gaps_chunking_newlines.py::test_windows_paragraphs_respect_the_word_limit`.
+- **Run `ingest` once after updating to chunking version 2.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks.
+- Chunks are numbered within their page, so chunking a page again can move the numbers. A chunk ID in an older log may then point to different text.
+- A chunk can exceed the 300-word limit, but never 1,000 words. A code block or a single line of up to 1,000 words stays whole, and a piece under 20 words joins its neighbour even when that passes 300 words.
+- A code block over 1,000 words is cut between lines into pieces of up to 300 words, so a later piece may not show that it is code. A single line over 1,000 words is cut between words.
+- The limits count words separated by spaces. Text without spaces, such as a long encoded string or a page in Chinese, counts as very few words and can form a very large chunk.
+- A long table is cut between rows, and only the first piece keeps the header row. A later piece may not say what its columns mean.
 
 ## Search
 
