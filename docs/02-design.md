@@ -229,11 +229,11 @@ Ingestion and evaluation are command-line scripts, not API endpoints, so there i
 ```
 request   {"question": "how do I request leave?"}
 response  {"answer": "...", "citations": ["people/leave.pdf#012"],
-           "sources": [{"id": "people/leave.pdf#012", "title": "leave", "page": 4}],
+           "sources": [{"id": "people/leave.pdf#012", "title": "leave", "section": null, "page": 4}],
            "found": true}
 ```
 
-`sources` lists the same chunks as `citations`, in the same order. Its titles and page numbers come from our own chunks after the citation check, never from the model. `page` is `null` for Markdown, and `title` is `null` for a page without one.
+`sources` lists the same chunks as `citations`, in the same order. Its titles, sections and page numbers come from our own chunks after the citation check, never from the model. A PDF has a `page`, and Markdown has a `section`: the heading the text stands under. A chunk made of several short sections names the one with most of its words. A value that does not exist is `null`.
 
 The role is **not** in the request and **not** echoed in the response. It is read from the verified token (design rule 2), so a client cannot name its own role, and repeating it in the reply would invite a client to trust that value instead of the token.
 
