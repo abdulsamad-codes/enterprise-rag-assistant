@@ -215,7 +215,7 @@ Every chunk carries:
 | `GET /auth/oidc/start` | Begin company sign-in (6.3)                            | None           |
 | `GET /auth/oidc/callback` | The provider sends the browser back here (6.3)      | Signed cookie  |
 | `POST /auth/ticket` | Exchange a one-time ticket for a token (6.3)              | Ticket         |
-| `POST /ask`        | Body:`{question}`. Returns answer, citations, found flag | Token required |
+| `POST /ask`        | Body:`{question}`. Returns answer, citations, sources, found flag | Token required |
 | `GET /health/live` | Whether the process is running. Reads nothing, so use it to decide on a restart | None |
 | `GET /health/ready` | Whether questions can be answered: the index and the database are both usable. Use it to decide whether to send traffic | None |
 | `GET /health` | The same as `/health/ready` | None |
@@ -224,12 +224,16 @@ Ingestion and evaluation are command-line scripts, not API endpoints, so there i
 
 ### 6.1 Request and response shapes
 
-`POST /ask` takes one field and returns three:
+`POST /ask` takes one field and returns four:
 
 ```
 request   {"question": "how do I request leave?"}
-response  {"answer": "...", "citations": ["people/leave.md#000"], "found": true}
+response  {"answer": "...", "citations": ["people/leave.pdf#012"],
+           "sources": [{"id": "people/leave.pdf#012", "title": "leave", "page": 4}],
+           "found": true}
 ```
+
+`sources` lists the same chunks as `citations`, in the same order. Its titles and page numbers come from our own chunks after the citation check, never from the model. `page` is `null` for Markdown, and `title` is `null` for a page without one.
 
 The role is **not** in the request and **not** echoed in the response. It is read from the verified token (design rule 2), so a client cannot name its own role, and repeating it in the reply would invite a client to trust that value instead of the token.
 
@@ -243,8 +247,8 @@ A question waits seconds for the model, so each one runs in a thread of its own.
 
 | Situation | Status | Body |
 | --- | --- | --- |
-| Answer found | 200 | `found: true`, answer, citations |
-| Documents do not answer the question | 200 | `found: false`, generic text, `citations: []` |
+| Answer found | 200 | `found: true`, answer, citations, sources |
+| Documents do not answer the question | 200 | `found: false`, generic text, `citations: []`, `sources: []` |
 | The role may not see the only relevant document | 200 | **byte-identical to the row above** |
 | Token expired | 401 | one generic message |
 | Token logged out, or issued before the last restart | 401 | **byte-identical to the row above** |

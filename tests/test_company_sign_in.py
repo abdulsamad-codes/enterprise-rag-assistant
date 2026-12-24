@@ -102,7 +102,7 @@ def test_a_company_user_signs_in_and_can_ask(app, provider, log):
         assert reply.status_code == 200
         headers = {"Authorization": "Bearer " + reply.json()["token"]}
         assert client.post("/ask", json={"question": "holiday"}, headers=headers).json() == {
-            "answer": "not found", "citations": [], "found": False,
+            "answer": "not found", "citations": [], "sources": [], "found": False,
         }
         assert client.post("/auth/logout", headers=headers).status_code == 204
         assert client.post("/ask", json={"question": "holiday"}, headers=headers).status_code == 401

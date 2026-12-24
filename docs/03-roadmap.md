@@ -60,7 +60,7 @@ signatures they change.
 | # | Item | Status | Requirement |
 | --- | --- | --- | --- |
 | 21 | PDF ingestion (text-based), with page numbers | done | FR-01, NFR-05. Built with `pypdf`. Showing the page in answers is item 22; scanned PDFs (OCR) are skipped and reported. Design: `docs/07-pdf-design.md`. |
-| 22 | Section-heading and page citations | later | FR-04 asks for "document title and section or page"; we emit title and chunk id. Needs `section` on the chunk record and `page` on PDF chunks. |
+| 22 | Section-heading and page citations | pages done, sections later | FR-04 asks for "document title and section or page". Answers give the title, and the page for a PDF. Markdown still needs `section` on the chunk record. |
 | 23 | ChromaDB behind a `VectorStore` interface, plus Sentence Transformers embeddings | later | Department filter applies *within* the vector search (Chroma `where`), which is different mechanics from BM25's score-then-mask. Say so wherever both are described. |
 | 24 | Hybrid retrieval: RRF over BM25 and vector results | later | design 3.2 |
 | 25 | Cross-encoder reranker and the "not found" threshold | later | Design rule 6: the threshold reads the reranker score, or best vector similarity when the reranker is off, and **never** the fused RRF score. Define the behaviour when the score equals the threshold, when the reranker fails, and when no vector candidate exists. |

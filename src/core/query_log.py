@@ -26,7 +26,7 @@ _TAIL_BYTES = 1_000_000
 # stored, because anything else could be part of a document, a question or an answer.
 _CHUNK_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}#[0-9]{3,6}")
 # A name may also hold spaces and other letters, and then a sentence can have this shape.
-_PAGE_CHUNK_ID = re.compile(r"([^#]{1,200}\.md)#[0-9]{3,6}", re.IGNORECASE)
+_PAGE_CHUNK_ID = re.compile(r"([^#]{1,200}\.(?:md|pdf))#[0-9]{3,6}", re.IGNORECASE)
 _MAX_REMOVED = 20
 
 
