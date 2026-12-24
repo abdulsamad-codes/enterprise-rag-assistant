@@ -18,7 +18,10 @@ CHUNKING_VERSION = "3"
 
 # A hyphen between a letter and the end of a line, and the first letter of the next line. The
 # two special hyphens are U+00AD, which marks where a word may be cut, and U+2010.
-_CUT_WORD = re.compile(r"(?<=[^\W\d_])[-\u00ad\u2010][ \t]*\n[ \t]*([^\W\d_])")
+# Both patterns start only where a run of letters starts; otherwise one enormous word would be
+# read again from each of its letters.
+_CUT_WORD = re.compile(r"(?<![^\W\d_])([^\W\d_]+)[-\u00ad\u2010][ \t]*\n[ \t]*(?=([^\W\d_]+))")
+_COMPOUND = re.compile(r"(?<![^\W\d_])([^\W\d_]+)[-\u2010](?=([^\W\d_]+))")
 _HAS_UNSPACED = re.compile(f"[{UNSPACED}]")
 # One or two letters of an unspaced script with the punctuation around them, or a word of
 # another script. Every character belongs to a match, so the matches add up to the text.
@@ -143,11 +146,14 @@ def chunk_pdf(
     # The title stored inside a PDF is often left over from another file.
     title = re.sub(r"\.pdf$", "", source_path.rsplit("/", 1)[-1], flags=re.IGNORECASE)
 
+    # Collected from every page first, because a compound may be cut before it is seen whole.
+    compounds = {_pair(found) for text in pages for found in _COMPOUND.finditer(text)}
+
     numbered = []
     # Counted from 1 with empty pages included, as a PDF viewer does.
     for page, text in enumerate(pages, start=1):
         lines = []
-        for line in _join_cut_words(text).split("\n"):
+        for line in _join_cut_words(text, compounds).split("\n"):
             lines.extend(_cut_long_line(line, max_words))
         # PDF text rarely has empty lines between paragraphs, so it is packed line by line.
         pieces = [piece for piece in _pack(lines, "\n", max_words) if piece.strip()]
@@ -166,10 +172,21 @@ def chunk_pdf(
     ]
 
 
-def _join_cut_words(text: str) -> str:
+def _pair(found: re.Match) -> tuple[str, str]:
+    # The words on both sides of the hyphen; "Sous-traitant" is the same compound.
+    return found[1].casefold(), found[2].casefold()
+
+
+def _join_cut_words(text: str, compounds: set[tuple[str, str]]) -> str:
     # Without this, a search for "treatment" misses a page that holds "treat-" and "ment".
-    # A capital letter stays apart, because it usually starts the second half of a name.
-    return _CUT_WORD.sub(lambda cut: cut[0] if cut[1].isupper() else cut[1], text)
+    def join(cut: re.Match) -> str:
+        # A capital letter stays apart, because it usually starts the second half of a name.
+        if cut[2][0].isupper():
+            return cut[0]
+        # Without the hyphen, "sous-" and "traitant" would become a word nobody searches for.
+        return f"{cut[1]}-" if _pair(cut) in compounds else cut[1]
+
+    return _CUT_WORD.sub(join, text)
 
 
 def _merge_short(pieces: list[str], separator: str) -> list[str]:

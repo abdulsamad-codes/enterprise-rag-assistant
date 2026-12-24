@@ -169,6 +169,60 @@ def test_a_word_is_never_joined_across_pages():
     assert [chunk.text for chunk in cut("medical treat-", "ment is paid")] == ["medical treat-", "ment is paid"]
 
 
+# A line may end inside a word ("treat-ment") or at the hyphen of a compound ("sous-traitant").
+# Only the rest of the file can tell: a compound usually also appears inside a line.
+
+
+def text_of(*pages):
+    return [chunk.text for chunk in cut(*pages)]
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        ("un sous-traitant agit\nle sous-\ntraitant signe", "un sous-traitant agit\nle sous-traitant signe"),
+        ("le sous-\ntraitant signe\nun sous-traitant agit", "le sous-traitant signe\nun sous-traitant agit"),
+        ("Sous-traitant\nle sous-\ntraitant signe", "Sous-traitant\nle sous-traitant signe"),
+        ("sous-traitant\nle sous- \n  traitant signe", "sous-traitant\nle sous-traitant signe"),
+        ("sous-traitant\nle sous\u00ad\ntraitant signe", "sous-traitant\nle sous-traitant signe"),
+        ("sous\u2010traitant\nle sous-\ntraitant signe", "sous\u2010traitant\nle sous-traitant signe"),
+        ("c'est-\u00e0-dire\nc'est-\u00e0-\ndire demain", "c'est-\u00e0-dire\nc'est-\u00e0-dire demain"),
+    ],
+    ids=["seen before", "seen after", "capital", "spaces around the break", "soft hyphen", "typographic hyphen", "three parts"],
+)
+def test_a_compound_seen_inside_a_line_keeps_its_hyphen(page, expected):
+    assert text_of(page) == [expected]
+
+
+@pytest.mark.parametrize("cut_page_first", [True, False])
+def test_a_compound_may_be_seen_on_any_page_of_the_file(cut_page_first):
+    pages = [("le sous-\ntraitant signe", "le sous-traitant signe"), ("un sous-traitant agit",) * 2]
+    if not cut_page_first:
+        pages.reverse()
+
+    assert text_of(*(before for before, _ in pages)) == [after for _, after in pages]
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        ("inter-establishment\nthe inter-\nest rate", "inter-establishment\nthe interest rate"),
+        ("internet-work\nthe net-\nwork is down", "internet-work\nthe network is down"),
+        ("treat-\nment and treat-\nment", "treatment and treatment"),
+        ("sous-traitant\nmedical treat-\nment", "sous-traitant\nmedical treatment"),
+    ],
+    ids=["start of a longer word", "end of a longer word", "only ever cut", "another compound"],
+)
+def test_a_cut_word_is_still_joined_without_that_exact_compound(page, expected):
+    assert text_of(page) == [expected]
+
+
+def test_one_file_does_not_decide_for_another():
+    cut("un sous-traitant agit")
+
+    assert text_of("le sous-\ntraitant signe") == ["le soustraitant signe"]
+
+
 # --- Access -----------------------------------------------------------------------
 
 

@@ -75,7 +75,7 @@ Nothing is left out without a word. Ingestion stops, as it does today for a miss
 - **The page number is the position in the file**, starting at 1, as PDF viewers count. The number printed on the page can differ.
 - **Markdown rules do not apply.** In PDF text, `#`, `---` and three backticks are ordinary characters. Otherwise a PDF that begins with `---` could lose its first lines or set its own title.
 - **The title is the file name without `.pdf`.** Titles stored inside PDFs are often left over from another file.
-- **Words cut at the end of a line are joined.** pypdf returns "treat-" and "ment" on two lines, and search would miss "treatment". A few compound words lose their hyphen. A capital letter on the next line stays apart, as in "Khyber-" and "Pakhtunkhwa".
+- **Words cut at the end of a line are joined.** pypdf returns "treat-" and "ment" on two lines, and search would miss "treatment". The hyphen is kept when the same file also has that compound inside a line, as in "sous-traitant"; a compound that is only ever cut at a line end loses it. A capital letter on the next line stays apart, as in "Khyber-" and "Pakhtunkhwa".
 - **Repeated headers and footers stay** in the first version.
 - **Chunk IDs keep their form:** `hr/leave.pdf#012`, numbered through the whole file.
 
