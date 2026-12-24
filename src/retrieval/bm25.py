@@ -57,14 +57,15 @@ class BM25Index:
             title = chunk.title or ""
             if title not in titles:
                 titles[title] = [forms[word] for word in tokenize(title)]
-            tokens = titles[title] + [forms[word] for word in tokenize(chunk.text)]
+            tokens = titles[title] + list(map(forms.__getitem__, tokenize(chunk.text)))
             lengths.append(len(tokens))
             for term, tf in Counter(tokens).items():
-                if term not in counts:
-                    counts[term] = (array("I"), array("I"))
-                positions, frequencies = counts[term]
-                positions.append(position)
-                frequencies.append(tf)
+                found = counts.get(term)
+                if found is None:
+                    counts[term] = (array("I", (position,)), array("I", (tf,)))
+                else:
+                    found[0].append(position)
+                    found[1].append(tf)
 
         # Corpus statistics come from ALL chunks, never from one role's subset, so a
         # chunk's score does not depend on who is asking.
@@ -79,16 +80,17 @@ class BM25Index:
         # term -> (chunk positions in ascending order, what the term adds to each score).
         # Nothing here depends on the question, so it is worked out once, at build time.
         self._postings: dict[str, tuple[array, array]] = {}
+        gain = k1 + 1
         for term, (positions, frequencies) in counts.items():
             df = len(positions)
             # The "1 +" keeps IDF positive even for a term found in most chunks.
             idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
             weights = array(
                 "d",
-                (
-                    idf * tf * (k1 + 1) / (tf + norms[position])
+                [
+                    idf * tf * gain / (tf + norms[position])
                     for position, tf in zip(positions, frequencies)
-                ),
+                ],
             )
             self._postings[term] = (positions, weights)
 

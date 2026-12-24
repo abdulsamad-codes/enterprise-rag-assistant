@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass
 
 from src.core.config import KNOWN_DEPARTMENTS
+from src.retrieval.tokenizer import MARKS, UNSPACED
 
 
 # Recognize heading markers once for reuse across every line and document.
@@ -13,7 +14,17 @@ _HARD_LIMIT_WORDS = 1000
 
 # Stored with every page's checksum, so a new value makes the next ingestion chunk every
 # page again. Change it whenever the same page would give different chunks.
-CHUNKING_VERSION = "2"
+CHUNKING_VERSION = "3"
+
+_HAS_UNSPACED = re.compile(f"[{UNSPACED}]")
+# One or two letters of an unspaced script with the punctuation around them, or a word of
+# another script. Every character belongs to a match, so the matches add up to the text.
+_UNSPACED_LETTER = f"[{UNSPACED}][{MARKS}]*"
+_PUNCTUATION = r"[^\w\s]*"
+_WORD = re.compile(
+    f"\\s*(?:{_PUNCTUATION}{_UNSPACED_LETTER}(?:{_UNSPACED_LETTER})?{_PUNCTUATION}"
+    f"|[^\\s{UNSPACED}]+)\\s*"
+)
 
 
 def strip_front_matter(text: str) -> str:
@@ -99,13 +110,13 @@ def chunk_document(
     # Fold short pieces into the following piece in document order.
     merged = []
     for piece in pieces:
-        if merged and len(merged[-1].split()) < _MIN_CHUNK_WORDS and _fits(merged[-1], piece):
+        if merged and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(merged[-1], piece):
             merged[-1] += "\n\n" + piece
         else:
             merged.append(piece)
 
     # A final short piece has no successor, so keep it with its predecessor.
-    if len(merged) > 1 and len(merged[-1].split()) < _MIN_CHUNK_WORDS and _fits(*merged[-2:]):
+    if len(merged) > 1 and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(*merged[-2:]):
         last = merged.pop()
         merged[-1] += "\n\n" + last
     pieces = merged
@@ -125,8 +136,15 @@ def chunk_document(
     ]
 
 
+def count_words(text: str) -> int:
+    """Count words in any language. Without spaces, every two letters count as one word."""
+    if text.isascii() or not _HAS_UNSPACED.search(text):
+        return len(text.split())
+    return len(_WORD.findall(text))
+
+
 def _fits(first: str, second: str) -> bool:
-    return len(first.split()) + len(second.split()) <= _HARD_LIMIT_WORDS
+    return count_words(first) + count_words(second) <= _HARD_LIMIT_WORDS
 
 
 def _is_fence(line: str) -> bool:
@@ -191,17 +209,18 @@ def _lines_and_blocks(text: str, max_words: int) -> list[str]:
         block = "\n".join(items[opening:])
         # A block over the hard limit stays separate lines, like ordinary text. So does one
         # that never closes: it would put the rest of the section in one chunk.
-        if len(block.split()) <= _HARD_LIMIT_WORDS:
+        if count_words(block) <= _HARD_LIMIT_WORDS:
             items[opening:] = [block]
         opening = None
     return items
 
 
 def _cut_long_line(line: str, max_words: int) -> list[str]:
-    if len(line.split()) <= _HARD_LIMIT_WORDS:
+    if count_words(line) <= _HARD_LIMIT_WORDS:
         return [line]
     # Each word keeps the spaces around it, so the pieces add up to the original line.
-    words = re.findall(r"\s*\S+\s*", line)
+    pattern = _WORD if _HAS_UNSPACED.search(line) else re.compile(r"\s*\S+\s*")
+    words = pattern.findall(line)
     return ["".join(words[i : i + max_words]) for i in range(0, len(words), max_words)]
 
 
@@ -225,7 +244,7 @@ def _pack(parts: list[str], separator: str, max_words: int) -> list[str]:
     current_words = 0
 
     for part in parts:
-        words = len(part.split())
+        words = count_words(part)
         # Save the parts so far before the next one would exceed the limit.
         if current and current_words + words > max_words:
             pieces.append(separator.join(current))

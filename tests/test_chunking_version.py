@@ -5,11 +5,16 @@ import hashlib
 from src.ingestion import chunking
 
 # The digest of the sample page's chunks, for the version that made them.
-SAVED = {"2": "4a1a5a02532ef0aa63597a605a855feeb3b76d7e5d9a5e3e06418dddcab1b985"}
+SAVED = {"3": "7bf46a7d26e992add827a56ca80ecc6333fb36f3ca3cd9f51e4a64eea044591e"}
 
 
 def _words(name, count):
     return " ".join(f"{name}{number}" for number in range(count))
+
+
+def _unspaced(start, count):
+    # Different Chinese characters, with a full stop after every twentieth.
+    return "".join(chr(0x4E00 + n) + "。" * (n % 20 == 19) for n in range(start, start + count))
 
 
 # One page that meets every rule: front matter, a title, short sections, a heading inside
@@ -50,6 +55,9 @@ SAMPLE = "\n".join(
         "",
         *(f"{_words(f'prose{number}x', 100)}\n" for number in range(5)),
         "```inline```",
+        "## Paragraphs and a line without spaces",
+        *(f"{_unspaced(start, 260)}\n" for start in (0, 260, 520)),
+        _unspaced(780, 2100),
         "## Unclosed code",
         "```",
         *(f"{_words(f'open{number}x', 40)}\n" for number in range(10)),
