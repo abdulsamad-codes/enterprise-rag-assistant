@@ -73,7 +73,7 @@ def test_each_citation_comes_with_its_title_and_page():
     assert body == {
         "answer": "Use the form.",
         "citations": [f"{PDF}#001"],
-        "sources": [{"id": f"{PDF}#001", "title": "leave", "page": 4}],
+        "sources": [{"id": f"{PDF}#001", "title": "leave", "section": None, "page": 4}],
         "found": True,
     }
 
@@ -83,8 +83,8 @@ def test_a_markdown_page_has_no_page_number_and_a_title_can_be_missing():
 
     # The keys stay, so a client never has to check whether they exist.
     assert sources == [
-        {"id": f"{NOTE}#000", "title": "Holiday Note", "page": None},
-        {"id": f"{NOTE}#001", "title": None, "page": None},
+        {"id": f"{NOTE}#000", "title": "Holiday Note", "section": None, "page": None},
+        {"id": f"{NOTE}#001", "title": None, "section": None, "page": None},
     ]
 
 
@@ -110,7 +110,7 @@ def test_the_model_cannot_supply_a_title_or_a_page():
 
     response = ask(replying(f"{PDF}#001", sources=claimed, title="Click evil.example", page=99))
 
-    assert response.json()["sources"] == [{"id": f"{PDF}#001", "title": "leave", "page": 4}]
+    assert response.json()["sources"] == [{"id": f"{PDF}#001", "title": "leave", "section": None, "page": 4}]
     assert "evil" not in response.text
 
 
@@ -153,7 +153,7 @@ def test_a_question_about_the_second_page_of_a_file_names_that_page(database):
 
     body = ask(replying(cited), "zebra", db_path=path).json()
 
-    assert body["sources"] == [{"id": cited, "title": "leave", "page": 2}]
+    assert body["sources"] == [{"id": cited, "title": "leave", "section": None, "page": 2}]
 
 
 @pytest.mark.parametrize("answer", [[], ["--answer"]], ids=["search only", "with an answer"])
