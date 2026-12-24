@@ -1,6 +1,6 @@
 # PDF support: design
 
-**Status:** accepted. PDFs are read, listed in the manifest and ingested (steps 1 to 4 of section 8). Answers do not show the page yet (step 5). | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
+**Status:** accepted. PDFs are read, listed in the manifest and ingested, and answers name the page. The documents for customers are left (step 5 of section 8). | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
 
 ## 1. Goal
 
@@ -118,7 +118,7 @@ Each step starts with failing tests and stops for review.
 2. Done: add pypdf with hashes and build the reader process with its limits.
 3. Done: chunks with page numbers, and the database column.
 4. Done: manifest and ingestion.
-5. `sources` in the API and the command line, then the documents for customers.
+5. Done: `sources` in the API, and the page on the command line. Left: the documents for customers.
 
 ## 9. Decisions for review
 

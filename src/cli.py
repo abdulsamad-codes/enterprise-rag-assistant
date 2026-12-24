@@ -217,10 +217,17 @@ def _ask(args: argparse.Namespace) -> int:
         return _print_answer(args, permitted)
 
     for chunk in permitted:
-        print(f"{chunk.title or '(untitled)'} — {chunk.chunk_id}")
+        print(_source_line(chunk))
         # Collapse all whitespace so the snippet is always a single line.
         print("    " + " ".join(chunk.text.split())[:SNIPPET_CHARS])
     return 0
+
+
+def _source_line(chunk) -> str:
+    """One line that tells a reader where a chunk comes from."""
+    # Only a PDF has page numbers.
+    page = "" if chunk.page is None else f", page {chunk.page}"
+    return f"{chunk.title or '(untitled)'}{page} — {chunk.chunk_id}"
 
 
 def _print_answer(args: argparse.Namespace, permitted: list) -> int:
@@ -251,8 +258,7 @@ def _print_answer(args: argparse.Namespace, permitted: list) -> int:
     if answer.found:
         by_id = {chunk.chunk_id: chunk for chunk in permitted}
         for chunk_id in answer.citations:
-            chunk = by_id[chunk_id]
-            print(f"{chunk.title or '(untitled)'} — {chunk_id}")
+            print(_source_line(by_id[chunk_id]))
     return 0
 
 

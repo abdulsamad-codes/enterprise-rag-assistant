@@ -52,7 +52,7 @@ def test_restricted_and_missing_documents_have_identical_responses(client):
 
     assert restricted.status_code == missing.status_code == 200
     assert restricted.content == missing.content
-    assert restricted.json() == {"answer": "not found", "citations": [], "found": False}
+    assert restricted.json() == {"answer": "not found", "citations": [], "sources": [], "found": False}
 
 
 def test_invalid_signature_and_expired_token_are_indistinguishable(client):
@@ -102,7 +102,10 @@ def test_successful_answer_returns_only_the_public_response_fields(auth):
 
     assert response.status_code == 200
     assert response.json() == {
-        "answer": "Submit a receipt.", "citations": ["finance/expenses.md#000"], "found": True
+        "answer": "Submit a receipt.",
+        "citations": ["finance/expenses.md#000"],
+        "sources": [{"id": "finance/expenses.md#000", "title": None, "page": None}],
+        "found": True,
     }
 
 
