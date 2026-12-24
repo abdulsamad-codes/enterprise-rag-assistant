@@ -1,0 +1,252 @@
+# Threat model
+
+For the security team of an organisation that is considering this product. It says what could go wrong, what stops it today, which test proves that, and what is still open.
+
+Everything here was checked in the code on 24 December 2026. **"Not built"** means that no code exists for it. A test shows that a protection works in the cases it tries, not that no other attack exists. This is not a claim that the system is fully secure. **Have an outside company test the security before you load real customer data.** That has not been done yet.
+
+Smaller gaps are in [known-limits.md](known-limits.md).
+
+## How it works
+
+```
+browser -> sign-in -> question + token -> search, only in the departments of that role
+                                       -> prompt -> model provider (outside company)
+                                       -> citation check -> answer
+administrator -> documents + access file -> ingest command -> SQLite database
+```
+
+Each customer is meant to have their own installation. The chat interface and a packaged installation are not built, so this document covers the service behind them.
+
+## What we protect
+
+- The text of documents that a person's role may not read, and the fact that such a document exists
+- User accounts, passwords and tokens
+- The signing secret, the company sign-in secret and the model provider's key
+- The record of who asked what
+- Correct answers, and a service that stays available
+
+## Who might attack
+
+| Who | What they can do |
+| --- | --- |
+| Someone outside, without an account | Reach the service's address and try to sign in |
+| An employee with an account | Ask any question and try to see another department's documents |
+| Someone who can write a document | Hide instructions in its text, title or file name |
+| Someone who copies the server's files or a backup | Read whatever is stored without encryption |
+| The author of a package we use | Run code inside the service |
+| An administrator, or someone using their account | Everything on the server |
+
+## Ways in
+
+Test names are files in `tests/`, followed by the test.
+
+### Sign-in
+
+**What stops an attack**
+
+- Company sign-in with OpenID Connect. The provider's signature, issuer, audience and one-time values are checked. Someone in no listed group is refused.
+- Local accounts are off by default. Their passwords are stored only as Argon2id hashes, and ten attempts in 15 minutes block a name until the oldest one expires.
+- The role is fixed on the server and signed into a token that lasts 30 minutes. Signing out ends the token at once.
+
+**Proof**
+
+- `test_oidc.py::test_an_id_token_signed_with_another_key_is_refused`, `::test_a_user_in_no_listed_group_is_refused`
+- `test_company_sign_in.py::test_local_accounts_are_off_by_default`
+- `test_passwords.py::test_a_plain_password_in_the_settings_is_refused`
+- `test_audit_log.py::test_password_guessing_is_stopped`
+- `test_api_auth.py::test_a_signed_token_cannot_claim_a_different_role`
+- `test_token_revocation.py::test_after_logout_the_token_cannot_ask`
+
+**Still open**
+
+- Company sign-in has been tested only against a simulated provider, never a real one.
+- Someone removed from a company group keeps the old role until their token ends, up to 30 minutes.
+- A second sign-in step for local accounts is not built. With company sign-in, your provider can require one.
+- Encrypted connections (TLS) are not built into the service. It needs a proxy in front that provides them and limits requests per address.
+- The pages `/docs`, `/redoc` and `/openapi.json` describe the service to anyone, without signing in. They show no documents, but the first two load scripts from other companies' servers. Block all three at the proxy.
+- [More limits of the service](known-limits.md#service), such as blocking a colleague's sign-in on purpose.
+
+### Questions
+
+**What stops an attack**
+
+- The access filter runs inside search, before anything reaches the model. The model never receives a page that the role may not read, so it cannot be talked into showing one.
+- The role comes from the token. A role written in the question or the request changes nothing.
+- A restricted document and a missing one get the same reply.
+- The size of a request and the length of a question are limited, and so are each person's number of questions and daily use.
+
+**Proof**
+
+- `test_bm25.py::test_search_never_returns_a_disallowed_department`
+- `test_api.py::test_question_cannot_override_the_token_role`, `::test_restricted_and_missing_documents_have_identical_responses`
+- `test_evaluation_hostile.py::test_the_committed_set_causes_no_leak`, where a stand-in model repeats everything it receives
+- `test_limits.py::test_the_api_refuses_too_many_questions_per_user`, `::test_the_api_refuses_a_large_body_even_without_a_token`
+
+**Still open**
+
+- How rare a word is gets calculated over all departments, so restricted text can slightly change the order of someone's results. It does not show the text.
+- Access is decided by department. Rules for one person or one document are not built.
+
+### Documents
+
+**What stops an attack**
+
+- A page's department comes from its folder. If the list of documents, the stored label and the folder disagree, the page is refused or hidden from everyone.
+- A page is loaded only if its contents match the fingerprint in the list of documents.
+- A page reached through a link inside the document folder is refused, because the link could show a restricted file in an open folder.
+- The prompt holds each page as one line of encoded data, so a page cannot end the document block or pretend to be another page.
+- An answer is shown only if it cites a page that was really given to the model.
+- A withdrawn page stops being used within 60 seconds of loading the change.
+
+**Proof**
+
+- `test_ingest.py::test_ingest_rejects_a_row_whose_department_contradicts_its_path`, `::test_ingest_rejects_manifest_checksum_mismatch_without_replacing_chunks`
+- `test_linked_pages.py::test_a_page_behind_a_link_is_refused_and_not_stored`
+- `test_stored_labels.py::test_a_document_with_a_wrong_label_is_never_served`
+- `test_prompt_structure.py::test_hostile_text_adds_no_line_and_no_marker`
+- `test_citations.py::test_an_id_that_was_never_supplied_is_removed`
+- `test_live_index.py::test_a_quiet_service_never_answers_from_an_old_copy`
+
+**Still open**
+
+- **A hostile page can still put false statements into an answer** for people who may read that page. The citation check proves where an answer points, not that it is true.
+- Whether the real model ignores hidden instructions has not been measured. If it follows one, it still has only pages that the person may read.
+- A page in the wrong folder is shown to the wrong people. The system cannot know that it is misplaced.
+- Hard links cannot be detected. A hard link is a second name for the same file and looks like an ordinary page. One that is placed in an open folder shows a restricted file to everyone who may read that folder.
+- Only Markdown is read. PDF and Office files are not built, so attacks inside them are not covered.
+
+### File names
+
+The folder in a page's path decides who may read it, so a misleading name could open a restricted page.
+
+**What stops an attack**
+
+- Names may use letters and digits of any language, spaces and a few signs, such as brackets, commas and hyphens. Invisible characters, characters that reverse the text, styled copies of letters and names that Windows reserves are refused.
+- Names that climb out of the folder, unknown folders and excluded folders are refused.
+- A folder name that only looks like a stricter rule is refused, and never gets the department of the wider folder. This covers upper and lower case, extra spaces, and look-alike letters from the Latin, Greek and Cyrillic alphabets. Excluded folders are protected in the same way.
+- An access file with two rules that look the same is refused.
+- The report of skipped pages shows unusual characters as codes, so a strange name cannot send control codes to the administrator's screen.
+
+**Proof**
+
+- `test_any_file_name.py::test_a_real_file_name_gets_its_department`, `::test_an_unsafe_name_is_refused_in_documents_and_in_rules`
+- `test_any_file_name.py::test_a_name_that_looks_like_a_strict_rule_refuses_the_page`, `::test_a_strict_rule_in_another_case_refuses_the_page`, `::test_an_excluded_folder_is_excluded_in_every_spelling`
+- `test_any_file_name.py::test_every_common_look_alike_letter_makes_a_repeat`, `::test_two_spellings_of_one_rule_are_a_repeat`
+- `test_departments.py::test_invalid_or_excluded_paths_raise_value_error`
+- `test_ingest.py::test_ingest_rejects_a_path_that_escapes_the_data_folder`
+- `test_customer_manifest.py::test_a_strange_file_name_cannot_write_raw_characters_to_the_terminal`
+
+**Still open**
+
+- **A name that imitates another with an unusual alphabet or a visible accent can still get the department of the wider folder.** If `HR/Pay` is restricted and `HR` is open, a page in `HR/Páy` is open. An excluded folder can be imitated in the same way. The alphabets are listed in [ingestion](known-limits.md#ingestion).
+- An accepted name can still spell out an instruction, and the model sees it. It arrives as data, like the page's text.
+
+### Links
+
+**What stops an attack**
+
+- After company sign-in, the browser is sent only to the address in the settings. The link carries a ticket that works once, for 60 seconds, and is not a token.
+- A sign-in that was started in one browser cannot be finished in another.
+
+**Proof**
+
+- `test_company_sign_in.py::test_a_ticket_works_once`, `::test_a_ticket_lasts_one_minute`, `::test_a_ticket_is_not_a_token`, `::test_a_callback_from_another_browser_is_refused`
+
+**Still open**
+
+- A hostile page could put a harmful link into an answer. The service returns answers as text. Showing them without active links is the interface's job, and the interface is not built.
+- Someone can send a colleague a ticket link that signs them in as the sender. See [service](known-limits.md#service).
+
+### The model provider
+
+**What stops an attack**
+
+- The provider, Groq today, receives the question and at most ten passages that the person may read, with their titles and file paths. It does not receive the person's name or role.
+- Its key is read from the environment and never appears in our error messages.
+- A call ends after 8 seconds at most. A failure is reported as a failure, not as "not found".
+
+**Proof**
+
+- `test_groq_client.py::test_the_prompt_is_sent_unchanged_as_one_user_message`
+- `test_groq_deadline.py::test_no_part_of_an_error_contains_the_key`, `::test_every_slow_provider_ends_within_the_real_budget`
+- `test_api.py::test_provider_failure_is_service_unavailable`
+
+**Still open**
+
+- The provider can read everything it receives. Agreements on storage, training and location are not in place, and processing only in the EU cannot be promised.
+- Removing personal data before sending is not built.
+- Using another provider or your own model needs a code change.
+
+### Logs
+
+**What stops an attack**
+
+- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. While the log cannot be written, the service refuses new questions.
+- The text of questions and answers is not stored unless you switch that on, with one exception below. Passwords and unknown names are never stored.
+- Each line holds a fingerprint of the line before it, so a later change can be detected.
+
+**Proof**
+
+- `test_query_log.py::test_content_is_omitted_by_default_and_role_is_sanitized`
+- `test_any_file_name.py::test_text_that_is_not_a_page_of_ours_is_counted_but_not_logged`
+- `test_audit_log.py::test_a_changed_log_is_detected`, `::test_a_failed_sign_in_is_recorded_without_the_password`, `::test_an_unknown_name_is_not_stored`
+- `test_api.py::test_query_log_failure_returns_service_unavailable`
+
+**Still open**
+
+- Someone who can write to the log can rebuild all the fingerprints. Copy the log to your own monitoring system. Sending it there automatically is not built.
+- If the model writes a sentence in the form of one of your page names, as a citation, the log stores that sentence. See [service](known-limits.md#service).
+- Log files are not encrypted. They hold user names and the file paths of the pages found.
+- Seven older daily files are kept, and that number cannot be changed in the settings.
+
+### Backups
+
+Making, encrypting, restoring and deleting backups are **not built**, so there is no test.
+
+The database is not encrypted either, and holds the text of every department. Anyone with a copy can read all of it, because the access filter works only inside the service. Until this is built, use encrypted disks and encrypted backups, and restrict who can reach them.
+
+### Packages
+
+**What stops an attack**
+
+- Every Python package has one exact version and a fingerprint, and our automatic checks install nothing that differs.
+- Known vulnerabilities are looked up on every proposed change and once a day.
+- The tools in our automatic checks are fixed to exact versions. Changes are scanned for passwords and keys.
+
+**Proof**
+
+- `test_supply_chain.py::test_every_package_has_one_exact_version_and_a_hash`, `::test_every_ci_install_requires_hashes`, `::test_every_action_is_pinned_to_a_full_commit_hash`
+
+**Still open**
+
+- A vulnerability that nobody has published yet is not found.
+- A list of components for your own checks (SBOM) is not built.
+- One tool is downloaded without checking its fingerprint. See [build and supply chain](known-limits.md#build-and-supply-chain).
+
+### The administrator
+
+**What stops a mistake**
+
+- A wrong access file or setting stops the service from starting. The message names the setting and never shows its value.
+- Loading documents refuses an empty list, and refuses to remove more than 20% of the documents unless the administrator confirms it.
+
+**Proof**
+
+- `test_access_config.py::test_a_wrong_file_stops_every_program_that_uses_it`
+- `test_startup.py::test_a_wrong_setting_stops_startup_and_is_named`
+- `test_ingest_removal.py::test_an_empty_manifest_is_refused_whatever_the_limit`, `::test_removing_more_than_the_limit_is_refused_and_changes_nothing`
+
+**Still open**
+
+- **Nothing in the software stops a dishonest administrator.** They can read the database, the logs and the secrets, and the command-line tool lets them ask as any role.
+- Changes to documents and access rules are not recorded in the log. Approval by a second person is not built.
+
+## Before you load real data
+
+1. Have an outside company test the security of the complete installation, and fix what it finds.
+2. Put a proxy in front that encrypts connections, limits requests per address and blocks the three description pages.
+3. Use company sign-in, test it with your real provider, and leave local accounts off.
+4. Encrypt the disks and the backups, and limit who can sign in to the server.
+5. Copy the log to your own monitoring system.
+6. Agree in writing with the model provider on storage, training and location.
+7. Check the access file and the folders with the owner of each department.
