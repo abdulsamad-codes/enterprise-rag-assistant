@@ -212,11 +212,11 @@ def stored(store):
 def test_the_pages_of_a_pdf_are_stored(tmp_path, store, name):
     files = {name: text_pdf("Book early", "", "Keep receipts"), "finance/a.md": "Expense policy"}
 
-    assert ingest(*corpus(tmp_path, files), store) == 3
+    assert ingest(*corpus(tmp_path, files), store).chunks == 3
     assert stored(store) == {
         f"{name}#000": (1, "Travel rules", "Book early"),
         f"{name}#001": (3, "Travel rules", "Keep receipts"),
-        "finance/a.md#000": (None, None, "Expense policy"),
+        "finance/a.md#000": (None, "a", "Expense policy"),
     }
 
 
@@ -226,7 +226,7 @@ def test_a_built_manifest_is_accepted_whatever_bytes_the_pdf_holds(tmp_path, sto
     build(tmp_path, {"finance/b.pdf": data}, take=1)
     put(tmp_path / "data" / "finance", {"finance/b.pdf": data})
 
-    assert ingest(tmp_path / "manifest.csv", tmp_path / "data", store) == 1
+    assert ingest(tmp_path / "manifest.csv", tmp_path / "data", store).chunks == 1
 
 
 def test_a_pdf_with_changed_line_endings_is_another_file(tmp_path, store, started):
@@ -271,8 +271,8 @@ def test_the_command_names_the_pdf_and_the_reason(tmp_path, monkeypatch, capsys)
 def test_an_unchanged_pdf_is_not_read_again(tmp_path, store, started):
     pages = corpus(tmp_path, {"finance/b.pdf": text_pdf("Book early")})
 
-    assert ingest(*pages, store) == 1
-    assert ingest(*pages, store) == 0
+    assert ingest(*pages, store).chunks == 1
+    assert ingest(*pages, store).chunks == 0
     assert len(started) == 1
 
 
@@ -287,8 +287,8 @@ def test_new_rules_reach_exactly_the_files_they_concern(tmp_path, store, monkeyp
     ingest(*pages, store)
     monkeypatch.setattr(ingest_module, version, "next", raising=False)
 
-    assert ingest(*pages, store) == chunks
-    assert ingest(*pages, store) == 0
+    assert ingest(*pages, store).chunks == chunks
+    assert ingest(*pages, store).chunks == 0
 
 
 # Lines, gaps between words, a cut word and two columns, which pypdf has to put in order.

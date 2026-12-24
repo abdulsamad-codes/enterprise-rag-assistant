@@ -16,7 +16,7 @@ _HARD_LIMIT_WORDS = 1000
 
 # Stored with every page's checksum, so a new value makes the next ingestion chunk every
 # page again. Change it whenever the same page would give different chunks.
-CHUNKING_VERSION = "4"
+CHUNKING_VERSION = "5"
 
 # A hyphen between a letter and the end of a line, and the first letter of the next line. The
 # two special hyphens are U+00AD, which marks where a word may be cut, and U+2010.
@@ -110,9 +110,13 @@ def chunk_document(
     # Remove metadata from the whole page before headings can separate it into chunks.
     text = strip_front_matter(text)
 
+    sections = split_into_sections(text)
+    # Every page gets a title, because a citation must name its document (FR-04).
+    title = title or _title_from_heading(sections) or _title_from_path(source_path)
+
     # Split at headings first, then pack each section without mixing separate topics.
     pieces = []
-    for section in split_into_sections(text):
+    for section in sections:
         # Only the first piece of a long section holds the heading, so every piece keeps the name.
         name = _section_name(section)
         pieces.extend((piece, name) for piece in split_long_section(section, max_words))
@@ -196,6 +200,22 @@ def _join_cut_words(text: str, compounds: set[tuple[str, str]]) -> str:
         return f"{cut[1]}-" if _pair(cut) in compounds else cut[1]
 
     return _CUT_WORD.sub(join, text)
+
+
+def _title_from_heading(sections: list[str]) -> str | None:
+    """Return the first main heading that has words, cleaned like a section name."""
+    # The sections already leave out a "#" line inside a code block, which is a comment.
+    names = (_section_name(section) for section in sections if section.startswith("# "))
+    return next((name for name in names if name), None)
+
+
+def _title_from_path(source_path: str) -> str:
+    *folders, file = source_path.split("/")
+    name = re.sub(r"\.md$", "", file, flags=re.IGNORECASE)
+    # Many folders hold a file with one of these names, so only the folder tells them apart.
+    if folders and name.lower() in {"index", "_index", "readme"}:
+        return folders[-1]
+    return name
 
 
 def _section_name(section: str) -> str | None:

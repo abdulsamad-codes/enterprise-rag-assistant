@@ -79,7 +79,7 @@ Each stored chunk keeps the department it was ingested with, so a changed path r
 
 Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settings.py`).
 
-**Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 searches the title together with the text of every chunk of the page. Other fields, such as `description:`, are not searchable.
+**Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 searches the title together with the text of every chunk of the page. Other fields, such as `description:`, are not searchable. A page without a `title:` takes its first main heading (`# `), and without one its file name. For `index.md`, `_index.md` and `README.md` that is the name of the folder.
 
 ### 3.2 Question answering
 

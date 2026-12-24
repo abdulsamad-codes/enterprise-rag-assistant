@@ -177,24 +177,24 @@ def test_chunk_document_copies_front_matter_title_to_every_chunk():
     assert all(chunk.title == "Expenses" for chunk in chunks)
 
 
-def test_chunk_document_uses_none_without_front_matter_title():
-    # Documents without metadata should leave the optional chunk title unset.
+def test_chunk_document_uses_the_main_heading_without_front_matter():
+    # A citation must name its document, so a page without metadata still gets a title.
     text = "# Expenses\n" + "expense " * 20 + "\n## Travel\n" + "travel " * 20
 
     chunks = chunk_document("finance/expenses.md", "finance", text)
 
     assert len(chunks) == 2
-    assert all(chunk.title is None for chunk in chunks)
+    assert all(chunk.title == "Expenses" for chunk in chunks)
 
 
-def test_chunk_document_uses_none_when_front_matter_has_no_title():
-    # Metadata without a title must not create a title for generated chunks.
+def test_chunk_document_uses_the_main_heading_when_front_matter_has_no_title():
+    # Other metadata must not be taken for a title.
     text = "---\nweight: 10\n---\n# Expenses\n" + "expense " * 20 + "\n## Travel\n" + "travel " * 20
 
     chunks = chunk_document("finance/expenses.md", "finance", text)
 
     assert len(chunks) == 2
-    assert all(chunk.title is None for chunk in chunks)
+    assert all(chunk.title == "Expenses" for chunk in chunks)
 
 
 def test_chunk_defaults_title_to_none():

@@ -60,7 +60,7 @@ def test_a_database_from_before_versions_is_rechunked(corpus, store):
             source, [old], checksum=hashlib.sha256(text.encode("utf-8")).hexdigest()
         )
 
-    assert ingest(*corpus, store) == 2
+    assert ingest(*corpus, store).chunks == 2
     assert _texts(store) == PAGES
 
 
@@ -68,10 +68,10 @@ def test_new_rules_rechunk_every_unchanged_page_exactly_once(corpus, store, monk
     ingest(*corpus, store)
     _change_rules(monkeypatch, "next", "new")
 
-    assert ingest(*corpus, store) == 2
+    assert ingest(*corpus, store).chunks == 2
     assert _texts(store) == {source: f"new {text}" for source, text in PAGES.items()}
     # The new version must be remembered, or every later run would do all the work again.
-    assert ingest(*corpus, store) == 0
+    assert ingest(*corpus, store).chunks == 0
 
 
 def test_going_back_to_the_earlier_rules_rechunks_too(corpus, store, monkeypatch):
@@ -81,7 +81,7 @@ def test_going_back_to_the_earlier_rules_rechunks_too(corpus, store, monkeypatch
         ingest(*corpus, store)
 
     # After a rollback, chunks from the withdrawn rules must not stay.
-    assert ingest(*corpus, store) == 2
+    assert ingest(*corpus, store).chunks == 2
     assert _texts(store) == PAGES
 
 
@@ -97,5 +97,5 @@ def test_a_rechunk_that_stops_part_way_continues_where_it_stopped(corpus, store,
     page.write_bytes(content)
 
     # The first page was finished before the failure, so only the second is left.
-    assert ingest(*corpus, store) == 1
+    assert ingest(*corpus, store).chunks == 1
     assert _texts(store) == {source: f"new {text}" for source, text in PAGES.items()}

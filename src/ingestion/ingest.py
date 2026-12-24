@@ -1,4 +1,5 @@
 import csv
+from dataclasses import dataclass
 from pathlib import Path
 
 from src.core.chunk_store import ChunkStore
@@ -42,14 +43,25 @@ def _chunks(source_path: str, department: str, page_bytes: bytes) -> list[Chunk]
     return chunk_pdf(source_path, department, pages)
 
 
+@dataclass
+class IngestReport:
+    """What one run did, for any caller: the command line today, other tools later."""
+
+    chunks: int = 0  # Stored on this run, not the total in the store.
+    loaded: int = 0
+    unchanged: int = 0
+    empty: int = 0  # Documents without text, which no search can find.
+    removed: int = 0
+
+
 def ingest(
     manifest_path: Path,
     data_root: Path,
     store: ChunkStore,
     *,
     max_removed_share: float = DEFAULT_MAX_REMOVED_SHARE,
-) -> int:
-    """Make the store match the manifest; return the number of chunks stored on this run."""
+) -> IngestReport:
+    """Make the store match the manifest, and report what this run did."""
     # Written so that NaN fails: every comparison with it is false, so it would otherwise
     # switch the removal limit off without a word.
     if not 0 <= max_removed_share <= 1:
@@ -58,7 +70,7 @@ def ingest(
     with manifest_path.open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         # A manifest missing a column, or missing its header entirely, used to read as a
-        # manifest with no rows: the loop below never ran, ingest returned 0, and the
+        # manifest with no rows: the loop below never ran, ingest reported no error, and the
         # caller saw a successful run that had silently stored nothing. Checked before any row is read, so a malformed manifest
         # cannot change the store at all (design rule 3: fail closed).
         header = reader.fieldnames
@@ -107,7 +119,7 @@ def ingest(
     for document_id in sorted(removed):
         store.delete_document(document_id)
 
-    stored = 0
+    report = IngestReport(removed=len(removed))
     for row in rows:
         source_path, department = row["source_path"], row["department"]
         # Pages live at data/<department>/<source_path>. The source path is the handbook's
@@ -127,12 +139,15 @@ def ingest(
             fingerprint = f"pdf{PDF_VERSION}:{fingerprint}"
         if store.get_document_state(source_path) == (fingerprint, department):
             # Reuse chunks when the rules, content and access department are unchanged.
+            report.unchanged += 1
             continue
         chunks = _chunks(source_path, department, page_bytes)
         # An empty changed page must remove old searchable chunks instead of leaving stale text.
         if not chunks:
             store.delete_document(source_path)
+            report.empty += 1
             continue
         store.replace_document(source_path, chunks, checksum=fingerprint)
-        stored += len(chunks)
-    return stored
+        report.loaded += 1
+        report.chunks += len(chunks)
+    return report
