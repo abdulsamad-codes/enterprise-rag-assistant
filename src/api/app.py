@@ -77,6 +77,8 @@ class Source(BaseModel):
     id: str
     # Empty when the page has no title.
     title: str | None
+    # The heading the text stands under. Empty for a PDF and for text above the first heading.
+    section: str | None
     # Where the text is in a PDF, counted from 1. Empty for Markdown, which has no pages.
     page: int | None
 
@@ -517,12 +519,15 @@ def create_app(
         usage.add(result.prompt_tokens, result.completion_tokens)
         record_query(asker, question, matches, result, "found" if result.found else "not_found", started)
         # Read from our own chunks, after the citation check: the model supplies only IDs, so it
-        # cannot name a false title or page.
+        # cannot name a false title, section or page.
         cited = [by_id[chunk_id] for chunk_id in result.citations]
         return AskResponse(
             answer=result.text,
             citations=list(result.citations),
-            sources=[Source(id=chunk.chunk_id, title=chunk.title, page=chunk.page) for chunk in cited],
+            sources=[
+                Source(id=chunk.chunk_id, title=chunk.title, section=chunk.section, page=chunk.page)
+                for chunk in cited
+            ],
             found=result.found,
         )
 

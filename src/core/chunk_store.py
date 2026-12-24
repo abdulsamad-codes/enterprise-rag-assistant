@@ -5,6 +5,10 @@ from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
 
 
+# Columns that older databases lack, each with the type it is added with.
+_ADDED_COLUMNS = {"page": "INTEGER", "section": "TEXT"}
+
+
 class ChunkStore:
     def __init__(self, db_path: str, *, must_exist: bool = False) -> None:
         if must_exist:
@@ -25,11 +29,12 @@ class ChunkStore:
                 department TEXT NOT NULL,
                 text TEXT NOT NULL,
                 title TEXT,
-                page INTEGER
+                page INTEGER,
+                section TEXT
             )
             """
         )
-        self._add_page_column()
+        self._add_missing_columns()
         # Keep ingestion fingerprints separate from chunks so a legacy store can be
         # upgraded without inventing checksums for existing content.
         self._connection.execute(
@@ -44,20 +49,23 @@ class ChunkStore:
         # Commit the schema creation so the database is ready for later operations.
         self._connection.commit()
 
-    def _add_page_column(self) -> None:
-        # A database from before PDF support has no such column. Its rows stay as they are:
-        # they come from Markdown, which has no pages.
-        if self._has_page_column():
+    def _add_missing_columns(self) -> None:
+        # The rows of an older database stay as they are. A new CHUNKING_VERSION makes the same
+        # ingestion chunk every Markdown page again, which fills in the sections.
+        if not self._missing_columns():
             return
         with self._connection:
             # Another program may be doing the same, so look again once nobody else can write.
             self._connection.execute("BEGIN IMMEDIATE")
-            if not self._has_page_column():
-                self._connection.execute("ALTER TABLE chunks ADD COLUMN page INTEGER")
+            for name in self._missing_columns():
+                # Both parts come from the constant above, never from outside.
+                self._connection.execute(
+                    f"ALTER TABLE chunks ADD COLUMN {name} {_ADDED_COLUMNS[name]}"
+                )
 
-    def _has_page_column(self) -> bool:
-        columns = self._connection.execute("PRAGMA table_info(chunks)")
-        return any(column[1] == "page" for column in columns)
+    def _missing_columns(self) -> list[str]:
+        present = {row[1] for row in self._connection.execute("PRAGMA table_info(chunks)")}
+        return [name for name in _ADDED_COLUMNS if name not in present]
 
     def count(self) -> int:
         # Query the number of stored chunks rather than returning the result row.
@@ -134,6 +142,7 @@ class ChunkStore:
                     chunk.text,
                     chunk.title,
                     chunk.page,
+                    chunk.section,
                 )
                 for chunk in chunks
             ]
@@ -141,8 +150,8 @@ class ChunkStore:
             self._connection.executemany(
                 """
                 INSERT INTO chunks (
-                    chunk_id, document_id, department, text, title, page
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    chunk_id, document_id, department, text, title, page, section
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -185,7 +194,7 @@ class ChunkStore:
         # Fetch only permitted chunks in deterministic document and chunk order.
         rows = self._connection.execute(
             f"""
-            SELECT chunk_id, document_id, department, text, title, page
+            SELECT chunk_id, document_id, department, text, title, page, section
             FROM chunks
             WHERE department IN ({placeholders})
             ORDER BY document_id, chunk_id
