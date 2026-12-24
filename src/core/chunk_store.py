@@ -24,10 +24,12 @@ class ChunkStore:
                 document_id TEXT NOT NULL,
                 department TEXT NOT NULL,
                 text TEXT NOT NULL,
-                title TEXT
+                title TEXT,
+                page INTEGER
             )
             """
         )
+        self._add_page_column()
         # Keep ingestion fingerprints separate from chunks so a legacy store can be
         # upgraded without inventing checksums for existing content.
         self._connection.execute(
@@ -41,6 +43,21 @@ class ChunkStore:
         )
         # Commit the schema creation so the database is ready for later operations.
         self._connection.commit()
+
+    def _add_page_column(self) -> None:
+        # A database from before PDF support has no such column. Its rows stay as they are:
+        # they come from Markdown, which has no pages.
+        if self._has_page_column():
+            return
+        with self._connection:
+            # Another program may be doing the same, so look again once nobody else can write.
+            self._connection.execute("BEGIN IMMEDIATE")
+            if not self._has_page_column():
+                self._connection.execute("ALTER TABLE chunks ADD COLUMN page INTEGER")
+
+    def _has_page_column(self) -> bool:
+        columns = self._connection.execute("PRAGMA table_info(chunks)")
+        return any(column[1] == "page" for column in columns)
 
     def count(self) -> int:
         # Query the number of stored chunks rather than returning the result row.
@@ -116,6 +133,7 @@ class ChunkStore:
                     chunk.department,
                     chunk.text,
                     chunk.title,
+                    chunk.page,
                 )
                 for chunk in chunks
             ]
@@ -123,8 +141,8 @@ class ChunkStore:
             self._connection.executemany(
                 """
                 INSERT INTO chunks (
-                    chunk_id, document_id, department, text, title
-                ) VALUES (?, ?, ?, ?, ?)
+                    chunk_id, document_id, department, text, title, page
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -167,7 +185,7 @@ class ChunkStore:
         # Fetch only permitted chunks in deterministic document and chunk order.
         rows = self._connection.execute(
             f"""
-            SELECT chunk_id, document_id, department, text, title
+            SELECT chunk_id, document_id, department, text, title, page
             FROM chunks
             WHERE department IN ({placeholders})
             ORDER BY document_id, chunk_id
