@@ -28,7 +28,6 @@ def _manifest(path, rows):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="Ingestion follows symlinks outside the department directory")
 def test_page_symlink_cannot_read_outside_its_department(tmp_path):
     private = tmp_path / "private.md"
     private.write_text("Private finance text", encoding="utf-8")

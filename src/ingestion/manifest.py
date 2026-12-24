@@ -160,13 +160,14 @@ def _check_targets(targets: Mapping[str, int]) -> None:
         )
 
 
-def _is_linked_folder(path: Path) -> bool:
-    # Windows has two kinds of folder link, and is_symlink() is false for a junction.
-    return path.is_junction() or (path.is_symlink() and path.is_dir())
+def is_link(path: Path) -> bool:
+    """Tell whether a file or folder is only a link to another place."""
+    # Windows has two kinds of link, and is_symlink() is false for a junction.
+    return path.is_symlink() or path.is_junction()
 
 
 def _walk(root: Path) -> Iterator[Path]:
-    """Yield every file and every linked folder under root, without opening the links.
+    """Yield every file and every link under root, without opening the links.
 
     Not rglob(): on Windows it opens junctions, which can lead outside the customer's folder,
     and it leaves out a folder it may not read without a word. Here that stops the build.
@@ -175,7 +176,7 @@ def _walk(root: Path) -> Iterator[Path]:
     folders = [root] if root.exists() else []
     while folders:
         for path in folders.pop().iterdir():
-            if path.is_dir() and not _is_linked_folder(path):
+            if path.is_dir() and not is_link(path):
                 folders.append(path)
             else:
                 yield path
@@ -216,8 +217,10 @@ def build_manifest(
     # Look at every file, not only Markdown, so that no file is left out without a word.
     for path in _walk(source_root):
         source_path = path.relative_to(source_root).as_posix()
-        if _is_linked_folder(path):
-            skipped.setdefault("Linked folder, not opened", []).append(source_path)
+        if is_link(path):
+            # A junction is always a folder, even when the place it leads to is gone.
+            kind = "folder" if path.is_junction() or path.is_dir() else "file"
+            skipped.setdefault(f"Linked {kind}, not opened", []).append(source_path)
             continue
         # Compared in lower case, so "PAGE.MD" is a page on Linux as well as Windows.
         if not path.name.lower().endswith(".md"):

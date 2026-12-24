@@ -5,11 +5,28 @@ from pathlib import Path
 from src.core.chunk_store import ChunkStore
 from src.ingestion.chunking import CHUNKING_VERSION, chunk_document
 from src.ingestion.departments import department_for
-from src.ingestion.manifest import MANIFEST_COLUMNS
+from src.ingestion.manifest import MANIFEST_COLUMNS, is_link
 
 # One run may remove at most this share of the stored documents unless the caller raises
 # it. A truncated manifest looks exactly like a large, deliberate removal.
 DEFAULT_MAX_REMOVED_SHARE = 0.2
+
+
+def _page_path(data_root: Path, department: str, source_path: str) -> Path:
+    """Return where a page lies, and refuse a link anywhere below the data folder.
+
+    The folder decides who may read a page, so a link could show a restricted file at an
+    open path. The data folder itself may be a link: whoever runs the command chose it.
+    """
+    path = data_root
+    for part in (department, *source_path.split("/")):
+        path = path / part
+        if is_link(path):
+            raise ValueError(
+                f"Page {source_path!r} is reached through a link inside the data folder; "
+                "replace the link with a real copy"
+            )
+    return path
 
 
 def ingest(
@@ -84,7 +101,7 @@ def ingest(
         # own path, so data/engineering/engineering/... is correct, not a doubled folder.
         # A listed page that is missing raises FileNotFoundError: never skip it silently.
         # Read once so the bytes checked against the manifest are the bytes ingested.
-        page_bytes = (data_root / department / source_path).read_bytes()
+        page_bytes = _page_path(data_root, department, source_path).read_bytes()
         # Manifest hashes normalize Windows line endings for portable comparisons.
         actual_checksum = hashlib.sha256(page_bytes.replace(b"\r\n", b"\n")).hexdigest()
         if actual_checksum != row["sha256"]:

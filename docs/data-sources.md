@@ -87,7 +87,8 @@ Run the command from step 3 of [Reproduce](#reproduce) with the customer's folde
 - To take fewer pages, pass `targets` to `build_manifest`. It must name every department exactly; use `0` for a department you do not want.
 - The command prints how many pages were skipped and why, with up to five paths for each reason. Check this list: nobody can ask about a skipped page.
 - Only Markdown files (`.md`) are read today. PDF, Word and other files are skipped and counted by type.
-- A folder that is only a link is never opened, because it can lead outside the customer's folder. The report names it. To include its pages, copy the real folder.
+- A file or folder that is only a link is never opened, because it can lead outside the customer's folder. The report names it. To include its pages, copy the real file or folder.
+- Ingestion also refuses a page that is reached through a link inside `data/`, because the folder decides who may read it. `data` itself may be a link, for example to another drive.
 - If something is wrong, the command stops and leaves the old manifest as it was.
 
 ### Change the access rules later
