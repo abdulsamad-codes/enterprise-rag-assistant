@@ -299,8 +299,8 @@ def test_an_unmet_quota_counts_the_eligible_pages_too(tmp_path, capsys):
 
 
 # --- 6. Files that cannot be read yet ---------------------------------------------
-# Only Markdown is read today. A customer who hands over PDF files must see that they
-# are missing, instead of believing that people can ask about them.
+# Only Markdown and PDF are read today. A customer who hands over Word files must see that
+# they are missing, instead of believing that people can ask about them.
 
 
 def _listed(report, reason):
@@ -312,29 +312,29 @@ def _listed(report, reason):
 
 def test_files_that_are_not_markdown_are_counted_by_kind_and_named(tmp_path, capsys):
     root = tmp_path / "pages"
-    _pages(root, "finance/a.md", "finance/budget.pdf", "finance/deep/travel.pdf",
-           "finance/rules.docx", "finance/notes.txt", "finance/old.markdown")
+    _pages(root, "finance/a.md", "finance/budget.docx", "finance/deep/travel.docx",
+           "finance/rules.xlsx", "finance/notes.txt", "finance/old.markdown")
 
     selected = build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
-    # Reported, but never taken: the text of a PDF read as Markdown would be nonsense.
+    # Reported, but never taken: a Word file read as Markdown would be nonsense.
     assert [page.source_path for page in selected] == ["finance/a.md"]
     report = capsys.readouterr().err
     assert "1 of 6 pages selected, 5 skipped" in report
-    assert _listed(report, "2 skipped: Not a Markdown file (.pdf)") == [
-        "      'finance/budget.pdf'", "      'finance/deep/travel.pdf'",
+    assert _listed(report, "2 skipped: Not a Markdown or PDF file (.docx)") == [
+        "      'finance/budget.docx'", "      'finance/deep/travel.docx'",
     ]
-    assert _listed(report, "1 skipped: Not a Markdown file (.docx)") == ["      'finance/rules.docx'"]
-    assert _listed(report, "1 skipped: Not a Markdown file (.txt)") == ["      'finance/notes.txt'"]
-    assert _listed(report, "1 skipped: Not a Markdown file (.markdown)") == ["      'finance/old.markdown'"]
+    assert _listed(report, "1 skipped: Not a Markdown or PDF file (.xlsx)") == ["      'finance/rules.xlsx'"]
+    assert _listed(report, "1 skipped: Not a Markdown or PDF file (.txt)") == ["      'finance/notes.txt'"]
+    assert _listed(report, "1 skipped: Not a Markdown or PDF file (.markdown)") == ["      'finance/old.markdown'"]
 
 
 def test_one_kind_of_file_is_counted_once_whatever_its_case(tmp_path, capsys):
-    _pages(tmp_path / "pages", "finance/a.md", "finance/b.pdf", "finance/c.PDF", "finance/d.Pdf")
+    _pages(tmp_path / "pages", "finance/a.md", "finance/b.docx", "finance/c.DOCX", "finance/d.Docx")
 
     build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
-    assert "3 skipped: Not a Markdown file (.pdf)" in capsys.readouterr().err
+    assert "3 skipped: Not a Markdown or PDF file (.docx)" in capsys.readouterr().err
 
 
 def test_a_file_without_an_ending_is_reported_too(tmp_path, capsys):
@@ -342,30 +342,30 @@ def test_a_file_without_an_ending_is_reported_too(tmp_path, capsys):
 
     build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
-    assert _listed(capsys.readouterr().err, "1 skipped: Not a Markdown file (no ending)") == [
+    assert _listed(capsys.readouterr().err, "1 skipped: Not a Markdown or PDF file (no ending)") == [
         "      'finance/README'"
     ]
 
 
 def test_many_files_of_one_kind_are_shortened_and_do_not_hide_another_kind(tmp_path, capsys):
-    # Hundreds of pictures are normal. The one PDF among them is what the reader must see.
-    _pages(tmp_path / "pages", "finance/a.md", "finance/z.pdf", *(f"finance/{n}.png" for n in range(7)))
+    # Hundreds of pictures are normal. The one Word file among them is what the reader must see.
+    _pages(tmp_path / "pages", "finance/a.md", "finance/z.docx", *(f"finance/{n}.png" for n in range(7)))
 
     build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
     report = capsys.readouterr().err
-    assert len(_listed(report, "7 skipped: Not a Markdown file (.png)")) == 6
+    assert len(_listed(report, "7 skipped: Not a Markdown or PDF file (.png)")) == 6
     assert "and 2 more" in report
-    assert _listed(report, "1 skipped: Not a Markdown file (.pdf)") == ["      'finance/z.pdf'"]
+    assert _listed(report, "1 skipped: Not a Markdown or PDF file (.docx)") == ["      'finance/z.docx'"]
 
 
 def test_a_folder_is_not_reported_as_an_unread_file(tmp_path, capsys):
-    _pages(tmp_path / "pages", "finance/a.md", "finance/archive.pdf/b.pdf")
+    _pages(tmp_path / "pages", "finance/a.md", "finance/archive.docx/b.docx")
 
     build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
-    assert _listed(capsys.readouterr().err, "1 skipped: Not a Markdown file (.pdf)") == [
-        "      'finance/archive.pdf/b.pdf'"
+    assert _listed(capsys.readouterr().err, "1 skipped: Not a Markdown or PDF file (.docx)") == [
+        "      'finance/archive.docx/b.docx'"
     ]
 
 
@@ -376,11 +376,11 @@ def test_a_strange_file_ending_cannot_write_raw_characters_to_the_terminal(tmp_p
     build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
     report = capsys.readouterr().err
-    assert r"Not a Markdown file (.\u202efdp)" in report
+    assert r"Not a Markdown or PDF file (.\u202efdp)" in report
     assert report.isascii()
 
 
-def test_a_customer_with_only_pdf_files_is_told_why_nothing_was_selected(tmp_path):
+def test_a_customer_with_only_unusable_pdf_files_is_told_why_nothing_was_selected(tmp_path):
     _pages(tmp_path / "pages", "guide/handbook.pdf", "money/salaries.pdf")
     (tmp_path / "manifest.csv").write_text("old", encoding="utf-8")
 
@@ -388,7 +388,7 @@ def test_a_customer_with_only_pdf_files_is_told_why_nothing_was_selected(tmp_pat
 
     assert result.returncode != 0
     assert "No eligible pages" in result.stderr
-    assert "2 skipped: Not a Markdown file (.pdf)" in result.stderr
+    assert "2 skipped: PDF is damaged" in result.stderr
     assert manifest.read_text(encoding="utf-8") == "old"
 
 
