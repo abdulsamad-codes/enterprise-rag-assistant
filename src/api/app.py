@@ -73,9 +73,19 @@ class AskRequest(BaseModel):
         return value
 
 
+class Source(BaseModel):
+    id: str
+    # Empty when the page has no title.
+    title: str | None
+    # Where the text is in a PDF, counted from 1. Empty for Markdown, which has no pages.
+    page: int | None
+
+
 class AskResponse(BaseModel):
     answer: str
     citations: list[str]
+    # The same chunks as `citations`, in the same order, with what a reader needs to find them.
+    sources: list[Source]
     found: bool
 
 
@@ -495,7 +505,7 @@ def create_app(
         matches = index.search(question, allowed_departments(asker.role), k=TOP_K)
         if not matches:
             record_query(asker, question, [], None, "not_found", started)
-            return AskResponse(answer=NOT_FOUND, citations=[], found=False)
+            return AskResponse(answer=NOT_FOUND, citations=[], sources=[], found=False)
         permitted = [by_id[chunk_id] for chunk_id, _score in matches]
         try:
             result = answer_question(question, permitted, client_factory())
@@ -506,7 +516,15 @@ def create_app(
         # Counted before logging, so a log failure does not make the answer free.
         usage.add(result.prompt_tokens, result.completion_tokens)
         record_query(asker, question, matches, result, "found" if result.found else "not_found", started)
-        return AskResponse(answer=result.text, citations=list(result.citations), found=result.found)
+        # Read from our own chunks, after the citation check: the model supplies only IDs, so it
+        # cannot name a false title or page.
+        cited = [by_id[chunk_id] for chunk_id in result.citations]
+        return AskResponse(
+            answer=result.text,
+            citations=list(result.citations),
+            sources=[Source(id=chunk.chunk_id, title=chunk.title, page=chunk.page) for chunk in cited],
+            found=result.found,
+        )
 
     return app
 
