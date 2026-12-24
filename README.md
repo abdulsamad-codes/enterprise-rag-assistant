@@ -6,9 +6,10 @@ A production-style assistant that answers employee questions from company docume
 
 Phase 3 is in progress. The CLI supports ingestion, keyword search and generated answers. The FastAPI service uses signed role tokens for login and questions. The web UI is still planned.
 
-## Planned stack
+## Stack
 
-Python, FastAPI, ChromaDB, BM25, reranker, Groq, Streamlit, Docker
+- **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
+- **Planned:** search by meaning with a local model ([design](docs/09-embeddings-design.md)), Streamlit, Docker
 
 ## Setup and tests
 
@@ -55,6 +56,7 @@ failure makes subsequent requests return service unavailable.
 
 - [Requirements](docs/01-requirements.md)
 - [Design](docs/02-design.md)
+- [Search by meaning (planned)](docs/09-embeddings-design.md)
 - [Data sources](docs/data-sources.md)
 - [Known limits](docs/known-limits.md)
 
