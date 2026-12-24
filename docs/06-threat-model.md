@@ -97,6 +97,7 @@ Test names are files in `tests/`, followed by the test.
 - The prompt holds each page as one line of encoded data, so a page cannot end the document block or pretend to be another page.
 - An answer is shown only if it cites a page that was really given to the model.
 - A withdrawn page stops being used within 60 seconds of loading the change.
+- A PDF is read in a separate process with limits on size, pages, time, memory and text. That process receives no model key and no signing secret. It returns only the text of the pages; scripts and attachments in the file are not used.
 
 **Proof**
 
@@ -106,6 +107,8 @@ Test names are files in `tests/`, followed by the test.
 - `test_prompt_structure.py::test_hostile_text_adds_no_line_and_no_marker`
 - `test_citations.py::test_an_id_that_was_never_supplied_is_removed`
 - `test_live_index.py::test_a_quiet_service_never_answers_from_an_old_copy`
+- `test_pdf_reader.py::test_the_reader_process_gets_no_secrets_and_no_path`, `::test_a_file_that_takes_too_long_is_stopped`, `::test_a_file_that_needs_too_much_memory_is_stopped`, `::test_only_page_text_is_read`
+- `test_ingest_pdfs.py::test_a_pdf_in_a_refused_folder_is_never_opened`
 
 **Still open**
 
@@ -113,7 +116,11 @@ Test names are files in `tests/`, followed by the test.
 - Whether the real model ignores hidden instructions has not been measured. If it follows one, it still has only pages that the person may read.
 - A page in the wrong folder is shown to the wrong people. The system cannot know that it is misplaced.
 - Hard links are not detected. A hard link is a second name for the same file and looks like an ordinary page. One that is placed in an open folder shows a restricted file to everyone who may read that folder.
-- Only Markdown is loaded. A PDF reader exists and runs in a separate process with limits on size, pages, time, memory and text, but ingestion does not use it yet. Office files are not supported.
+- **A black box in a PDF is not a redaction.** Text under a drawn box is usually still in the file, so people who may read the page can find it. Remove the text itself before you add the file.
+- **A PDF can hold text that nobody sees**, such as white text on a white page. It is read like any other text, and it can carry instructions for the model. The same protections apply as for visible text.
+- **Text outside the visible page is read too**, such as printer's notes.
+- The process that reads PDFs is limited, but it is not a full sandbox. It runs as the same user as the loading command and could read the same files.
+- Scanned PDFs and Office files are not read. They are left out and reported.
 
 ### File names
 
