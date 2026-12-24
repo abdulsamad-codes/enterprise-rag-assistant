@@ -160,6 +160,27 @@ def _check_targets(targets: Mapping[str, int]) -> None:
         )
 
 
+def _is_linked_folder(path: Path) -> bool:
+    # Windows has two kinds of folder link, and is_symlink() is false for a junction.
+    return path.is_junction() or (path.is_symlink() and path.is_dir())
+
+
+def _walk(root: Path) -> Iterator[Path]:
+    """Yield every file and every linked folder under root, without opening the links.
+
+    Not rglob(): on Windows it opens junctions, which can lead outside the customer's folder,
+    and it leaves out a folder it may not read without a word. Here that stops the build.
+    """
+    # A missing root has no pages, and build_manifest then stops with its own message.
+    folders = [root] if root.exists() else []
+    while folders:
+        for path in folders.pop().iterdir():
+            if path.is_dir() and not _is_linked_folder(path):
+                folders.append(path)
+            else:
+                yield path
+
+
 def _report(selected: int, skipped: Mapping[str, list[str]]) -> None:
     """Print to stderr how many pages were left out, and why."""
     left_out = sum(len(paths) for paths in skipped.values())
@@ -193,11 +214,11 @@ def build_manifest(
     candidates: list[PageCandidate] = []
     skipped: dict[str, list[str]] = {}
     # Look at every file, not only Markdown, so that no file is left out without a word.
-    for path in source_root.rglob("*"):
-        # Not "is_file()": that is also false for a broken link, which must stop the build.
-        if path.is_dir():
-            continue
+    for path in _walk(source_root):
         source_path = path.relative_to(source_root).as_posix()
+        if _is_linked_folder(path):
+            skipped.setdefault("Linked folder, not opened", []).append(source_path)
+            continue
         # Compared in lower case, so "PAGE.MD" is a page on Linux as well as Windows.
         if not path.name.lower().endswith(".md"):
             # Escaped like the paths in the report, because the ending is printed too.

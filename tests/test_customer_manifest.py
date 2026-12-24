@@ -389,3 +389,114 @@ def test_a_customer_with_only_pdf_files_is_told_why_nothing_was_selected(tmp_pat
     assert "No eligible pages" in result.stderr
     assert "2 skipped: Not a Markdown file (.pdf)" in result.stderr
     assert manifest.read_text(encoding="utf-8") == "old"
+
+
+# --- 7. Folders that are only links -----------------------------------------------
+# A link can lead anywhere on the computer. Following it could put pages in the manifest
+# that the customer never handed over, so it is named in the report and never opened.
+
+LINKED = "1 skipped: Linked folder, not opened"
+
+
+def _link(link, target):
+    """Make a folder that is only a link, in the way each system allows without extra rights."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        # Windows refuses symbolic links to ordinary users, but not this kind (a junction).
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_a_linked_folder_is_named_and_its_pages_are_not_taken(tmp_path, capsys):
+    root = tmp_path / "pages"
+    _pages(root, "finance/a.md")
+    _pages(tmp_path / "outside", "salaries.md", "deep/bonus.md", "scan.pdf")
+    _link(root / "finance" / "linked", tmp_path / "outside")
+
+    # A quota of 1 would hide a second eligible page, so the report is checked as well.
+    selected = build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert [page.source_path for page in selected] == ["finance/a.md"]
+    report = capsys.readouterr().err
+    # The link counts once. Nothing behind it is counted or named.
+    assert "1 of 2 pages selected, 1 skipped" in report
+    assert _listed(report, LINKED) == ["      'finance/linked'"]
+    assert "salaries" not in report and "bonus" not in report and ".pdf" not in report
+
+
+def test_a_customer_never_gets_a_page_from_outside_the_folder(tmp_path):
+    # Without quotas every eligible page is taken, so a followed link would show here.
+    _pages(tmp_path / "pages", "guide/a.md")
+    _pages(tmp_path / "outside", "salaries.md")
+    _link(tmp_path / "pages" / "guide" / "linked", tmp_path / "outside")
+
+    result, manifest = _customer_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert list(_rows(manifest)) == ["guide/a.md"]
+    assert LINKED in result.stderr
+
+
+def test_a_link_back_to_its_own_folder_does_not_repeat_pages(tmp_path, capsys):
+    root = tmp_path / "pages"
+    _pages(root, "finance/a.md")
+    _link(root / "finance" / "again", root / "finance")
+
+    selected = build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert [page.source_path for page in selected] == ["finance/a.md"]
+    assert "1 of 2 pages selected, 1 skipped" in capsys.readouterr().err
+
+
+def test_a_linked_folder_with_a_page_name_is_reported_as_a_link(tmp_path, capsys):
+    root = tmp_path / "pages"
+    _pages(root, "finance/a.md")
+    _pages(tmp_path / "outside", "salaries.md")
+    _link(root / "finance" / "linked.md", tmp_path / "outside")
+
+    build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert _listed(capsys.readouterr().err, LINKED) == ["      'finance/linked.md'"]
+
+
+def test_a_customer_with_only_a_linked_folder_is_told_why_nothing_was_selected(tmp_path):
+    _pages(tmp_path / "outside", "handbook.md")
+    _link(tmp_path / "pages" / "guide", tmp_path / "outside")
+    (tmp_path / "manifest.csv").write_text("old", encoding="utf-8")
+
+    result, manifest = _customer_build(tmp_path)
+
+    assert result.returncode != 0
+    assert "No eligible pages" in result.stderr and LINKED in result.stderr
+    assert manifest.read_text(encoding="utf-8") == "old"
+
+
+def test_a_folder_that_cannot_be_read_stops_the_build(tmp_path, monkeypatch):
+    # Skipping it would leave out every page inside without a word.
+    _pages(tmp_path / "pages", "finance/a.md", "finance/locked/b.md")
+    real = Path.iterdir
+
+    def refuse(path):
+        if path.name == "locked":
+            raise PermissionError(13, "Access is denied")
+        return real(path)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+
+    with pytest.raises(PermissionError):
+        build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert not (tmp_path / "manifest.csv").exists()
+
+
+def test_the_customers_folder_may_itself_be_a_link(tmp_path):
+    # Whoever runs the command chose this folder, so opening it is what they asked for.
+    _pages(tmp_path / "real", "finance/a.md")
+    _link(tmp_path / "pages", tmp_path / "real")
+
+    selected = build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert [page.source_path for page in selected] == ["finance/a.md"]
