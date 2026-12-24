@@ -209,7 +209,7 @@ def test_an_abandoned_call_sends_nothing_more(server, monkeypatch):
 
 
 def test_abandoned_calls_leave_no_threads_behind(server, monkeypatch):
-    # The API makes a client for each question today, so the test does too.
+    # A client for each call, as the command line makes them, so no client hides a thread.
     GroqClient(api_key=KEY).generate("warm up")
     ours = lambda: [t for t in threading.enumerate() if t.name.startswith("provider-")]
     before = len(ours())
@@ -320,7 +320,7 @@ def test_threads_sharing_one_client_each_get_their_own_reply(server):
 
 
 def test_a_client_that_is_no_longer_used_closes_its_connection(server):
-    # The API drops one client per question. Each would otherwise leave a socket open.
+    # A caller may drop a client without closing it. That must not leave a socket open.
     client = GroqClient(api_key=KEY)
     client.generate("hello")
     assert not server.closed.is_set()

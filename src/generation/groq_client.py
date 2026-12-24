@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import os
+import platform
 import socket
 import threading
 import time
@@ -21,6 +22,10 @@ LATENCY_BUDGET = 8.0
 # Seconds. The wait ends this much before the budget, because waking the waiting thread
 # on a busy machine takes time too.
 _WAKE_MARGIN = 0.25
+
+# Seconds. The longest close() waits, so a connection that does not close cannot hold up
+# the end of the program.
+CLOSE_BUDGET = 2.0
 
 # Retries, not attempts: the SDK makes max_retries + 1 requests. groq.Groq defaults
 # this to 2, which is three attempts, and we never set it.
@@ -110,12 +115,16 @@ def _provider_loop() -> asyncio.AbstractEventLoop:
         return _loop
 
 
-def _close_sdk(sdk) -> None:
-    """Close the connections of a client that nobody uses any more."""
+def _close_sdk(sdk):
+    """Start closing the connections of a client that nobody uses any more.
+
+    Returns the running task, or None when there is nothing to close.
+    """
     # No lock here: Python may run this at any moment, even while this thread holds it.
     # Without a loop no call was ever made, so there is nothing to close.
     if _loop is not None and hasattr(sdk, "close"):
-        asyncio.run_coroutine_threadsafe(sdk.close(), _loop)
+        return asyncio.run_coroutine_threadsafe(sdk.close(), _loop)
+    return None
 
 
 def _default_factory(**kwargs):
@@ -167,9 +176,29 @@ class GroqClient:
         # max_retries is passed explicitly every time. Omitting it restores the SDK's
         # own default of 2, which is three attempts.
         self._sdk = client_factory(api_key=key, timeout=timeout, max_retries=max_retries)
-        # An async client does not close its sockets when it is dropped. The API makes a
-        # client for each question, so each one would leave a connection open.
+        # An async client does not close its sockets when it is dropped. A caller that never
+        # calls close() would leave a connection open for each client it made.
         weakref.finalize(self, _close_sdk, self._sdk).atexit = False
+
+    def prepare(self) -> None:
+        """Do the slow work of a first call now, without contacting the provider."""
+        # The SDK sends the system's version with each request. Asking Windows for it is
+        # slow, and Python remembers the answer for the whole program.
+        platform.platform()
+        # The SDK loads this part of itself on first use.
+        self._sdk.chat.completions
+
+    def close(self) -> None:
+        """Close the connections, waiting at most CLOSE_BUDGET. The SDK refuses later calls."""
+        closing = _close_sdk(self._sdk)
+        if closing is None:
+            return
+        try:
+            closing.result(timeout=CLOSE_BUDGET)
+        except Exception:
+            # Too slow or failed. The caller cannot do anything about it, and the SDK's own
+            # error may quote the key.
+            closing.cancel()
 
     @property
     def worst_case_seconds(self) -> float:

@@ -30,6 +30,7 @@ from src.core.query_log import QueryLogger
 from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
+from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
@@ -133,6 +134,7 @@ def create_app(
     """Build the app with optional test dependencies; production reads configuration from the environment."""
     logger = None
     logger_lock = Lock()
+    model = SharedClient(client_factory)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -145,6 +147,7 @@ def create_app(
         try:
             yield
         finally:
+            model.close()
             # A later app lifespan needs a new writer after the old one is closed.
             with logger_lock:
                 previous, logger = logger, None
@@ -264,11 +267,17 @@ def create_app(
             return "API_DOCS must be 1 or 0"
         try:
             read_sign_in()
-            client_factory()
+            model.get()
         except ValueError as error:
             return str(error)  # Ours: each names a setting and never its value.
         except Exception as error:
             # Anything else comes from a library, and its message may quote the API key.
+            return f"The model client could not be created: {type(error).__name__}"
+        try:
+            # The slow part of a first call, so nobody's question has to wait for it.
+            model.prepare()
+        except Exception as error:
+            # Apart from the step above, because here even a ValueError is a library's.
             return f"The model client could not be created: {type(error).__name__}"
         if supplied_chunks is not None:
             if not supplied_chunks:
@@ -510,7 +519,7 @@ def create_app(
             return AskResponse(answer=NOT_FOUND, citations=[], sources=[], found=False)
         permitted = [by_id[chunk_id] for chunk_id, _score in matches]
         try:
-            result = answer_question(question, permitted, client_factory())
+            result = answer_question(question, permitted, model.get())
         except Exception:
             # Provider errors may contain credentials and must never reach the caller.
             record_query(asker, question, matches, None, "unavailable", started)
