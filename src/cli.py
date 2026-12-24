@@ -12,9 +12,10 @@ from src.api.passwords import MAX_PASSWORD_LENGTH, hash_password
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
 from src.core.query_log import log_files, verify_log
-from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
+from src.generation.question_service import Found, QuestionService
+from src.generation.shared_client import SharedClient
 from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.settings import TOP_K
@@ -182,7 +183,7 @@ def _load(args: argparse.Namespace) -> int:
 def _ask(args: argparse.Namespace) -> int:
     # Check the role before anything is opened or searched (design rule 3: fail closed).
     try:
-        departments = allowed_departments(args.role)
+        allowed_departments(args.role)
     except ValueError as error:
         return _fail(str(error), 2)
     if args.k < 1:
@@ -201,33 +202,30 @@ def _ask(args: argparse.Namespace) -> int:
 
     try:
         # Every chunk goes into the index so the statistics cover the whole corpus
-        # (design rule 5); search() is what hides other departments.
+        # (design rule 5); the search is what hides other departments.
         # Rebuilt on each run: fine for 190 pages. The API will build it once at startup.
         chunks = store.get_chunks(KNOWN_DEPARTMENTS)
     except sqlite3.Error as error:
         return _database_failure(args.db, error)
     finally:
         store.close()
-    results = BM25Index(chunks).search(args.question, departments, args.k)
+    corpus = BM25Index(chunks), {chunk.chunk_id: chunk for chunk in chunks}
+    model = SharedClient(args.client_factory)
+    questions = QuestionService(lambda: corpus, model.get)
+    found = questions.search(args.question, args.role, k=args.k)
 
     # A console that cannot show a handbook character prints "?" instead of crashing.
     sys.stdout.reconfigure(errors="replace")
     # Interim rule: no keyword hit means "not found". The real threshold on the reranker
     # score (design rule 6) arrives in iteration 7.
-    if not results:
+    if not found.matches:
         print(NOT_FOUND)
         return 0
 
-    chunks_by_id = {chunk.chunk_id: chunk for chunk in chunks}
-    # Only IDs returned by search() are printed, so only permitted chunks can appear.
-    # The same list is what generation may use, so nothing outside the role's
-    # departments can reach the model either (design rule 1).
-    permitted = [chunks_by_id[chunk_id] for chunk_id, _score in results]
-
     if args.answer:
-        return _print_answer(args, permitted)
+        return _print_answer(questions, model, found)
 
-    for chunk in permitted:
+    for chunk in found.chunks:
         print(_source_line(chunk))
         # Collapse all whitespace so the snippet is always a single line.
         print("    " + " ".join(chunk.text.split())[:SNIPPET_CHARS])
@@ -242,9 +240,10 @@ def _source_line(chunk) -> str:
     return f"{chunk.title or '(untitled)'}{section}{page} — {chunk.chunk_id}"
 
 
-def _print_answer(args: argparse.Namespace, permitted: list) -> int:
+def _print_answer(questions: QuestionService, model: SharedClient, found: Found) -> int:
     try:
-        client = args.client_factory()
+        # Made here first, so a missing key is told apart from a provider that fails below.
+        model.get()
     except ValueError as error:
         # A missing key is a configuration fault, not an unanswerable question, so it
         # is reported as one and nothing is printed to stdout. The message is ours
@@ -256,7 +255,7 @@ def _print_answer(args: argparse.Namespace, permitted: list) -> int:
         return _fail(f"the model provider could not be started: {type(error).__name__}", 2)
 
     try:
-        answer = answer_question(args.question, permitted, client)
+        reply = questions.answer(found)
     except Exception as error:
         # "Not found" would claim the documents do not answer the question. An outage
         # is a different fact and is reported separately (exit 1).
@@ -266,11 +265,9 @@ def _print_answer(args: argparse.Namespace, permitted: list) -> int:
         # Design rule 9 requires any logged value to be sanitized.
         return _fail(f"the model provider failed: {type(error).__name__}", 1)
 
-    print(answer.text)
-    if answer.found:
-        by_id = {chunk.chunk_id: chunk for chunk in permitted}
-        for chunk_id in answer.citations:
-            print(_source_line(by_id[chunk_id]))
+    print(reply.answer.text)
+    for chunk in reply.sources:
+        print(_source_line(chunk))
     return 0
 
 

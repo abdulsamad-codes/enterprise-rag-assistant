@@ -47,9 +47,10 @@ role -> config.allowed_departments(role)      (raises ValueError for an unknown 
 
 ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
      -> BM25Index.search(question, departments, k)   (score all, mask departments, THEN top-k)
-     -> permitted chunks -> build_prompt -> model -> check_reply -> answer with chunk IDs
+     -> permitted chunks -> build_prompt -> model -> check_reply -> answer with our own chunks as sources
 ```
 
+- `QuestionService` (`src/generation/question_service.py`) runs everything after the index is built, for the API and the command line. It accepts any index with the same `search` method.
 - In the service, the role comes from the signed token and the index from `LiveIndex`. The CLI takes `--role`, and calls the model only with `--answer`.
 - `config.ROLE_DEPARTMENTS` is the only access table. `KNOWN_DEPARTMENTS` is derived from it, and both `chunk_document` and `ChunkStore` reject any department outside it.
 - `departments.DEPARTMENT_MAPPINGS` (path to department) must agree with `docs/data-sources.md` and with the role table; tests guard this agreement. Change the table, the doc and the tests together.
