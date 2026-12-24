@@ -1,7 +1,9 @@
 """Command line entry point for development and demos; the API arrives in iteration 3."""
 
 import argparse
+import csv
 import getpass
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -24,6 +26,8 @@ DATA_ROOT = Path("data")
 DEFAULT_DB = "data/chunks.db"
 # Long enough to judge a hit, short enough to stay on about two terminal lines.
 SNIPPET_CHARS = 160
+# What SQLite may leave beside a database, and which belongs to that database alone.
+SIDE_FILES = ("-journal", "-wal", "-shm")
 
 
 def _default_client_factory() -> GroqClient:
@@ -36,18 +40,94 @@ def _fail(message: str, exit_code: int) -> int:
     return exit_code
 
 
+def _database_failure(db: str, error: sqlite3.Error) -> int:
+    # Only SQLite's error code is used. Its message can quote names from inside the
+    # database, and we have no guarantee of what those hold; ours names the path the
+    # user already typed. Errors raised by Python's own wrapper carry no code.
+    code = getattr(error, "sqlite_errorcode", None)
+    # The lowest byte is the main code; the rest only says which kind of busy it was.
+    if code is not None and code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return _fail(f"{db} is in use by another program; try again when it has finished", 1)
+    return _fail(f"{db} is not a readable database", 1)
+
+
+def _create_database_file(db: str) -> bool:
+    """Create the file if nothing is there, and say whether this run created it."""
+    if db == ":memory:":  # SQLite's name for a database without a file.
+        return False
+    try:
+        # O_EXCL makes checking and creating one step, so a file that another program
+        # creates at the same moment is never taken for ours. SQLite treats an empty
+        # file as a new database, and 0o644 is the mode it would have used itself.
+        os.close(os.open(db, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except OSError:
+        return False
+    return True
+
+
+def _delete_if_empty(db: str, side_files: list[Path]) -> None:
+    """Delete the database this run created, unless it holds or may hold a document."""
+    try:
+        # mode=rw never creates a file, and timeout=0 does not wait for another program.
+        uri = Path(db).resolve().as_uri() + "?mode=rw"
+        connection = sqlite3.connect(uri, uri=True, timeout=0)
+        try:
+            # Refused while another program is writing. Without it, pages that program
+            # has not committed yet would be invisible here, and then lost.
+            connection.execute("BEGIN EXCLUSIVE")
+            # Every table counts. There are none yet if the store could not be opened.
+            tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            stored = any(
+                connection.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone()
+                for (name,) in tables.fetchall()
+            )
+        finally:
+            connection.close()
+        if stored:
+            return
+        Path(db).unlink()
+        for path in side_files:
+            path.unlink(missing_ok=True)
+    except (sqlite3.Error, OSError):
+        # Not sure, or not allowed: leave it. The user already has the real error.
+        return
+
+
 def _ingest(args: argparse.Namespace) -> int:
-    # Checked before the store is opened, so a run that was always going to fail cannot
-    # leave an empty database behind as a side effect.
+    # Checked before the store is opened, so a run that was always going to fail does not
+    # touch a database at all.
     if not MANIFEST_PATH.is_file():
         return _fail(f"no manifest at {MANIFEST_PATH}", 1)
+    try:
+        # Read here as well as in ingest(), because a page can raise the same error there
+        # and the message must name the right file.
+        MANIFEST_PATH.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return _fail(f"{MANIFEST_PATH} is not UTF-8 text", 1)
+    except OSError:
+        return _fail(f"{MANIFEST_PATH} cannot be read", 1)
+    # Listed before the database exists, so a file that was already there is not ours.
+    side_files = [
+        path for suffix in SIDE_FILES if not (path := Path(args.db + suffix)).exists()
+    ]
+    created = _create_database_file(args.db)
+    # The default database lies inside the data folder, so without the folder it cannot be
+    # created, and SQLite would blame the database. With a database the run goes on: pages
+    # that left the manifest must be removed, because withdrawn access never waits.
+    if not DATA_ROOT.is_dir() and not Path(args.db).exists():
+        return _fail(f"no data folder at {DATA_ROOT}", 1)
+    exit_code = _load(args)
+    if exit_code != 0 and created:
+        # An empty database would make every later question look unanswered.
+        _delete_if_empty(args.db, side_files)
+    return exit_code
 
+
+def _load(args: argparse.Namespace) -> int:
     try:
         store = ChunkStore(args.db)
-    except sqlite3.Error:
-        # Reported exactly as the ask command reports it, and for the same reason: the
-        # driver's message quotes the path, and we have no guarantee of what a path holds.
-        return _fail(f"{args.db} is not a readable database", 1)
+    except sqlite3.Error as error:
+        return _database_failure(args.db, error)
 
     try:
         before = store.document_ids()
@@ -55,9 +135,17 @@ def _ingest(args: argparse.Namespace) -> int:
             MANIFEST_PATH, DATA_ROOT, store, max_removed_share=args.max_removed_share
         )
         removed = len(before - store.document_ids())
-    except sqlite3.Error:
+    except sqlite3.Error as error:
         # SQLite validates lazily, so a damaged file can open and fail on first write.
-        return _fail(f"{args.db} is not a readable database", 1)
+        return _database_failure(args.db, error)
+    except csv.Error:
+        return _fail(
+            f"{MANIFEST_PATH} is not a valid CSV file, or one of its fields is too long", 1
+        )
+    except UnicodeDecodeError:
+        # A kind of ValueError, so it must come first: its message is Python's, not ours.
+        # The manifest was checked above, so this is a page.
+        return _fail(f"a page listed in {MANIFEST_PATH} is not UTF-8 text", 1)
     except ValueError as error:
         # ingest() raises ValueError for a manifest it refuses: a missing header, a
         # missing column, no rows, a row whose department disagrees with its path, more
@@ -65,6 +153,8 @@ def _ingest(args: argparse.Namespace) -> int:
         # fault, which is the whole diagnostic value of the command, so it is printed.
         return _fail(str(error), 1)
     except OSError:
+        if not DATA_ROOT.is_dir():
+            return _fail(f"no data folder at {DATA_ROOT}", 1)
         # A page the manifest lists but data/ does not hold. ingest() lets the read fail
         # rather than skip the page silently; the exception's message is a filesystem path
         # assembled from manifest content, so ours names the two folders instead.
@@ -92,21 +182,19 @@ def _ask(args: argparse.Namespace) -> int:
 
     try:
         store = ChunkStore(args.db)
-    except sqlite3.Error:
+    except sqlite3.Error as error:
         # A file that is not a database is a configuration fault, not an unanswerable
         # question, so nothing goes to stdout. SQLite is lazy, so this can also surface
-        # on the first query below; both paths are covered. The driver's message is not
-        # printed, because it quotes the path and we have no guarantee of what a path
-        # holds; ours names the path the user already typed.
-        return _fail(f"{args.db} is not a readable database", 1)
+        # on the first query below; both paths are covered.
+        return _database_failure(args.db, error)
 
     try:
         # Every chunk goes into the index so the statistics cover the whole corpus
         # (design rule 5); search() is what hides other departments.
         # Rebuilt on each run: fine for 190 pages. The API will build it once at startup.
         chunks = store.get_chunks(KNOWN_DEPARTMENTS)
-    except sqlite3.Error:
-        return _fail(f"{args.db} is not a readable database", 1)
+    except sqlite3.Error as error:
+        return _database_failure(args.db, error)
     finally:
         store.close()
     results = BM25Index(chunks).search(args.question, departments, args.k)
