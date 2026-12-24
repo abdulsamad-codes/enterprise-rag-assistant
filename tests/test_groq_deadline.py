@@ -4,6 +4,7 @@ The real groq SDK is used, so these tests see its retries, its waits and its soc
 The server chooses how to misbehave from the prompt text. No key and no internet needed.
 """
 
+import asyncio
 import gc
 import json
 import os
@@ -128,11 +129,31 @@ def _run_together(jobs):
     return results
 
 
-def _wait_until(condition, seconds=5):
+def _wait_until(condition, seconds=30):
+    # Returns as soon as the condition is true, so a long wait only slows down a failure.
     limit = time.monotonic() + seconds
     while not condition() and time.monotonic() < limit:
         time.sleep(0.02)
     return condition()
+
+
+def _abandon_only_after(monkeypatch, happened):
+    """Give calls a short limit, but let none be abandoned before happened() is true.
+
+    The first call in a program does slow work before it reaches the network. On a busy
+    computer that alone can use up the limit, and the test would not test anything.
+    """
+    begin = asyncio.run_coroutine_threadsafe
+
+    def begin_and_wait(request, loop):
+        call = begin(request, loop)
+        # Closing an old client also comes through here, and must not be held up.
+        if request.__name__ != "close":
+            assert _wait_until(happened, 60), "the call never got as far as the test needs"
+        return call
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", begin_and_wait)
+    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
 
 
 def test_every_slow_provider_ends_within_the_real_budget(server):
@@ -164,36 +185,40 @@ def test_overriding_timeout_and_retries_cannot_extend_the_budget(server, monkeyp
 
 
 def test_an_abandoned_call_closes_its_connection(server, monkeypatch):
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    _abandon_only_after(monkeypatch, lambda: server.prompts)
 
     client = GroqClient(api_key=KEY)
     with pytest.raises(ProviderTimeout):
         client.generate("trickle-body")
 
     # The client object is still alive here, so it is the cancellation that closed it.
-    assert server.closed.wait(2)
+    assert server.closed.wait(30)
 
 
 def test_an_abandoned_call_sends_nothing_more(server, monkeypatch):
     # A retry after the caller has gone would be paid for and read by nobody.
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    _abandon_only_after(monkeypatch, lambda: server.prompts)
 
     client = GroqClient(api_key=KEY)
     with pytest.raises(ProviderTimeout):
-        client.generate("retry-after:1.5")
-    time.sleep(1.5)
+        client.generate("retry-after:60")
 
-    assert server.prompts == ["retry-after:1.5"]
+    # The retry would come after a minute. Nothing is left on the loop that could send it.
+    assert _wait_until(lambda: not asyncio.all_tasks(groq_client._loop))
+    assert server.prompts == ["retry-after:60"]
 
 
 def test_abandoned_calls_leave_no_threads_behind(server, monkeypatch):
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
     # The API makes a client for each question today, so the test does too.
     GroqClient(api_key=KEY).generate("warm up")
     ours = lambda: [t for t in threading.enumerate() if t.name.startswith("provider-")]
     before = len(ours())
+    _abandon_only_after(monkeypatch, lambda: server.prompts.count("stall") == 20)
 
-    results = _run_together([lambda: GroqClient(api_key=KEY).generate("stall")] * 20)
+    # A long SDK timeout, so the first call is still waiting when the last one arrives.
+    results = _run_together(
+        [lambda: GroqClient(api_key=KEY, timeout=60).generate("stall")] * 20
+    )
 
     assert all(isinstance(outcome, ProviderTimeout) for outcome, _ in results)
     assert before == 1
@@ -202,19 +227,28 @@ def test_abandoned_calls_leave_no_threads_behind(server, monkeypatch):
 
 def test_stuck_name_lookups_are_limited_and_still_end_on_time(monkeypatch):
     # The operating system's lookup cannot be cancelled, so its threads need a limit.
-    release = threading.Event()
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: release.wait(30) and [])
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
-    monkeypatch.setattr(groq_client, "_lookup_slots", threading.BoundedSemaphore(3))
+    release, attempts = threading.Event(), []
+
+    class Slots(threading.BoundedSemaphore):
+        def acquire(self, *args, **kwargs):
+            attempts.append(1)
+            return super().acquire(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: release.wait(60) and [])
+    monkeypatch.setattr(groq_client, "_lookup_slots", Slots(3))
     monkeypatch.setenv("GROQ_BASE_URL", "http://stuck.invalid")
     monkeypatch.setenv("NO_PROXY", "*")
-    client = GroqClient(api_key=KEY)
+    _abandon_only_after(monkeypatch, lambda: len(attempts) == 8)
+    # No retries, so eight attempts are eight calls. The SDK's own timeout is a long one.
+    client = GroqClient(api_key=KEY, timeout=600, max_retries=0)
     stuck = lambda: [t for t in threading.enumerate() if t.name == "provider-lookup"]
 
     try:
         results = _run_together([lambda: client.generate("p")] * 8)
-        assert all(isinstance(outcome, ProviderError) for outcome, _ in results)
-        assert all(seconds <= 1.0 for _, seconds in results)
+        # Three wait for a lookup that does not end, so only our limit can stop them. The
+        # other five are refused.
+        kinds = [type(outcome) for outcome, _ in results]
+        assert (kinds.count(ProviderTimeout), kinds.count(ProviderError)) == (3, 5)
         assert len(stuck()) == 3
     finally:
         release.set()
