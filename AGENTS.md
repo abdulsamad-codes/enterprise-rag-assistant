@@ -60,7 +60,7 @@ The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/gr
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished. Phase 3 (implementation) is in progress: ingestion, keyword search, generation, the API with sign-in, and the evaluation are merged. This section describes `main` at `42b82bb` (PR #90). For the history, use `git log --first-parent`; for what each requirement still lacks, `docs/01-requirements.md` section 8.
+Phases 1 and 2 (requirements, design) are finished. Phase 3 (implementation) is in progress: ingestion, keyword search, generation, the API with sign-in, and the evaluation are merged. This section describes `main` at `a20f4e3` (PR #97). For the history, use `git log --first-parent`; for what each requirement still lacks, `docs/01-requirements.md` section 8.
 
 **`docs/04-handover.md` governed the pause when Claude Code was unavailable; that pause ended on 23 Dec 2026.** Claude Code writes the code again and Codex verifies it. The handover's clone assignments and its two-agent rotation no longer apply: each session works only in its own clone, and `F:\Project\enterprise-rag-assistant` is the main session's folder. The handover's one rule that still binds is the reason it was written: no agent reports a figure it has not measured, and stopping on a baseline mismatch is always correct.
 
@@ -68,9 +68,9 @@ Test counts depend on the presence of `data/` and symlink privileges. Measured o
 
 | Environment | Commit | passed | skipped | xfailed |
 | --- | --- | --- | --- | --- |
-| Windows, `data/` present, symlinks refused | `42b82bb` | 2,089 | 1 | 10 |
-| Windows, no `data/`, symlinks refused | `42b82bb` | 2,088 | 2 | 10 |
-| CI, Linux and Windows alike: no `data/`, symlinks permitted | `42b82bb` | 2,089 | 1 | 10 |
+| Windows, `data/` present, symlinks refused | `a20f4e3` | 2,206 | 1 | 10 |
+| Windows, no `data/`, symlinks refused | `a20f4e3` | 2,205 | 2 | 10 |
+| CI, Linux and Windows alike: no `data/`, symlinks permitted | `a20f4e3` | 2,206 | 1 | 10 |
 
 Measure the figure; never infer it from the last one plus the tests you added.
 
@@ -80,8 +80,8 @@ Done:
 - `src/ingestion/departments.py`: `department_for(source_path)`, longest prefix wins. Refuses unsafe names, excluded and unmapped paths, and paths that only look like a stricter rule (`src/core/look_alikes.py`). To change a customer's rules safely, follow `docs/data-sources.md`.
 - `src/ingestion/manifest.py`: `build_manifest` writes `docs/data-manifest.csv` (190 demo pages with SHA-256) and reports every skipped page by reason. `data/` (git-ignored) holds the copied pages locally.
 - `src/ingestion/chunking.py`: `chunk_document` for Markdown and `chunk_pdf` for PDF pages. `document_id` is the page's `source_path`; `chunk_id` is `source_path#000`, `#001`, and so on.
-- `src/ingestion/ingest.py`: checks each page against its manifest checksum, skips unchanged pages, and removes pages that left the manifest. It reads Markdown only.
-- `src/ingestion/pdf_reader.py` and `pdf_worker.py`: read a PDF in a separate process with limits. Ingestion does not use them or `chunk_pdf` yet.
+- `src/ingestion/ingest.py`: checks each page against its manifest checksum, skips unchanged pages, and removes pages that left the manifest. It loads Markdown and PDF files that contain text.
+- `src/ingestion/pdf_reader.py` and `pdf_worker.py`: read a PDF in a separate process with limits. The manifest and ingestion both use them; scanned, locked and damaged PDFs are skipped and reported.
 - `src/core/chunk_store.py`: SQLite chunk store, the single source of truth. Replaces one document's chunks atomically and filters by department.
 - `src/retrieval/`: `tokenizer.py` (words of any language), `bm25.py` (statistics cover all chunks; disallowed departments are masked before top-k), `live_index.py` (the service follows the chunk store) and `settings.py` (`TOP_K`, shared by the service and the CLI).
 - `src/generation/`: `prompt.py` (every field is written as JSON, so text cannot imitate the prompt's structure), `groq_client.py` (key from the environment only, 8 seconds for the whole call), `citations.py` (`check_reply` fails closed) and `answer.py` (`answer_question`; a provider failure never becomes "not found").
@@ -108,7 +108,6 @@ From chunking the 190 manifest pages. Words are whitespace-separated.
 column and the reason each item matters. Read it before starting anything and
 update it as items land. The summary below is the headline only.
 
-- PDF files in ingestion, and page numbers in citations (items 21 and 22).
 - ChromaDB, hybrid search, reranker and the "not found" threshold (items 23 to 25).
 - The evaluation with a real model (item 26). It needs Abdul's approval.
 - Streamlit chat interface and Docker (items 27 and 28).

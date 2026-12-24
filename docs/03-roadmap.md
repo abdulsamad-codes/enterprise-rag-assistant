@@ -16,7 +16,7 @@ Status values: `blocked`, `next`, `open`, `later`.
 | 1 | Merge PR #34 | done (`d5e001b`) | `main` had carried `llama-3.3-70b-versatile`, which Groq does not serve to this key, because PR #33 merged one commit short. A fresh clone now works. |
 | 2 | Sync local `main`, delete `feat/llm-citations` locally and on GitHub | done | Branch was spent once #34 landed. `feat/llm-citations` and `fix/citations-fail-open` are both deleted locally and on GitHub. `docs/roadmap` and `feat/bm25-index` are also fully merged and still exist; delete them too when convenient. |
 | 3 | Turn on branch protection for `main`: require both pytest checks | done | PRs #30, #32 and #33 all merged within seconds of creation, before CI finished. That is how #33 merged a stale ref and shipped a broken model id. This is the control that prevents a repeat. |
-| 4 | Tag `v0.3-requirements` and `v0.5-design` | next | **Decided: bump, then tag once.** 0.4 described a file that had since changed twice (item 12's `LLMClient` line, item 13's section 6), so tagging it would have published a version number that matched nothing. The line now reads 0.5 and items 6 and 13 are in. Tag `v0.5-design` on the commit that merges them. The same applies to the requirements document: items 5 and 7 changed FR-04 and the pinned-handbook line after `v0.2-requirements` was tagged, so it is bumped to 0.3 and needs `v0.3-requirements` on the same commit. |
+| 4 | Tag `v0.3-requirements` and `v0.5-design` | done (`0575e9b`) | **Decided: bump, then tag once.** 0.4 of the design described a file that had since changed twice, so tagging it would have published a version number that matched nothing. Both documents were bumped first, and both tags are on the same commit. |
 
 ## Phase 1: correct the documents (small, and they are wrong today)
 
@@ -25,9 +25,9 @@ rewrite. Each is minutes, not hours.
 
 | # | Item | Status | The problem |
 | --- | --- | --- | --- |
-| 5 | FR-04: require citations for **successful** answers | open | As written it demands a citation in *every* answer, which contradicts FR-06 and FR-12, both of which mandate a `not found` reply with no citations. The code already violates FR-04 as worded. |
+| 5 | FR-04: require citations for **successful** answers | done (`3369ff7`) | It demanded a citation in *every* answer, which contradicted FR-06 and FR-12, both of which mandate a `not found` reply with no citations. FR-04 now says "every successful answer", and `check_reply` does the same. Pinned by `tests/test_citations.py::test_an_answer_citing_nothing_is_not_found` and `::test_the_models_own_refusal_is_not_found`. |
 | 6 | `docs/02-design.md` section 4.7: make the heading match the body | done | The heading says keyword search "filters BEFORE ranking"; the body says "score all chunks, hide disallowed, then take top 20". Those are opposites. A reader following the heading filters first, which shifts corpus statistics and breaks ranking. `tests/test_retrieval_score_contracts.py` exists to catch exactly that bug, so the document currently instructs the reader to introduce a bug the suite then fails on. |
-| 7 | Resolve the pinned-handbook assumption in requirements section 7 | open | It still reads "to be pinned at download time". It was pinned at `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`. |
+| 7 | Resolve the pinned-handbook assumption in requirements section 7 | done (`3480fa7`) | It read "to be pinned at download time". It now names the pinned commit, `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`. |
 | 8 | Complete the traceability matrix to all 20 IDs, with code and test paths | done (this PR) | Section 8 covers 12 of 20. FR-01, FR-02, FR-07, FR-08, FR-09, NFR-05, NFR-06 and NFR-07 have no verification row at all; FR-08 and FR-09 appear only as the means of verifying others. |
 
 ## Phase 2: iteration 3, the API
