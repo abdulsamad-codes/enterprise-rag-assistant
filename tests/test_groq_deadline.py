@@ -223,27 +223,48 @@ def test_stuck_name_lookups_are_limited_and_still_end_on_time(monkeypatch):
     assert groq_client._lookup_slots._value == 3
 
 
+# A program of its own, because only a program that ends can show that nothing holds it up.
+STUCK_PROGRAM = """
+import asyncio, socket, threading, time
+from src.generation import groq_client
+
+started, begun = threading.Event(), []
+
+def never_ends(*_args, **_kwargs):
+    started.set()
+    threading.Event().wait()
+
+def begin_and_wait_for_the_lookup(request, loop, begin=asyncio.run_coroutine_threadsafe):
+    begun.append(time.monotonic())  # The limit counts from here.
+    call = begin(request, loop)
+    started.wait()
+    return call
+
+socket.getaddrinfo = never_ends
+asyncio.run_coroutine_threadsafe = begin_and_wait_for_the_lookup
+groq_client.LATENCY_BUDGET = 1.0
+try:
+    # A long SDK timeout, so only our own limit can end the call.
+    groq_client.GroqClient(api_key='k', timeout=600).generate('p')
+except groq_client.ProviderTimeout:
+    early = time.monotonic() - begun[0] < 0.5
+    stuck = [thread.name for thread in threading.enumerate()].count('provider-lookup')
+    print('abandoned', 'too early' if early else 'at the limit', 'with', stuck, 'stuck lookup')
+"""
+
+
 def test_a_stuck_call_does_not_hold_up_shutdown():
-    code = (
-        "import socket, time\n"
-        # Loaded first, so a slow import cannot use up the budget before the lookup starts.
-        "import groq.resources.chat\n"
-        "from src.generation import groq_client\n"
-        "lookups = []\n"
-        "socket.getaddrinfo = lambda *a, **k: lookups.append(1) or time.sleep(60)\n"
-        "groq_client.LATENCY_BUDGET = 2.0\n"
-        "try:\n"
-        "    groq_client.GroqClient(api_key='k').generate('p')\n"
-        "except groq_client.ProviderTimeout:\n"
-        "    print('abandoned with', len(lookups), 'stuck lookup')\n"
-    )
+    # The first call in a program asks Windows for its version and loads modules before the
+    # lookup. On a busy computer that can use up the whole limit, so the program waits for the
+    # lookup to start, however long it takes. The lookup never ends: without our limit, or if
+    # the exit waited for it, the program would run until the timeout below.
     environment = {**os.environ, "GROQ_BASE_URL": "http://stuck.invalid", "NO_PROXY": "*"}
 
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=environment,
-                          capture_output=True, text=True, timeout=30)
+    done = subprocess.run([sys.executable, "-c", STUCK_PROGRAM], cwd=ROOT, env=environment,
+                          capture_output=True, text=True, timeout=120)
 
     assert (done.stdout.strip(), done.stderr, done.returncode) == (
-        "abandoned with 1 stuck lookup", "", 0
+        "abandoned at the limit with 1 stuck lookup", "", 0
     )
 
 
