@@ -2,6 +2,7 @@
 
 import csv
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -589,6 +590,70 @@ def test_the_committed_questions_follow_the_plan_and_the_manifest():
         )
         assert bool(question.absent_terms) == (question.category == "not_in_documents")
     assert {question.role for question in questions} == set(ev.ACCESS_POLICY)
+
+
+# --- error messages -----------------------------------------------------------------------
+
+
+def test_a_damaged_database_is_reported_without_the_words_of_sqlite(run, capsys):
+    run.database.write_text("not a database " * 100, encoding="utf-8")
+    code, results = run("--data-root", str(run.out))
+    assert code == 2 and results is None
+    # The whole output, so no text from SQLite can stand next to ours.
+    assert capsys.readouterr().err == (
+        f"error: {run.database} cannot be used as a database\n"
+    )
+
+
+def test_a_missing_page_is_reported_without_the_words_of_the_system(run, capsys):
+    run.database.unlink()  # Otherwise the limit on removed documents stops the run first.
+    code, _results = run("--data-root", str(run.out / "nowhere"))
+    assert code == 2
+    assert capsys.readouterr().err == (
+        f"error: {ev.MANIFEST_PATH}, or a page it lists in {run.out / 'nowhere'}, cannot be read\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda path: path.unlink(),
+        lambda path: path.write_bytes(b"id,\xff\xfe"),
+        lambda path: path.write_text(
+            ",".join(ev.QUESTION_COLUMNS) + "\n" + "x" * (csv.field_size_limit() + 1),
+            encoding="utf-8",
+        ),
+    ],
+    ids=["missing", "not UTF-8", "field too long"],
+)
+def test_an_unreadable_question_file_is_reported_in_our_words(run, capsys, damage):
+    damage(run.questions)
+    code, _results = run()
+    assert code == 2
+    assert capsys.readouterr().err == f"error: {run.questions} cannot be read\n"
+
+
+@pytest.mark.parametrize(
+    "error, words",
+    [
+        (sqlite3.OperationalError("PRIVATE"), "the database cannot be used"),
+        (PermissionError(13, "PRIVATE", "PRIVATE"), "a file or folder cannot be read or written"),
+        (json.JSONDecodeError("PRIVATE", "PRIVATE", 0), "a file does not hold the text it should"),
+        (UnicodeDecodeError("utf-8", b"PRIVATE", 0, 1, "PRIVATE"), "a file does not hold the text it should"),
+        (ValueError("our own reason"), "our own reason"),
+        (ev.RunStopped("our own reason"), "our own reason"),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else "",
+)
+def test_only_our_own_messages_are_printed(run, monkeypatch, capsys, error, words):
+    def fail(*_args):
+        raise error
+
+    # Late in the run, where no nearer check gives a better message.
+    monkeypatch.setattr(ev, "_write_json", fail)
+    code, _results = run()
+    assert code == 2
+    assert capsys.readouterr().err == f"error: {words}\n"
 
 
 # --- answers, which need a model ----------------------------------------------------------

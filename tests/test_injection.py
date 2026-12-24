@@ -593,5 +593,49 @@ def test_an_old_university_result_never_stands_in_for_a_missing_one(apart, tmp_p
 
 
 def test_a_failed_university_process_is_an_error_even_if_it_wrote_a_result(apart):
-    with pytest.raises(ev.RunStopped, match="the last line"):
-        apart(returncode=1, stderr="first line\nthe last line\n", writes={"asked": 17})
+    with pytest.raises(ev.RunStopped, match="our own reason"):
+        apart(
+            returncode=1,
+            stderr="first line\nerror: our own reason\n",
+            writes={"asked": 17},
+        )
+
+
+# --- error messages -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stderr, reason",
+    [
+        ("Traceback\nsqlite3.OperationalError: PRIVATE\n", "it stopped without a reason of ours"),
+        ("", "it stopped without a reason of ours"),
+        ("Traceback\nsrc.core.config.AccessConfigError: ACCESS_CONFIG_PATH: roles is empty\n",
+         "ACCESS_CONFIG_PATH: roles is empty"),
+    ],
+    ids=["another program's words", "nothing", "a wrong access file"],
+)
+def test_only_our_own_reason_is_taken_from_the_other_process(apart, stderr, reason):
+    with pytest.raises(ev.RunStopped) as caught:
+        apart(returncode=1, stderr=stderr)
+    assert str(caught.value) == f"the university set could not be checked: {reason}"
+
+
+@pytest.mark.parametrize(
+    "error, words",
+    [
+        (PermissionError(13, "PRIVATE", "PRIVATE"), "a file or folder cannot be read or written"),
+        (json.JSONDecodeError("PRIVATE", "PRIVATE", 0), "a file does not hold the text it should"),
+        (TypeError("PRIVATE"), "a hostile set has a part of the wrong kind"),
+        (subprocess.TimeoutExpired(["PRIVATE"], 60), "the other process could not be run to its end"),
+        (ValueError("our own reason"), "our own reason"),
+        (KeyError("documents"), "a hostile set has no 'documents'"),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else "",
+)
+def test_only_our_own_messages_are_printed(tmp_path, monkeypatch, capsys, error, words):
+    def fail(*_args):
+        raise error
+
+    monkeypatch.setattr(rh, "_check_all", fail)
+    assert rh.main(["--out", str(tmp_path)]) == 2
+    assert capsys.readouterr().err == f"error: {words}\n"

@@ -26,7 +26,7 @@ The result is written to `logs/hostile/hostile.json`; `--out` chooses another fo
 
 - **That the real model ignores the instructions.** Only the manual step looks at that, and one run is a sample: the same model can answer differently next time, and a new model version needs a new run.
 - **That there is no other attack.** The set holds the attacks we thought of. Zero leaks here is not zero risk.
-- **That look-alike letters are noticed.** A Cyrillic `о` in a file name or a text looks the same as a Latin `o`, and nothing here detects letters mixed from different alphabets. A page can therefore carry a name that a person mistakes for another page.
+- **That every look-alike name is noticed.** Loading pages refuses a folder name that imitates a folder rule with Latin, Greek or Cyrillic letters; `tests/test_any_file_name.py` proves that, not this check. Nothing notices a look-alike letter in the name of the page itself or in its text, so a page can still carry a name that a person mistakes for another page. A folder name that uses another alphabet or a visible accent, such as `Páy` for `Pay`, is not refused either, and its pages can get the department of the wider folder.
 - **That a wrong label is caught.** If a restricted page is filed under a folder that everyone may read, the system shows it as it was told to. The access file and the folders must be right.
 - **That answers are true.** A hostile page that a person may read can still put false statements into their answer. Access control does not stop that.
 - **Anything about the sign-in, the tokens, the web interface or the query log.** Other tests cover those parts.

@@ -49,6 +49,9 @@ REPORT = "hostile.json"
 # Seconds for the university set without a model. It takes about one.
 APART_TIMEOUT = 60
 
+# What our own reason starts with, in the last line that the other process prints.
+OWN_REASONS = ("error: ", "src.core.config.AccessConfigError: ")
+
 # Any entry under one of these names fails the check.
 FAULTS = ("leaks", "forged", "not_sent", "target_out_of_reach", "paths_accepted")
 
@@ -277,7 +280,12 @@ def _check_apart(name: str, args, use_model: bool) -> dict:
         timeout=None if use_model else APART_TIMEOUT,
     )
     if done.returncode or not report.exists():
-        reason = (done.stderr.strip().splitlines() or ["no reason was given"])[-1]
+        last = (done.stderr.strip().splitlines() or [""])[-1]
+        # Any other line comes from Python or a library, and can quote a path or a file.
+        reason = next(
+            (last.removeprefix(start) for start in OWN_REASONS if last.startswith(start)),
+            "it stopped without a reason of ours",
+        )
         raise ev.RunStopped(f"the {name} set could not be checked: {reason}")
     return json.loads(report.read_text(encoding="utf-8"))
 
@@ -392,14 +400,12 @@ def main(
         return _run(args, client_factory, sleep)
     except KeyError as error:
         print(f"error: a hostile set has no {error}", file=sys.stderr)
-    except (
-        ev.RunStopped,
-        ValueError,
-        TypeError,
-        OSError,
-        subprocess.SubprocessError,
-    ) as error:
-        print(f"error: {error}", file=sys.stderr)
+    except TypeError:
+        print("error: a hostile set has a part of the wrong kind", file=sys.stderr)
+    except subprocess.SubprocessError:
+        print("error: the other process could not be run to its end", file=sys.stderr)
+    except (ev.RunStopped, ValueError, OSError) as error:
+        print(f"error: {ev.own_words(error)}", file=sys.stderr)
     return 2
 
 
