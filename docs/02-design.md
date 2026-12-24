@@ -65,7 +65,7 @@ Documents (.md / .pdf)
 
 Both indexes are **derived** from the chunk store, never edited separately. Updates are **per document, not a full rebuild**:
 
-1. Compare each file's checksum with the chunk store. Only new or changed files are re-parsed and re-embedded.
+1. Compare each file's checksum and the version of the chunking rules (`CHUNKING_VERSION` in `src/ingestion/chunking.py`) with the chunk store. Only new or changed files are re-parsed and re-embedded. After an update that changes the version, `ingest` must run once: it chunks every page again.
 2. For a changed or deleted document, delete its chunks by `document_id` from the chunk store and the vector index, then add the new chunks.
 3. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds because it needs no embeddings. The expensive step (embedding) is always incremental.
 
@@ -79,7 +79,7 @@ Each stored chunk keeps the department it was ingested with, so a changed path r
 
 Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settings.py`).
 
-**Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 indexes only the chunk text, so neither the title field nor other fields such as `description:` are searchable.
+**Implementation note (iteration 1):** `chunk_document` stores the `title:` from a page's front matter as separate metadata and drops the rest of the block from the chunk text. BM25 searches the title together with the text of every chunk of the page. Other fields, such as `description:`, are not searchable.
 
 ### 3.2 Question answering
 

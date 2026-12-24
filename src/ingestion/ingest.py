@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 
 from src.core.chunk_store import ChunkStore
-from src.ingestion.chunking import chunk_document
+from src.ingestion.chunking import CHUNKING_VERSION, chunk_document
 from src.ingestion.departments import department_for
 from src.ingestion.manifest import MANIFEST_COLUMNS
 
@@ -92,14 +92,17 @@ def ingest(
 
         # Match Path.read_text's UTF-8 and universal-newline decoding behavior.
         text = page_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        if store.get_document_state(source_path) == (actual_checksum, department):
-            # Reuse chunks when content and its access department are unchanged.
+        # The chunks depend on the rules as well as the text. Databases from before the
+        # version was stored hold the bare checksum, which never matches.
+        fingerprint = f"{CHUNKING_VERSION}:{actual_checksum}"
+        if store.get_document_state(source_path) == (fingerprint, department):
+            # Reuse chunks when the rules, content and access department are unchanged.
             continue
         chunks = chunk_document(source_path, department, text)
         # An empty changed page must remove old searchable chunks instead of leaving stale text.
         if not chunks:
             store.delete_document(source_path)
             continue
-        store.replace_document(source_path, chunks, checksum=actual_checksum)
+        store.replace_document(source_path, chunks, checksum=fingerprint)
         stored += len(chunks)
     return stored

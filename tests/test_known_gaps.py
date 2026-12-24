@@ -46,7 +46,6 @@ def test_short_final_section_joins_the_previous_section():
     assert "## End" in chunks[0].text
 
 
-@pytest.mark.xfail(strict=True, reason="Oversized paragraphs are not split at line boundaries")
 def test_oversized_multiline_paragraph_splits_between_lines():
     assert split_long_section("one two\nthree four", max_words=2) == [
         "one two",
@@ -54,7 +53,6 @@ def test_oversized_multiline_paragraph_splits_between_lines():
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="Paragraph packing can split a fenced code block")
 def test_code_fence_stays_whole_when_it_contains_blank_lines():
     text = "```python\none two\n\nthree four\n```"
 

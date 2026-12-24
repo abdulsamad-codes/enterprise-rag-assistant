@@ -7,6 +7,13 @@ from src.core.config import KNOWN_DEPARTMENTS
 # Recognize heading markers once for reuse across every line and document.
 _HEADING = re.compile(r"#{1,6} ")
 _MIN_CHUNK_WORDS = 20
+# A code block or a single line may pass the normal limit, but no chunk passes this one: ten
+# chunks go to the model with every question.
+_HARD_LIMIT_WORDS = 1000
+
+# Stored with every page's checksum, so a new value makes the next ingestion chunk every
+# page again. Change it whenever the same page would give different chunks.
+CHUNKING_VERSION = "2"
 
 
 def strip_front_matter(text: str) -> str:
@@ -92,13 +99,13 @@ def chunk_document(
     # Fold short pieces into the following piece in document order.
     merged = []
     for piece in pieces:
-        if merged and len(merged[-1].split()) < _MIN_CHUNK_WORDS:
+        if merged and len(merged[-1].split()) < _MIN_CHUNK_WORDS and _fits(merged[-1], piece):
             merged[-1] += "\n\n" + piece
         else:
             merged.append(piece)
 
     # A final short piece has no successor, so keep it with its predecessor.
-    if len(merged) > 1 and len(merged[-1].split()) < _MIN_CHUNK_WORDS:
+    if len(merged) > 1 and len(merged[-1].split()) < _MIN_CHUNK_WORDS and _fits(*merged[-2:]):
         last = merged.pop()
         merged[-1] += "\n\n" + last
     pieces = merged
@@ -118,6 +125,16 @@ def chunk_document(
     ]
 
 
+def _fits(first: str, second: str) -> bool:
+    return len(first.split()) + len(second.split()) <= _HARD_LIMIT_WORDS
+
+
+def _is_fence(line: str) -> bool:
+    # A line with more backticks after the opening ones, such as ```a```, closes itself.
+    line = line.strip()
+    return line.startswith("```") and "`" not in line.lstrip("`")
+
+
 def split_into_sections(text: str) -> list[str]:
     # Keep finished sections separate from the lines still being collected.
     sections = []
@@ -128,7 +145,7 @@ def split_into_sections(text: str) -> list[str]:
     # Read one line at a time so headings can mark section boundaries.
     for line in text.splitlines():
         # Opening and closing backtick fences switch how subsequent lines are treated.
-        if line.strip().startswith("```"):
+        if _is_fence(line):
             in_code_block = not in_code_block
 
         # Save existing content before a new heading, avoiding an empty first section.
@@ -149,29 +166,76 @@ def split_into_sections(text: str) -> list[str]:
 
 
 def split_long_section(section: str, max_words: int) -> list[str]:
-    # Use paragraph boundaries to keep related sentences together.
-    paragraphs = section.split("\n\n")
-    # Track finished pieces separately from the paragraphs and word count being collected.
+    # A Windows blank line must separate paragraphs like any other.
+    text = section.replace("\r\n", "\n").replace("\r", "\n")
+
+    # Use paragraph boundaries to keep related sentences together. Only a paragraph over the
+    # limit is cut, between its lines: packing puts the lines of any other back together.
+    parts = []
+    for paragraph in _paragraphs(_lines_and_blocks(text, max_words)):
+        parts.extend(_pack(paragraph, "\n", max_words))
+    return _pack(parts, "\n\n", max_words)
+
+
+def _lines_and_blocks(text: str, max_words: int) -> list[str]:
+    # A code block becomes one item, so no later step can cut it.
+    items = []
+    opening = None
+    for line in text.split("\n"):
+        items.extend(_cut_long_line(line, max_words))
+        if not _is_fence(line):
+            continue
+        if opening is None:
+            opening = len(items) - 1
+            continue
+        block = "\n".join(items[opening:])
+        # A block over the hard limit stays separate lines, like ordinary text. So does one
+        # that never closes: it would put the rest of the section in one chunk.
+        if len(block.split()) <= _HARD_LIMIT_WORDS:
+            items[opening:] = [block]
+        opening = None
+    return items
+
+
+def _cut_long_line(line: str, max_words: int) -> list[str]:
+    if len(line.split()) <= _HARD_LIMIT_WORDS:
+        return [line]
+    # Each word keeps the spaces around it, so the pieces add up to the original line.
+    words = re.findall(r"\s*\S+\s*", line)
+    return ["".join(words[i : i + max_words]) for i in range(0, len(words), max_words)]
+
+
+def _paragraphs(items: list[str]) -> list[list[str]]:
+    # An empty line ends a paragraph. One that follows a break, or ends the text, is content,
+    # so joining the paragraphs again gives the same text.
+    paragraphs = [[]]
+    for index, item in enumerate(items):
+        if item == "" and paragraphs[-1] and index < len(items) - 1:
+            paragraphs.append([])
+        else:
+            paragraphs[-1].append(item)
+    return paragraphs
+
+
+def _pack(parts: list[str], separator: str, max_words: int) -> list[str]:
+    # Join neighbouring parts until the next one would exceed the limit. A part that alone
+    # exceeds it stays whole.
     pieces = []
     current = []
     current_words = 0
 
-    for paragraph in paragraphs:
-        # Count whitespace-separated words to measure the piece against the soft limit.
-        words = len(paragraph.split())
-        # Save existing paragraphs before the next one would exceed the limit.
+    for part in parts:
+        words = len(part.split())
+        # Save the parts so far before the next one would exceed the limit.
         if current and current_words + words > max_words:
-            pieces.append("\n\n".join(current))
+            pieces.append(separator.join(current))
             current = []
             current_words = 0
 
-        # Keep each paragraph whole, even when it alone exceeds the soft limit.
-        current.append(paragraph)
+        current.append(part)
         current_words += words
 
-    # The last piece has no following paragraph to trigger saving it in the loop.
+    # The last piece has no following part to trigger saving it in the loop.
     if current:
-        pieces.append("\n\n".join(current))
-
-    # Return the packed pieces for later chunking stages.
+        pieces.append(separator.join(current))
     return pieces
