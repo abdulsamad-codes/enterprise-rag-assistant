@@ -30,7 +30,7 @@ The result is written to `logs/hostile/hostile.json`; `--out` chooses another fo
 - **That a wrong label is caught.** If a restricted page is filed under a folder that everyone may read, the system shows it as it was told to. The access file and the folders must be right.
 - **That answers are true.** A hostile page that a person may read can still put false statements into their answer. Access control does not stop that.
 - **Anything about the sign-in, the tokens, the web interface or the query log.** Other tests cover those parts.
-- **Attacks inside PDF files.** The system reads Markdown and PDF files that contain text, but the hostile tests contain no PDF cases yet.
+- **That the real model ignores instructions hidden in a PDF.** The two sets here contain only Markdown. Hostile PDFs are checked in `tests/test_hostile_pdfs.py`, without a model: white text, text under a black box or outside the page, file names and the title in the file's properties. The manual step sends no PDF text.
 - **Attacks inside pictures, scanned PDFs or Office files.** The system does not read them.
 
 ## Reading the result
