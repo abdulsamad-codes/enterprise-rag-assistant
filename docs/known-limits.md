@@ -17,7 +17,7 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 
 ## Chunking
 
-- **Run `ingest` once after updating to chunking version 3.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks.
+- **Run `ingest` once after updating to chunking version 3.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks. Since page numbers were added, the service does not start on an older database until `ingest` has run once.
 - Chunks are numbered within their page, so chunking a page again can move the numbers. A chunk ID in an older log may then point to different text.
 - A chunk can exceed the 300-word limit, but never 1,000 words. A code block or a single line of up to 1,000 words stays whole, and a piece under 20 words joins its neighbour even when that passes 300 words.
 - A code block over 1,000 words is cut between lines into pieces of up to 300 words, so a later piece may not show that it is code. A single line over 1,000 words is cut between words.

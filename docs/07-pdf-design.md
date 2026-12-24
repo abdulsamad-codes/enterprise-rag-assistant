@@ -1,6 +1,6 @@
 # PDF support: design
 
-**Status:** accepted. The reader process is built (step 2 of section 8); nothing uses it yet. | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
+**Status:** accepted. The reader process and the chunks with page numbers are built (steps 2 and 3 of section 8); `ingest` does not use them yet. | **Covers:** FR-01, FR-04, NFR-05; roadmap items 21 and the page part of 22
 
 ## 1. Goal
 
@@ -75,7 +75,7 @@ Nothing is left out without a word. Ingestion stops, as it does today for a miss
 - **The page number is the position in the file**, starting at 1, as PDF viewers count. The number printed on the page can differ.
 - **Markdown rules do not apply.** In PDF text, `#`, `---` and three backticks are ordinary characters. Otherwise a PDF that begins with `---` could lose its first lines or set its own title.
 - **The title is the file name without `.pdf`.** Titles stored inside PDFs are often left over from another file.
-- **Words cut at the end of a line are joined.** pypdf returns "treat-" and "ment" on two lines, and search would miss "treatment". A few compound words lose their hyphen.
+- **Words cut at the end of a line are joined.** pypdf returns "treat-" and "ment" on two lines, and search would miss "treatment". A few compound words lose their hyphen. A capital letter on the next line stays apart, as in "Khyber-" and "Pakhtunkhwa".
 - **Repeated headers and footers stay** in the first version.
 - **Chunk IDs keep their form:** `hr/leave.pdf#012`, numbered through the whole file.
 
@@ -114,7 +114,7 @@ Each step starts with failing tests and stops for review.
 
 1. Done: the trial in section 10.
 2. Done: add pypdf with hashes and build the reader process with its limits.
-3. Chunks with page numbers, and the database column.
+3. Done: chunks with page numbers, and the database column.
 4. Manifest and ingestion.
 5. `sources` in the API and the command line, then the documents for customers.
 

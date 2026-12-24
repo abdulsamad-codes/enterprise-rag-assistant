@@ -16,6 +16,9 @@ _HARD_LIMIT_WORDS = 1000
 # page again. Change it whenever the same page would give different chunks.
 CHUNKING_VERSION = "3"
 
+# A hyphen between a letter and the end of a line, and the first letter of the next line. The
+# two special hyphens are U+00AD, which marks where a word may be cut, and U+2010.
+_CUT_WORD = re.compile(r"(?<=[^\W\d_])[-\u00ad\u2010][ \t]*\n[ \t]*([^\W\d_])")
 _HAS_UNSPACED = re.compile(f"[{UNSPACED}]")
 # One or two letters of an unspaced script with the punctuation around them, or a word of
 # another script. Every character belongs to a match, so the matches add up to the text.
@@ -84,6 +87,8 @@ class Chunk:
     text: str
     # Optional metadata keeps untitled pages valid while preserving old constructors.
     title: str | None = None
+    # Position in the file, starting at 1. Only a PDF has pages.
+    page: int | None = None
 
 
 def chunk_document(
@@ -107,19 +112,7 @@ def chunk_document(
     # to search; drop them before numbering so chunk IDs stay consecutive from #000.
     pieces = [piece for piece in pieces if piece.strip()]
 
-    # Fold short pieces into the following piece in document order.
-    merged = []
-    for piece in pieces:
-        if merged and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(merged[-1], piece):
-            merged[-1] += "\n\n" + piece
-        else:
-            merged.append(piece)
-
-    # A final short piece has no successor, so keep it with its predecessor.
-    if len(merged) > 1 and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(*merged[-2:]):
-        last = merged.pop()
-        merged[-1] += "\n\n" + last
-    pieces = merged
+    pieces = _merge_short(pieces, "\n\n")
 
     # Source-based IDs are repeatable for unchanged input and distinguish pages without randomness.
     return [
@@ -134,6 +127,65 @@ def chunk_document(
         )
         for index, piece in enumerate(pieces)
     ]
+
+
+def chunk_pdf(
+    source_path: str, department: str, pages: list[str], max_words: int = 300
+) -> list[Chunk]:
+    """Cut the text of a PDF, given page by page as read_pdf returns it.
+
+    A chunk never crosses a page, so a citation names exactly one. Markdown rules do not
+    apply: in a PDF, "#", "---" and backticks are ordinary characters.
+    """
+    if department not in KNOWN_DEPARTMENTS:
+        raise ValueError(f"Unknown department: {department!r}")
+
+    # The title stored inside a PDF is often left over from another file.
+    title = re.sub(r"\.pdf$", "", source_path.rsplit("/", 1)[-1], flags=re.IGNORECASE)
+
+    numbered = []
+    # Counted from 1 with empty pages included, as a PDF viewer does.
+    for page, text in enumerate(pages, start=1):
+        lines = []
+        for line in _join_cut_words(text).split("\n"):
+            lines.extend(_cut_long_line(line, max_words))
+        # PDF text rarely has empty lines between paragraphs, so it is packed line by line.
+        pieces = [piece for piece in _pack(lines, "\n", max_words) if piece.strip()]
+        numbered.extend((page, piece) for piece in _merge_short(pieces, "\n"))
+
+    return [
+        Chunk(
+            chunk_id=f"{source_path}#{index:03d}",
+            document_id=source_path,
+            department=department,
+            text=piece,
+            title=title,
+            page=page,
+        )
+        for index, (page, piece) in enumerate(numbered)
+    ]
+
+
+def _join_cut_words(text: str) -> str:
+    # Without this, a search for "treatment" misses a page that holds "treat-" and "ment".
+    # A capital letter stays apart, because it usually starts the second half of a name.
+    return _CUT_WORD.sub(lambda cut: cut[0] if cut[1].isupper() else cut[1], text)
+
+
+def _merge_short(pieces: list[str], separator: str) -> list[str]:
+    # Fold short pieces into the following piece in document order.
+    merged = []
+    for piece in pieces:
+        if merged and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(merged[-1], piece):
+            merged[-1] += separator + piece
+        else:
+            merged.append(piece)
+
+    # A final short piece has no successor, so keep it with its predecessor.
+    if len(merged) > 1 and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(*merged[-2:]):
+        last = merged.pop()
+        merged[-1] += separator + last
+    return merged
 
 
 def count_words(text: str) -> int:
