@@ -1,18 +1,64 @@
 import os
 import re
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from src.core.look_alikes import look_alike_key, looks_like, starts_like
+
 ACCESS_CONFIG_VARIABLE = "ACCESS_CONFIG_PATH"
 
 # Lowercase only, so two names can never differ in a way a reader would miss.
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
-# The characters department_for accepts in a document path. Any other rule could never match.
-_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._-]*[A-Za-z0-9_-]")
+# Allowed in a path next to letters and digits. "#" is not: it separates the chunk number.
+_PATH_SIGNS = frozenset(" ._-()&',\u2019")
+# Names that Windows keeps for devices, with any ending.
+_RESERVED = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10)}
+)
+# Unicode counts these as letters or accents, but they show nothing: Hangul fillers, Khmer
+# inherent vowels, the grapheme joiner, and Mongolian and other variation selectors.
+_INVISIBLE = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0") | frozenset(
+    chr(code)
+    for start, end in ((0x180B, 0x180F), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
+    for code in range(start, end + 1)
+)
 _TOP_FIELDS = ("departments", "excluded_paths", "roles", "paths")
+
+
+def valid_segment(segment: str) -> bool:
+    """Tell whether one folder or file name is safe to use in a path or a path rule."""
+    # Windows drops a dot or space at the end, and one at the start is easy to miss.
+    if not segment or segment[-1] in ". " or segment[0] == " ":
+        return False
+    # An accent with no letter before it would join the "/" in front of it.
+    if unicodedata.category(segment[0]).startswith("M"):
+        return False
+    if segment.split(".")[0].rstrip(" ").casefold() in _RESERVED:
+        return False
+    return all(_valid_character(character) for character in segment)
+
+
+def _valid_character(character: str) -> bool:
+    if character in _PATH_SIGNS:
+        return True
+    category = unicodedata.category(character)
+    # Letters, accents and digits. This leaves out control, invisible, text-reversing,
+    # private and unassigned characters, and every other kind of space.
+    if character in _INVISIBLE or not (category[0] in "LM" or category == "Nd"):
+        return False
+    # A tag such as <wide> or <font> marks a styled copy of another letter. <compat> stays
+    # allowed, because ordinary Thai letters carry it.
+    decomposition = unicodedata.decomposition(character)
+    return not decomposition.startswith("<") or decomposition.startswith("<compat>")
+
+
+def same_form(segment: str) -> str:
+    """Return the name in one Unicode form. Only for comparing: a file opens by its own name."""
+    return unicodedata.normalize("NFC", segment)
 
 
 class AccessConfigError(ValueError):
@@ -27,7 +73,7 @@ class AccessConfig:
     departments: frozenset[str]
     roles: Mapping[str, frozenset[str]]
     path_rules: Mapping[tuple[str, ...], str]
-    # Casefolded, because exclusions ignore upper and lower case.
+    # Look-alike keys, because an exclusion applies in every spelling.
     excluded: tuple[tuple[str, ...], ...]
 
 
@@ -132,15 +178,22 @@ def _read_roles(value: object, departments: tuple[str, ...]) -> dict[str, frozen
 
 def _path_segments(value: object, place: str) -> tuple[str, ...]:
     segments = tuple(value.split("/")) if isinstance(value, str) else ()
-    if not segments or any(_PATH_SEGMENT.fullmatch(segment) is None for segment in segments):
+    # department_for refuses the same names, so such a rule could never match.
+    if not segments or not all(valid_segment(segment) for segment in segments):
         raise AccessConfigError(
-            f"{place} is not a valid path (folder names of A-Z, a-z, 0-9, . _ and -, joined by /)"
+            f"{place} is not a valid path (names of letters, digits, spaces and . _ - ( ) & ' , "
+            "joined by /; no space at the start, no dot or space at the end, "
+            "and no name that Windows reserves)"
         )
-    return segments
+    return tuple(same_form(segment) for segment in segments)
 
 
-def _casefolded(segments: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(segment.casefold() for segment in segments)
+def _look_alike(segments: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(look_alike_key(segment) for segment in segments)
+
+
+def _same_place(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
+    return len(first) == len(second) and all(looks_like(a, b) for a, b in zip(first, second))
 
 
 def _read_excluded(value: object) -> tuple[tuple[str, ...], ...]:
@@ -149,8 +202,8 @@ def _read_excluded(value: object) -> tuple[tuple[str, ...], ...]:
         raise AccessConfigError("excluded_paths must be a list")
     excluded: list[tuple[str, ...]] = []
     for number, item in enumerate(value, 1):
-        segments = _casefolded(_path_segments(item, f"excluded path {number}"))
-        if segments in excluded:
+        segments = _look_alike(_path_segments(item, f"excluded path {number}"))
+        if any(_same_place(segments, other) for other in excluded):
             raise AccessConfigError(f"excluded path {number} is repeated")
         excluded.append(segments)
     return tuple(excluded)
@@ -160,8 +213,8 @@ def _read_path_rules(
     value: object, departments: tuple[str, ...], excluded: tuple[tuple[str, ...], ...]
 ) -> dict[tuple[str, ...], str]:
     rules: dict[tuple[str, ...], str] = {}
-    # Casefolded path -> (rule number, department, overrides). Rules are compared ignoring
-    # case, so two that differ only in case cannot hide a disagreement.
+    # Look-alike key -> (rule number, department, overrides). Rules are compared by key, so
+    # two that differ only in case or spelling cannot hide a disagreement.
     seen: dict[tuple[str, ...], tuple[int, str, object]] = {}
 
     for number, rule in enumerate(_filled_list(value, "paths"), 1):
@@ -177,14 +230,15 @@ def _read_path_rules(
             )
 
         segments = _path_segments(rule["path"], place)
-        folded = _casefolded(segments)
+        folded = _look_alike(segments)
         department = rule["department"]
         if department not in departments:
             raise AccessConfigError(f"{place} uses a department that is not declared")
-        if folded in seen:
-            raise AccessConfigError(f"{place} repeats path rule {seen[folded][0]}")
+        for other, (earlier, _, _) in seen.items():
+            if _same_place(folded, other):
+                raise AccessConfigError(f"{place} repeats path rule {earlier}")
         for position, prefix in enumerate(excluded, 1):
-            if folded[: len(prefix)] == prefix:
+            if starts_like(folded, prefix):
                 raise AccessConfigError(f"{place} is inside excluded path {position}")
 
         rules[segments] = department
@@ -192,10 +246,9 @@ def _read_path_rules(
 
     # A second pass, because the rule above may come later in the file.
     for folded, (number, department, overrides) in seen.items():
-        above = next(
-            (seen[folded[:size]] for size in range(len(folded) - 1, 0, -1) if folded[:size] in seen),
-            None,
-        )
+        outer = [other for other in seen if len(other) < len(folded) and starts_like(folded, other)]
+        # The longest one is the rule this one would otherwise fall under.
+        above = seen[max(outer, key=len)] if outer else None
         if above is None or above[1] == department:
             if overrides is not None:
                 raise AccessConfigError(f"path rule {number} has an overrides that replaces nothing")

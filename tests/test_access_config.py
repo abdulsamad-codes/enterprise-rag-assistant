@@ -248,7 +248,7 @@ def test_a_name_that_is_easy_to_misread_is_refused(tmp_path, name):
 @pytest.mark.parametrize(
     "path",
     ["", "/extra", "extra/", "extra//x", "../extra", "extra/../x", "./extra", "extra\\x",
-     "C:/extra", "extra.", "extra ", "ex tra", "extra\n", "extra/*", "éxtra"],
+     "C:/extra", "extra.", "extra ", "extra\n", "extra/*"],
 )
 def test_a_path_that_no_document_could_match_is_refused(tmp_path, path):
     # department_for refuses such a document path, so the rule would silently do nothing.
