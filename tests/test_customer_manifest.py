@@ -16,6 +16,7 @@ import pytest
 
 from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.manifest import DEFAULT_SELECTION_TARGETS, build_manifest
+from tests.links import link_file, link_folder
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config" / "access.example.toml"
@@ -398,23 +399,11 @@ def test_a_customer_with_only_pdf_files_is_told_why_nothing_was_selected(tmp_pat
 LINKED = "1 skipped: Linked folder, not opened"
 
 
-def _link(link, target):
-    """Make a folder that is only a link, in the way each system allows without extra rights."""
-    link.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        # Windows refuses symbolic links to ordinary users, but not this kind (a junction).
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
-
-
 def test_a_linked_folder_is_named_and_its_pages_are_not_taken(tmp_path, capsys):
     root = tmp_path / "pages"
     _pages(root, "finance/a.md")
     _pages(tmp_path / "outside", "salaries.md", "deep/bonus.md", "scan.pdf")
-    _link(root / "finance" / "linked", tmp_path / "outside")
+    link_folder(root / "finance" / "linked", tmp_path / "outside")
 
     # A quota of 1 would hide a second eligible page, so the report is checked as well.
     selected = build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
@@ -431,7 +420,7 @@ def test_a_customer_never_gets_a_page_from_outside_the_folder(tmp_path):
     # Without quotas every eligible page is taken, so a followed link would show here.
     _pages(tmp_path / "pages", "guide/a.md")
     _pages(tmp_path / "outside", "salaries.md")
-    _link(tmp_path / "pages" / "guide" / "linked", tmp_path / "outside")
+    link_folder(tmp_path / "pages" / "guide" / "linked", tmp_path / "outside")
 
     result, manifest = _customer_build(tmp_path)
 
@@ -443,7 +432,7 @@ def test_a_customer_never_gets_a_page_from_outside_the_folder(tmp_path):
 def test_a_link_back_to_its_own_folder_does_not_repeat_pages(tmp_path, capsys):
     root = tmp_path / "pages"
     _pages(root, "finance/a.md")
-    _link(root / "finance" / "again", root / "finance")
+    link_folder(root / "finance" / "again", root / "finance")
 
     selected = build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
@@ -451,11 +440,11 @@ def test_a_link_back_to_its_own_folder_does_not_repeat_pages(tmp_path, capsys):
     assert "1 of 2 pages selected, 1 skipped" in capsys.readouterr().err
 
 
-def test_a_linked_folder_with_a_page_name_is_reported_as_a_link(tmp_path, capsys):
+def test_a_linked_folder_with_a_page_name_is_reported_as_alink_folder(tmp_path, capsys):
     root = tmp_path / "pages"
     _pages(root, "finance/a.md")
     _pages(tmp_path / "outside", "salaries.md")
-    _link(root / "finance" / "linked.md", tmp_path / "outside")
+    link_folder(root / "finance" / "linked.md", tmp_path / "outside")
 
     build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
@@ -464,7 +453,7 @@ def test_a_linked_folder_with_a_page_name_is_reported_as_a_link(tmp_path, capsys
 
 def test_a_customer_with_only_a_linked_folder_is_told_why_nothing_was_selected(tmp_path):
     _pages(tmp_path / "outside", "handbook.md")
-    _link(tmp_path / "pages" / "guide", tmp_path / "outside")
+    link_folder(tmp_path / "pages" / "guide", tmp_path / "outside")
     (tmp_path / "manifest.csv").write_text("old", encoding="utf-8")
 
     result, manifest = _customer_build(tmp_path)
@@ -492,11 +481,44 @@ def test_a_folder_that_cannot_be_read_stops_the_build(tmp_path, monkeypatch):
     assert not (tmp_path / "manifest.csv").exists()
 
 
-def test_the_customers_folder_may_itself_be_a_link(tmp_path):
+def test_the_customers_folder_may_itself_be_alink_folder(tmp_path):
     # Whoever runs the command chose this folder, so opening it is what they asked for.
     _pages(tmp_path / "real", "finance/a.md")
-    _link(tmp_path / "pages", tmp_path / "real")
+    link_folder(tmp_path / "pages", tmp_path / "real")
 
     selected = build_manifest(tmp_path / "pages", tmp_path / "manifest.csv", targets=_quotas(finance=1))
 
     assert [page.source_path for page in selected] == ["finance/a.md"]
+
+
+# --- 8. Files that are only links -------------------------------------------------
+
+LINKED_FILE = "1 skipped: Linked file, not opened"
+
+
+def test_a_linked_file_is_named_and_not_taken(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "pages"
+    _pages(root, "finance/b.md")
+    _pages(tmp_path / "outside", "salaries.md")
+    # "a.md" comes first, so with a quota of 1 it would be chosen instead of the real page.
+    link_file(root / "finance" / "a.md", tmp_path / "outside" / "salaries.md", monkeypatch)
+
+    selected = build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert [page.source_path for page in selected] == ["finance/b.md"]
+    report = capsys.readouterr().err
+    assert "1 of 2 pages selected, 1 skipped" in report
+    assert _listed(report, LINKED_FILE) == ["      'finance/a.md'"]
+    # Where the link leads is not the reader's business.
+    assert "salaries" not in report
+
+
+def test_a_linked_file_of_another_kind_is_reported_as_a_link(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "pages"
+    _pages(root, "finance/a.md")
+    _pages(tmp_path / "outside", "scan.pdf")
+    link_file(root / "finance" / "scan.pdf", tmp_path / "outside" / "scan.pdf", monkeypatch)
+
+    build_manifest(root, tmp_path / "manifest.csv", targets=_quotas(finance=1))
+
+    assert _listed(capsys.readouterr().err, LINKED_FILE) == ["      'finance/scan.pdf'"]
