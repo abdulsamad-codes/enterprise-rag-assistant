@@ -25,16 +25,14 @@ from src.api.oidc import (
     SIGN_IN_TIME, OidcClient, OidcSettings, ProviderUnavailable, SignInRefused, ui_address_from_env,
 )
 from src.api.passwords import MAX_PASSWORD_LENGTH
-from src.core.config import allowed_departments
 from src.core.query_log import QueryLogger
-from src.generation.answer import answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
+from src.generation.question_service import QuestionService
 from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
-from src.retrieval.settings import TOP_K
 
 # Characters, about 300 words. Search time grows with the length of the question.
 MAX_QUESTION_LENGTH = 2000
@@ -260,6 +258,8 @@ def create_app(
             return supplied_index() if supplied_chunks is not None else live_index.get()
         except (IndexUnavailable, ValueError):
             raise HTTPException(status_code=503, detail="service unavailable") from None
+
+    questions = QuestionService(get_index, model.get)
 
     def startup_problem() -> str | None:
         """Check everything a question needs, and build the index. Return what is wrong."""
@@ -508,34 +508,29 @@ def create_app(
 
     def answer(question: str, asker: Asker, usage, started: float) -> AskResponse:
         try:
-            index, by_id = get_index()
+            found = questions.search(question, asker.role)
         except HTTPException:
             record_query(asker, question, [], None, "unavailable", started)
             raise
-        # Search scores the full corpus, then masks departments before selecting top-k.
-        matches = index.search(question, allowed_departments(asker.role), k=TOP_K)
-        if not matches:
+        if not found.matches:
             record_query(asker, question, [], None, "not_found", started)
             return AskResponse(answer=NOT_FOUND, citations=[], sources=[], found=False)
-        permitted = [by_id[chunk_id] for chunk_id, _score in matches]
         try:
-            result = answer_question(question, permitted, model.get())
+            reply = questions.answer(found)
         except Exception:
             # Provider errors may contain credentials and must never reach the caller.
-            record_query(asker, question, matches, None, "unavailable", started)
+            record_query(asker, question, found.matches, None, "unavailable", started)
             raise HTTPException(status_code=503, detail="service unavailable") from None
+        result = reply.answer
         # Counted before logging, so a log failure does not make the answer free.
         usage.add(result.prompt_tokens, result.completion_tokens)
-        record_query(asker, question, matches, result, "found" if result.found else "not_found", started)
-        # Read from our own chunks, after the citation check: the model supplies only IDs, so it
-        # cannot name a false title, section or page.
-        cited = [by_id[chunk_id] for chunk_id in result.citations]
+        record_query(asker, question, found.matches, result, "found" if result.found else "not_found", started)
         return AskResponse(
             answer=result.text,
             citations=list(result.citations),
             sources=[
                 Source(id=chunk.chunk_id, title=chunk.title, section=chunk.section, page=chunk.page)
-                for chunk in cited
+                for chunk in reply.sources
             ],
             found=result.found,
         )
