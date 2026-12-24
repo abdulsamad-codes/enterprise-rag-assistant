@@ -123,6 +123,10 @@ def _ingest(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def _count(number: int, noun: str) -> str:
+    return f"{number:,} {noun}{'' if number == 1 else 's'}"
+
+
 def _load(args: argparse.Namespace) -> int:
     try:
         store = ChunkStore(args.db)
@@ -130,11 +134,10 @@ def _load(args: argparse.Namespace) -> int:
         return _database_failure(args.db, error)
 
     try:
-        before = store.document_ids()
-        count = ingest(
+        report = ingest(
             MANIFEST_PATH, DATA_ROOT, store, max_removed_share=args.max_removed_share
         )
-        removed = len(before - store.document_ids())
+        total = store.count()
     except sqlite3.Error as error:
         # SQLite validates lazily, so a damaged file can open and fail on first write.
         return _database_failure(args.db, error)
@@ -162,9 +165,17 @@ def _load(args: argparse.Namespace) -> int:
     finally:
         store.close()
 
-    print(f"ingested {count} chunks into {args.db}")
-    if removed:
-        print(f"removed {removed} documents")
+    checked = report.loaded + report.unchanged + report.empty
+    # Named only when there are some: nobody can find these documents by searching.
+    empty = f", {report.empty:,} without text" if report.empty else ""
+    print(
+        f"{_count(checked, 'document')} checked: {report.loaded:,} loaded, "
+        f"{report.unchanged:,} already up to date{empty}"
+    )
+    if report.removed:
+        print(f"removed {_count(report.removed, 'document')}")
+    # The total, so a run with nothing to do does not look like an empty database.
+    print(f"{args.db} holds {_count(total, 'chunk')}")
     return 0
 
 
@@ -226,7 +237,7 @@ def _ask(args: argparse.Namespace) -> int:
 def _source_line(chunk) -> str:
     """One line that tells a reader where a chunk comes from."""
     # Markdown has sections and a PDF has page numbers, so at most one of them is shown.
-    section = "" if chunk.section is None else f", section {chunk.section}"
+    section = "" if chunk.section in (None, chunk.title) else f", section {chunk.section}"
     page = "" if chunk.page is None else f", page {chunk.page}"
     return f"{chunk.title or '(untitled)'}{section}{page} — {chunk.chunk_id}"
 

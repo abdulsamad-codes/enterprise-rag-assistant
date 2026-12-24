@@ -78,7 +78,7 @@ def test_an_ingested_page_that_becomes_a_link_is_refused(tmp_path, store):
     # Its checksum has not changed, so an early "nothing changed" would let it pass.
     _page(tmp_path / "data" / "general" / "company" / "policy.md", SECRET)
     manifest = _manifest(tmp_path, ("company/policy.md", "general", SECRET))
-    assert ingest(manifest, tmp_path / "data", store) == 1
+    assert ingest(manifest, tmp_path / "data", store).chunks == 1
 
     (tmp_path / "data" / "general" / "company").rename(tmp_path / "outside")
     link_folder(tmp_path / "data" / "general" / "company", tmp_path / "outside")
@@ -108,4 +108,4 @@ def test_the_data_folder_may_itself_be_a_link(tmp_path, store):
     link_folder(tmp_path / "data", tmp_path / "real")
     manifest = _manifest(tmp_path, ("company/policy.md", "general", "Open to all"))
 
-    assert ingest(manifest, tmp_path / "data", store) == 1
+    assert ingest(manifest, tmp_path / "data", store).chunks == 1

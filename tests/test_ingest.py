@@ -48,7 +48,7 @@ def test_ingest_stores_each_page_with_its_department_and_title(tmp_path):
     manifest, data_root = _write_corpus(tmp_path, PAGES)
     store = ChunkStore(":memory:")
 
-    stored = ingest(manifest, data_root, store)
+    stored = ingest(manifest, data_root, store).chunks
 
     engineering = store.get_chunks(frozenset({"engineering"}))
     people = store.get_chunks(frozenset({"people"}))
@@ -63,8 +63,8 @@ def test_ingest_twice_replaces_instead_of_duplicating(tmp_path):
     manifest, data_root = _write_corpus(tmp_path, PAGES)
     store = ChunkStore(":memory:")
 
-    first = ingest(manifest, data_root, store)
-    second = ingest(manifest, data_root, store)
+    first = ingest(manifest, data_root, store).chunks
+    second = ingest(manifest, data_root, store).chunks
 
     # The first run stores two chunks. The unchanged second run stores none.
     assert first == store.count() == 2
@@ -115,7 +115,7 @@ def test_ingest_replaces_chunks_when_page_content_changes(tmp_path):
             encoding="utf-8",
         )
 
-        stored = ingest(manifest, data_root, store)
+        stored = ingest(manifest, data_root, store).chunks
 
         chunks = store.get_chunks(frozenset({"engineering"}))
         assert stored == len(chunks) == 1
@@ -143,7 +143,7 @@ def test_ingest_reprocesses_same_content_when_department_changes(tmp_path, monke
         )
         monkeypatch.setattr("src.ingestion.ingest.department_for", lambda _path: "people")
 
-        stored = ingest(manifest, data_root, store)
+        stored = ingest(manifest, data_root, store).chunks
 
         assert stored == 1
         assert store.get_chunks(frozenset({"finance"})) == []
@@ -160,7 +160,7 @@ def test_ingest_skips_a_page_that_has_no_chunks(tmp_path):
     manifest, data_root = _write_corpus(tmp_path, pages)
     store = ChunkStore(":memory:")
 
-    assert ingest(manifest, data_root, store) == 2
+    assert ingest(manifest, data_root, store).chunks == 2
 
 
 def test_ingest_fails_loudly_when_a_listed_page_is_missing(tmp_path):

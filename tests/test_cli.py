@@ -173,7 +173,9 @@ def test_ingest_command_loads_the_manifest_into_the_database(tmp_path, monkeypat
 
     assert cli.main(["ingest", "--db", db]) == 0
 
-    assert capsys.readouterr().out == f"ingested 1 chunks into {db}\n"
+    assert capsys.readouterr().out == (
+        f"1 document checked: 1 loaded, 0 already up to date\n{db} holds 1 chunk\n"
+    )
     store = ChunkStore(db)
     assert store.count() == 1
     store.close()
