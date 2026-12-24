@@ -143,7 +143,10 @@ def create_app(
     limiter = UsageLimiter(limits if limits is not None else Limits.from_env())
     sign_ins = SignInLimiter()
 
-    app = FastAPI(lifespan=lifespan)
+    # The pages that describe the API are for developers, so they are off unless asked for.
+    # Without the description at /openapi.json, FastAPI adds none of the other pages either.
+    docs = os.environ.get("API_DOCS", "")
+    app = FastAPI(lifespan=lifespan, openapi_url="/openapi.json" if docs == "1" else None)
     app.add_middleware(BodyLimit)
     # Added last, so it runs first and even a refused body gets an ID.
     app.add_middleware(RequestId)
@@ -245,6 +248,8 @@ def create_app(
 
     def startup_problem() -> str | None:
         """Check everything a question needs, and build the index. Return what is wrong."""
+        if docs not in ("", "0", "1"):
+            return "API_DOCS must be 1 or 0"
         try:
             read_sign_in()
             client_factory()

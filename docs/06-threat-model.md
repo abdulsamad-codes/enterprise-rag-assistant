@@ -63,7 +63,7 @@ Test names are files in `tests/`, followed by the test.
 - Someone removed from a company group keeps the old role until their token ends, up to 30 minutes.
 - A second sign-in step for local accounts is not built. With company sign-in, your provider can require one.
 - Encrypted connections (TLS) are not built into the service. It needs a proxy in front that provides them and limits requests per address.
-- The pages `/docs`, `/redoc` and `/openapi.json` describe the service to anyone, without signing in. They show no documents, but the first two load scripts from other companies' servers. Block all three at the proxy.
+- The pages `/docs`, `/redoc` and `/openapi.json`, and the helper page `/docs/oauth2-redirect`, are off: they give the same 404 as any wrong address. `API_DOCS=1` switches them on. Then anyone who can reach the service sees them without signing in. They show no documents, but `/docs` and `/redoc` load scripts from other companies' servers.
 - [More limits of the service](known-limits.md#service), such as blocking a colleague's sign-in on purpose.
 
 ### Questions
@@ -112,8 +112,8 @@ Test names are files in `tests/`, followed by the test.
 - **A hostile page can still put false statements into an answer** for people who may read that page. The citation check proves where an answer points, not that it is true.
 - Whether the real model ignores hidden instructions has not been measured. If it follows one, it still has only pages that the person may read.
 - A page in the wrong folder is shown to the wrong people. The system cannot know that it is misplaced.
-- Hard links cannot be detected. A hard link is a second name for the same file and looks like an ordinary page. One that is placed in an open folder shows a restricted file to everyone who may read that folder.
-- Only Markdown is read. PDF and Office files are not built, so attacks inside them are not covered.
+- Hard links are not detected. A hard link is a second name for the same file and looks like an ordinary page. One that is placed in an open folder shows a restricted file to everyone who may read that folder.
+- Only Markdown is loaded. A PDF reader exists and runs in a separate process with limits on size, pages, time, memory and text, but ingestion does not use it yet. Office files are not supported.
 
 ### File names
 

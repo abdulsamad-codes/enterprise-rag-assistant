@@ -10,7 +10,9 @@ from itertools import islice
 from types import MappingProxyType
 
 from src.core.config import ACCESS_CONFIG, KNOWN_DEPARTMENTS
+from src.ingestion.chunking import count_words
 from src.ingestion.departments import department_for
+from src.ingestion.pdf_reader import LIMITS, PdfError, PdfReaderError, is_pdf, read_pdf
 
 
 _LINK_ONLY_LINE = re.compile(r"^\s*[-*+]?\s*\[[^\]]*\]\([^)]*\)\s*$")
@@ -67,14 +69,30 @@ def real_word_count(text: str) -> int:
         # Keep link text while removing URLs so links do not inflate the count.
         body.append(_INLINE_LINK.sub(r"\1", line))
 
-    return sum(any(character.isalnum() for character in piece) for piece in "\n".join(body).split())
+    return _count_real_words("\n".join(body))
+
+
+def _count_real_words(text: str) -> int:
+    # Signs such as "##" and "|" are not words. A piece between spaces is one word, except in
+    # languages without spaces, where it can be a whole sentence.
+    return sum(
+        count_words(piece)
+        for piece in text.split()
+        if any(character.isalnum() for character in piece)
+    )
+
+
+def page_sha256(source_path: str, data: bytes) -> str:
+    """The checksum of a page. The manifest and ingest both use it, so they always agree."""
+    if not is_pdf(source_path):
+        # Hash LF-normalized bytes so Windows and Linux copies share one fingerprint. A PDF is
+        # not text: there the same bytes are data, and changing them makes another file.
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def file_sha256(path: Path) -> str:
-    data = path.read_bytes()
-    # Hash LF-normalized bytes so Windows and Linux copies share one fingerprint.
-    normalized_data = data.replace(b"\r\n", b"\n")
-    return hashlib.sha256(normalized_data).hexdigest()
+    return page_sha256(path.name, path.read_bytes())
 
 
 def _spread_pages(pages: list[PageCandidate], depth: int = 0) -> Iterator[PageCandidate]:
@@ -182,18 +200,41 @@ def _walk(root: Path) -> Iterator[Path]:
                 yield path
 
 
-def _report(selected: int, skipped: Mapping[str, list[str]]) -> None:
-    """Print to stderr how many pages were left out, and why."""
+def _with_paths(heading: str, paths: Iterable[str], notes: Mapping[str, str] = {}) -> list[str]:
+    """Return the heading and the first few paths under it."""
+    paths = sorted(paths)
+    # ascii() escapes control and text-reversing characters, so a file name cannot
+    # disguise itself or change the terminal.
+    lines = [f"  {heading}"]
+    lines.extend(f"      {ascii(path)}{notes.get(path, '')}" for path in paths[:_PATHS_PER_REASON])
+    if len(paths) > _PATHS_PER_REASON:
+        lines.append(f"      and {len(paths) - _PATHS_PER_REASON} more")
+    return lines
+
+
+def _report(
+    selected: int, skipped: Mapping[str, list[str]], blank_pages: Mapping[str, str] = {}
+) -> None:
+    """Print to stderr how many pages were left out, and why.
+
+    blank_pages says for each selected PDF with pages without text how many there are.
+    """
     left_out = sum(len(paths) for paths in skipped.values())
     lines = [f"{selected} of {selected + left_out} pages selected, {left_out} skipped"]
     for reason, paths in sorted(skipped.items()):
-        lines.append(f"  {len(paths)} skipped: {reason}")
-        # ascii() escapes control and text-reversing characters, so a file name cannot
-        # disguise itself or change the terminal.
-        lines.extend(f"      {ascii(path)}" for path in sorted(paths)[:_PATHS_PER_REASON])
-        if len(paths) > _PATHS_PER_REASON:
-            lines.append(f"      and {len(paths) - _PATHS_PER_REASON} more")
+        lines.extend(_with_paths(f"{len(paths)} skipped: {reason}", paths))
+    if blank_pages:
+        whose = "PDF selected, but some of its" if len(blank_pages) == 1 else "PDFs selected, but some of their"
+        lines.extend(_with_paths(f"{len(blank_pages)} {whose} pages have no text", blank_pages, blank_pages))
     print("\n".join(lines), file=sys.stderr)
+
+
+def _read_pdf_file(path: Path) -> tuple[list[str], str]:
+    """Return the text of each page and the checksum, both from the same bytes."""
+    with path.open("rb") as handle:
+        # One byte over the limit is enough for the reader to refuse a file of any size.
+        data = handle.read(LIMITS.file_bytes + 1)
+    return read_pdf(data), page_sha256(path.name, data)
 
 
 def build_manifest(
@@ -214,7 +255,8 @@ def build_manifest(
 
     candidates: list[PageCandidate] = []
     skipped: dict[str, list[str]] = {}
-    # Look at every file, not only Markdown, so that no file is left out without a word.
+    blank_pages: dict[str, str] = {}
+    # Look at every file, not only the kinds we read, so that no file is left out without a word.
     for path in _walk(source_root):
         source_path = path.relative_to(source_root).as_posix()
         if is_link(path):
@@ -223,10 +265,10 @@ def build_manifest(
             skipped.setdefault(f"Linked {kind}, not opened", []).append(source_path)
             continue
         # Compared in lower case, so "PAGE.MD" is a page on Linux as well as Windows.
-        if not path.name.lower().endswith(".md"):
+        if not is_pdf(path.name) and not path.name.lower().endswith(".md"):
             # Escaped like the paths in the report, because the ending is printed too.
             ending = ascii(path.suffix.lower())[1:-1] or "no ending"
-            skipped.setdefault(f"Not a Markdown file ({ending})", []).append(source_path)
+            skipped.setdefault(f"Not a Markdown or PDF file ({ending})", []).append(source_path)
             continue
         try:
             department = department_for(source_path)
@@ -236,11 +278,28 @@ def build_manifest(
             skipped.setdefault(reason, []).append(source_path)
             continue
 
-        words = real_word_count(path.read_text(encoding="utf-8"))
+        if is_pdf(path.name):
+            try:
+                pages, checksum = _read_pdf_file(path)
+            except PdfReaderError:
+                # Not the file's fault. Skipping would drop every PDF from the manifest, and
+                # ingest would then remove them from the store.
+                raise
+            except PdfError as error:
+                skipped.setdefault(str(error), []).append(source_path)
+                continue
+            # Not real_word_count(): Markdown rules do not apply to the text of a PDF.
+            words = _count_real_words("\n".join(pages))
+            blank = sum(not page.strip() for page in pages)
+            if blank:
+                blank_pages[source_path] = f": {blank} of {len(pages)} pages"
+        else:
+            words = real_word_count(path.read_text(encoding="utf-8"))
+            checksum = file_sha256(path)
         if words < minimum_words:
             skipped.setdefault(f"Fewer than {minimum_words} words", []).append(source_path)
             continue
-        candidates.append(PageCandidate(source_path, department, words, file_sha256(path)))
+        candidates.append(PageCandidate(source_path, department, words, checksum))
 
     if targets is None:
         # Every eligible page: each department's quota is the number of pages it has.
@@ -259,7 +318,8 @@ def build_manifest(
     not_needed = [page.source_path for page in candidates if page.source_path not in chosen]
     if not_needed:
         skipped["Not needed for the department's quota"] = not_needed
-    _report(len(selected), skipped)
+    # Pages without text matter only in a PDF that people can now ask about.
+    _report(len(selected), skipped, {path: blank_pages[path] for path in chosen & blank_pages.keys()})
 
     if not selected:
         # Ingestion refuses an empty manifest, so do not replace a good one with it.

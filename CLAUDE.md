@@ -31,8 +31,9 @@ handbook-source (pinned GitLab Handbook clone, outside the repo)
   -> manifest.build_manifest: department_for(path) + real_word_count >= 150 + select_pages quotas
   -> docs/data-manifest.csv (source_path, department, sha256)     [committed]
   -> pages copied by hand into data/<department>/<source_path>     [git-ignored]
+  -> ingest: refuse links and wrong checksums, remove pages that left the manifest
   -> chunking.chunk_document(source_path, department, text)
-       extract_title -> strip_front_matter -> split_into_sections -> split_long_section
+       extract_title -> strip_front_matter -> split_into_sections -> split_long_section -> merge short pieces
   -> list[Chunk]  (chunk_id = "<source_path>#000", document_id = source_path, title on every chunk)
   -> ChunkStore.replace_document(document_id, chunks)   (SQLite, single source of truth)
 ```
@@ -45,21 +46,22 @@ role -> config.allowed_departments(role)      (raises ValueError for an unknown 
 
 ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
      -> BM25Index.search(question, departments, k)   (score all, mask departments, THEN top-k)
-     -> CLI prints title, chunk_id and a snippet    (no LLM yet)
+     -> permitted chunks -> build_prompt -> model -> check_reply -> answer with chunk IDs
 ```
 
+- In the service, the role comes from the signed token and the index from `LiveIndex`. The CLI takes `--role`, and calls the model only with `--answer`.
 - `config.ROLE_DEPARTMENTS` is the only access table. `KNOWN_DEPARTMENTS` is derived from it, and both `chunk_document` and `ChunkStore` reject any department outside it.
 - `departments.DEPARTMENT_MAPPINGS` (path to department) must agree with `docs/data-sources.md` and with the role table; tests guard this agreement. Change the table, the doc and the tests together.
 - A chunk stores only its department, never a list of allowed roles (design section 5).
-- Planned retrieval (design 3.2): vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> reranker top 5 -> threshold on the reranker score -> LLM returns chunk IDs -> citation check. Built so far: the BM25 part (`src/retrieval/tokenizer.py`, `src/retrieval/bm25.py`).
+- Planned retrieval (design 3.2): vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> reranker top 5 -> threshold on the reranker score -> LLM returns chunk IDs -> citation check. Built so far: BM25 (top 10), the LLM step and the citation check.
 
 ## Claude-specific rules (these override any default Claude Code behaviour)
 
-- **Claude Code writes the code from my instructions; I direct and review.** Explain changes before making them. Test first, and stop after each step with the diff stat, the pytest line and a mutation check (docs changes need no mutation check).
+- **Claude Code writes the code from my instructions; I direct and review.** Explain changes before making them. Test first, and stop after each step with the diff stat, the pytest line and a mutation check (docs changes need no mutation check). A task prompt from me may allow more.
 - **Commits:** ask me before every commit; never push without my say-so. Show `git status` and `git diff --stat` when asking.
 - **Staging:** stage files by name; never `git add .`.
 - **No trailer lines, ever.** No `Co-Authored-By`, no `Generated with Claude Code`, no session links in commit messages or PR descriptions. This overrides Claude Code's default attribution.
-- PowerShell commands only. Run Python through `.\.venv\Scripts\python.exe` (for example `.\.venv\Scripts\python.exe -m pytest -q`).
+- Commands meant for me are PowerShell. You may use Bash for your own work. Run Python through `.\.venv\Scripts\python.exe` (for example `.\.venv\Scripts\python.exe -m pytest -q`).
 - Short, plain answers that explain WHY. A small text flowchart is welcome when explaining a flow.
 - Do not trust any summary of repo state, including the snapshot below. Verify with `git log`, `git status` and `pytest -q`.
 
@@ -71,44 +73,24 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 | `Project Helping Material/chunking-audit.json`          | Output of an earlier chunking audit (keys: `summary`, `first_lines`, `pages`, `chunks`). Reference only.                        |
 | `Project Helping Material/workspace-file-inventory.csv` | Old file inventory (paths say `F:\Industry\...`, an earlier location). Reference only.                                          |
 | `Project Helping Material/pytest-session-*`             | Leftover pytest temp folders; some are access-denied. Ignore.                                                                   |
-| `chunk_store.bak`                                       | Stray backup file. Not part of the repo.                                                                                        |
-| `.playwright-mcp/`                                      | Browser tool logs. Ignore.                                                                                                      |
+| `enterprise-rag-assistant/`                             | Clone of the main session.                                                                                                      |
+| `erag-*/`                                               | Clones of the other sessions. Each session works only in its own clone.                                                         |
+| `review/`                                               | Briefs for the sessions.                                                                                                        |
+| `pdf-samples/`                                          | Real Urdu PDFs and the notes of the PDF trial. Reference only.                                                                  |
 
 ## Repo state
 
-**`AGENTS.md` section 5 is the state of record: which iterations are merged, what `main` is at, and the measured test counts. This file does not repeat those, so the two can never disagree.** What is left to build is in `docs/03-roadmap.md`.
+**`AGENTS.md` section 5 is the state of record: what is merged, what exists in the code, what `main` is at, and the measured test counts. This file does not repeat those, so the two can never disagree.** What is left to build is in `docs/03-roadmap.md`.
 
 Verify both against `git log`, `git status` and `pytest -q` before trusting either.
 
-- Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.2-design`, `v0.3-design`. `docs/02-design.md` is at version 0.5 and `v0.5-design` is roadmap item 4, to be tagged on the commit that merges sections 4.7 and 6. 0.4 was deliberately never tagged: the file changed twice while it carried that number, so the tag would have matched no state of it.
-- Tests, measured. Two things move the counts: whether `data/` is present, and whether the process may create symlinks.
-
-| Environment | passed | skipped | xfailed |
-| --- | --- | --- | --- |
-| Abdul's Windows, `data/` present, symlinks refused | 513 | 1 | 16 |
-| Abdul's Windows, no `data/`, symlinks refused — **also any fresh clone** | 512 | 2 | 16 |
-| CI (Linux and Windows alike), no `data/`, symlinks permitted | 512 | 1 | 17 |
-
-  The `data/` skip is `test_committed_manifest_matches_copied_data_when_present`. The other mover is `test_page_symlink_cannot_read_outside_its_department`: a strict `xfail` that calls `pytest.skip` from inside its body when `symlink_to` raises `OSError`, so it skips where symlinks are refused and xfails where they are not. It is a privilege, not a platform, so CI's two runners agree: measured on `main` at `25629f2`, `ubuntu-latest` and `windows-latest` both reported 512 passed, 1 skipped and 17 xfailed (workflow run `51294544166`). It also means that gap never reaches its assertion on Abdul's machine. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
-
-### What exists in code
-
-- `src/core/config.py`: `ROLE_DEPARTMENTS`, `KNOWN_DEPARTMENTS`, `allowed_departments(role)`.
-- `src/ingestion/departments.py`: `department_for(source_path)`, `DEPARTMENT_MAPPINGS`, `EXCLUDED_PREFIXES`.
-- `src/ingestion/manifest.py`: `real_word_count`, `file_sha256`, `select_pages`, `write_manifest`, `build_manifest`.
-- `src/ingestion/chunking.py`: `strip_front_matter`, `extract_title`, frozen `Chunk(chunk_id, document_id, department, text, title=None)`, `chunk_document`, `split_into_sections`, `split_long_section`.
-- `src/ingestion/ingest.py`: `ingest(manifest_path, data_root, store)` returns the number of chunks stored.
-- `src/core/chunk_store.py`: `ChunkStore(db_path)` with `count()`, `replace_document(document_id, chunks)` (atomic, validates), `get_chunks(departments)` (SQL `WHERE` filter, empty set returns `[]`, unknown department raises), `close()`. One table `chunks(chunk_id, document_id, department, text, title)`.
-- `src/retrieval/tokenizer.py`: `tokenize(text)` lowercases and keeps `[a-z0-9]+` runs.
-- `src/retrieval/bm25.py`: `BM25Index(chunks, k1=1.5, b=0.75)` with `score(query, chunk_id)` and `search(query, departments, k=20)`.
-- `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
-- `src/cli.py`: `python -m src.cli ingest [--db PATH]` and `python -m src.cli ask --role ROLE [--db PATH] [--k 10] [--answer] "question"`. Without `--answer` it lists the permitted chunks; with it, those same chunks go to the model and the answer is printed with one citation line each. A missing key exits 2, a provider failure exits 1, and neither is ever reported as "not found".
-- `src/generation/`: `prompt.py` (build the prompt, owns `REFUSAL`), `citations.py` (validate the reply's chunk IDs, fail closed), `answer.py` (`answer_question`, the `LLMClient` protocol, and `Completion`), `groq_client.py` (`GroqClient`, key from `GROQ_API_KEY` only). `groq_client` imports `Completion` from `answer`; `answer` imports nothing from `groq_client`, so there is no cycle.
+- Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.3-requirements`, `v0.2-design`, `v0.3-design`, `v0.5-design`. 0.4 of the design was deliberately never tagged: the file changed twice while it carried that number, so the tag would have matched no state of it. The requirements are at 0.4, which is not tagged.
+- Two things move the test counts: whether `data/` is present, and whether the process may create symlinks. Without `data/`, `test_committed_manifest_matches_copied_data_when_present` skips. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform, so CI's two runners agree. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 
 - Unbuilt pieces and their effects are listed in `docs/known-limits.md`.
-- `Chunk` has no `section`, `source_path` or `checksum` fields yet (design section 5 data model).
-- `eval/` holds `benchmark_latency.py` only (roadmap item 16's harness). There is no `eval/questions.csv` and nothing runs the acceptance question set, so FR-09 and NFR-02 are unverified; see the traceability matrix in `docs/01-requirements.md` section 8. `requirements.txt` holds pytest, groq and their dependencies.
+- `Chunk` has no `section`, `source_path` or `checksum` fields (design section 5 data model). The source path is its `document_id`, and the checksum is stored per document.
+- The evaluation has not been run with a real model, so NFR-02 is not met; see the traceability matrix in `docs/01-requirements.md` section 8.
 - The model is `openai/gpt-oss-120b` (`DEFAULT_MODEL` in `src/generation/groq_client.py`), not the Llama 3.3 70B originally planned, which Groq does not serve to this key. Confirmed working end to end on 19 Dec 2026. No test can catch a wrong model id, since the suite makes no network calls, so after changing it run one real `ask --answer` query.
 - `.github/workflows/secrets.yml`: Gitleaks scans every pull request and every branch push, and fails the build on a detection (NFR-07). It scans git history, not the working tree, so gitignored paths are never examined. A real leak is remedied by **rotating the key**, never by rewriting history.

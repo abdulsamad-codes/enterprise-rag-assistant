@@ -41,10 +41,14 @@ Search finds pages in any language. This says nothing about how well the model a
 
 ## Generation
 
-Neither is recorded by a test. Both were measured against `build_prompt` while completing the traceability matrix, not reasoned about.
+Text from a page or a question can no longer break out of its place in the prompt; `tests/test_prompt_structure.py` proves it. These limits remain.
 
-- The closing document marker is stripped from chunk text and title by a single-pass exact-case `str.replace`, so a nested tag survives it. A chunk containing `</doc</documents>uments>` yields a prompt with two real `</documents>` markers, letting a page end the documents block early. Access control is unaffected: it is enforced before retrieval, so an escaped block can only reach chunks the role was already permitted.
-- A differently-cased closing tag, `</DOCUMENTS>`, is passed through untouched. It is not a literal duplicate of the marker, so it does not end the block for a case-sensitive reader, but a model may still read it as one.
+- The model can still follow an instruction written inside a page. This cannot open a page the user may not read, because access is decided before the model is called, but it can make the answer wrong.
+- The citation check proves that a cited chunk was given to the model, not that the chunk supports the answer.
+- There is no minimum search score. A weak match is still sent to the model, which then has to say that the documents do not answer the question.
+- A refusal is recognised only when it is the exact phrase the prompt asks for. A model that refuses in other words, or in another language, and still cites a page is shown as an answer.
+- The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
+- A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer.
 
 ## Markdown
 
