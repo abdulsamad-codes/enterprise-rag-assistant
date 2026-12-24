@@ -146,6 +146,21 @@ class RunStopped(Exception):
     """The run cannot continue. The message is ours and safe to print."""
 
 
+def own_words(error: Exception) -> str:
+    """Describe an error without the text of Python, SQLite or the system.
+
+    Their messages can quote a path or the contents of a file.
+    """
+    # Our code raises ValueError itself. Python's own readers raise a subclass of it.
+    if isinstance(error, RunStopped) or type(error) is ValueError:
+        return str(error)
+    if isinstance(error, sqlite3.Error):
+        return "the database cannot be used"
+    if isinstance(error, OSError):
+        return "a file or folder cannot be read or written"
+    return "a file does not hold the text it should"
+
+
 # --- asking -------------------------------------------------------------------------------
 
 
@@ -922,11 +937,18 @@ def _live_client(model: str) -> GroqClient:
 
 def _build_database(database: Path, data_root: Path) -> None:
     database.parent.mkdir(parents=True, exist_ok=True)
-    store = ChunkStore(str(database))
     try:
-        ingest(MANIFEST_PATH, data_root, store)
-    finally:
-        store.close()
+        store = ChunkStore(str(database))
+        try:
+            ingest(MANIFEST_PATH, data_root, store)
+        finally:
+            store.close()
+    except sqlite3.Error:
+        raise RunStopped(f"{database} cannot be used as a database") from None
+    except OSError:
+        raise RunStopped(
+            f"{MANIFEST_PATH}, or a page it lists in {data_root}, cannot be read"
+        ) from None
 
 
 def _write_json(path: Path, value: dict) -> None:
@@ -993,7 +1015,10 @@ def _print_with_model(results: dict) -> None:
 
 
 def _evaluate(args, client_factory, sleep) -> int:
-    questions = load_questions(args.questions)
+    try:
+        questions = load_questions(args.questions)
+    except (OSError, UnicodeDecodeError, csv.Error):
+        raise RunStopped(f"{args.questions} cannot be read") from None
     hostile = load_hostile(HOSTILE_PATH)
     if args.data_root:
         _build_database(args.db, args.data_root)
@@ -1092,7 +1117,7 @@ def main(
     try:
         return _evaluate(args, client_factory, sleep)
     except (RunStopped, ValueError, OSError, sqlite3.Error) as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {own_words(error)}", file=sys.stderr)
         return 2
 
 
