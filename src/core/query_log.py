@@ -16,6 +16,8 @@ from queue import Empty, Full, Queue
 from threading import Lock, Thread
 from datetime import datetime, timezone
 
+from src.ingestion.departments import department_for
+
 
 # Enough to look back over the longest possible last line.
 _TAIL_BYTES = 1_000_000
@@ -23,6 +25,8 @@ _TAIL_BYTES = 1_000_000
 # The model writes the citations that get removed. Only text shaped like a chunk ID is
 # stored, because anything else could be part of a document, a question or an answer.
 _CHUNK_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}#[0-9]{3,6}")
+# A name may also hold spaces and other letters, and then a sentence can have this shape.
+_PAGE_CHUNK_ID = re.compile(r"([^#]{1,200}\.md)#[0-9]{3,6}", re.IGNORECASE)
 _MAX_REMOVED = 20
 
 
@@ -59,6 +63,21 @@ def verify_log(paths: list[Path]) -> tuple[int, str | None]:
             previous = _hash(line)
             count += 1
     return count, None
+
+
+def _may_be_logged(citation: str) -> bool:
+    """Tell whether a removed citation is a chunk ID and not other text from the model."""
+    if _CHUNK_ID.fullmatch(citation):
+        return True
+    page = _PAGE_CHUNK_ID.fullmatch(citation)
+    if page is None:
+        return False
+    try:
+        # Only a path that one of our rules covers, so most sentences are left out.
+        department_for(page[1])
+    except ValueError:
+        return False
+    return True
 
 
 class _QueryFileHandler(TimedRotatingFileHandler):
@@ -152,7 +171,7 @@ class QueryLogger:
         removed: tuple[str, ...] = (),
     ) -> None:
         """Record one question."""
-        shown = [item for item in removed if _CHUNK_ID.fullmatch(item)][:_MAX_REMOVED]
+        shown = [item for item in removed if _may_be_logged(item)][:_MAX_REMOVED]
         event = {
             "event": "question",
             "request_id": request_id,
