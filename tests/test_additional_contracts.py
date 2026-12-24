@@ -111,10 +111,10 @@ def test_chunk_document_repeats_ids_and_content_for_same_input():
         ("!!!", []),
         ("under_score", ["under", "score"]),
         ("can't", ["can", "t"]),
-        ("café", ["caf"]),
+        ("café", ["cafe"]),
     ],
 )
-def test_tokenize_treats_non_ascii_and_punctuation_as_separators(text, expected):
+def test_tokenize_treats_punctuation_as_separators_and_ignores_accents(text, expected):
     assert tokenize(text) == expected
 
 

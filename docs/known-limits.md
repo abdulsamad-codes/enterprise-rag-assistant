@@ -15,11 +15,12 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 
 ## Chunking
 
-- **Run `ingest` once after updating to chunking version 2.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks.
+- **Run `ingest` once after updating to chunking version 3.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks.
 - Chunks are numbered within their page, so chunking a page again can move the numbers. A chunk ID in an older log may then point to different text.
 - A chunk can exceed the 300-word limit, but never 1,000 words. A code block or a single line of up to 1,000 words stays whole, and a piece under 20 words joins its neighbour even when that passes 300 words.
 - A code block over 1,000 words is cut between lines into pieces of up to 300 words, so a later piece may not show that it is code. A single line over 1,000 words is cut between words.
-- The limits count words separated by spaces. Text without spaces, such as a long encoded string or a page in Chinese, counts as very few words and can form a very large chunk.
+- In scripts without spaces between words, such as Chinese, Japanese and Thai, every two letters count as one word, and so do Korean ones. This is an estimate: a real word can be shorter or longer.
+- A long string without spaces in any other script, such as encoded data, counts as one word and can form a very large chunk.
 - A long table is cut between rows, and only the first piece keeps the header row. A later piece may not say what its columns mean.
 
 ## Search
@@ -29,6 +30,16 @@ Search compares words by a shortened form, so "policies" finds "policy". The rul
 - Some unrelated words share a form, so a question about one also finds the other. Found in the handbook pages: new/news, past/paste, main/Maine, state/stats, unit/united, plan/plane, human/humane, moral/morale, rational/rationale, suit/suite, strip/stripe, them/theme, globe/glob and income/incoming. Some French words are joined too, such as intern/interne and fair/faire.
 - Some related words do not match each other: "use", "using" and "used" are three different words to search, as are "control" and "controlled", and "box" and "boxes".
 - A page title is searched together with every chunk of its page, but other front matter fields, such as `description:`, are not searchable.
+
+Search finds pages in any language. This says nothing about how well the model answers in that language. It leaves these limits.
+
+- Accents are ignored, so words that differ only by an accent find each other, such as French "côte" (coast) and "cote" (rating). A German "ü" matches "u", but not "ue".
+- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search.
+- A word written with U+200C, as in Persian and Urdu, matches its joined spelling, but not the same word typed with a space.
+- Chinese, Japanese, Korean, Thai, Lao, Burmese and Khmer text is searched by pairs of neighbouring letters, not by real words. A pair can cross two words, so an unrelated page can match weakly.
+- Very long questions in these scripts are slow when many people ask at once. With 40,000 chunks of generated Chinese text on a development laptop, ten users each sending 2,000 characters at the same time had a p95 of 2.3 to 2.5 seconds, over the 1-second target of NFR-13. One such user took at most 0.24 seconds, and ten users asking ordinary questions took 0.47 to 0.57 seconds. No real Chinese pages were measured.
+- A question of one letter in those scripts finds that letter only where it stands alone, not inside longer text.
+- Simplified and traditional Chinese characters do not match each other.
 
 ## Generation
 
