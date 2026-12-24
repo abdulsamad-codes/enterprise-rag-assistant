@@ -91,7 +91,7 @@ Verify both against `git log`, `git status` and `pytest -q` before trusting eith
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 
 - Unbuilt pieces and their effects are listed in `docs/known-limits.md`.
-- `Chunk` has no `section`, `source_path` or `checksum` fields (design section 5 data model). The source path is its `document_id`, and the checksum is stored per document.
+- `Chunk` has no `source_path` or `checksum` fields (design section 5 data model). The source path is its `document_id`, and the checksum is stored per document.
 - The evaluation has not been run with a real model, so NFR-02 is not met; see the traceability matrix in `docs/01-requirements.md` section 8.
 - The model is `openai/gpt-oss-120b` (`DEFAULT_MODEL` in `src/generation/groq_client.py`), not the Llama 3.3 70B originally planned, which Groq does not serve to this key. Confirmed working end to end on 19 Dec 2026. No test can catch a wrong model id, since the suite makes no network calls, so after changing it run one real `ask --answer` query.
 - `.github/workflows/secrets.yml`: Gitleaks scans every pull request and every branch push, and fails the build on a detection (NFR-07). It scans git history, not the working tree, so gitignored paths are never examined. A real leak is remedied by **rotating the key**, never by rewriting history.

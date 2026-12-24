@@ -93,10 +93,10 @@ Nothing is left out without a word. Ingestion stops, as it does today for a miss
 
 ```
 "citations": ["hr/leave.pdf#012"],
-"sources": [{"id": "hr/leave.pdf#012", "title": "leave", "page": 4}]
+"sources": [{"id": "hr/leave.pdf#012", "title": "leave", "section": null, "page": 4}]
 ```
 
-- `sources` is built from our own chunks after the citation check. The model never supplies a title or a page number.
+- `sources` is built from our own chunks after the citation check. The model never supplies a title or a page number. `section` is for Markdown and is empty for a PDF.
 - The query log accepts `.pdf` chunk IDs as well as `.md`.
 
 ## 7. Access and confidentiality

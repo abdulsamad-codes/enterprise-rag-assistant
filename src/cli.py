@@ -225,9 +225,10 @@ def _ask(args: argparse.Namespace) -> int:
 
 def _source_line(chunk) -> str:
     """One line that tells a reader where a chunk comes from."""
-    # Only a PDF has page numbers.
+    # Markdown has sections and a PDF has page numbers, so at most one of them is shown.
+    section = "" if chunk.section is None else f", section {chunk.section}"
     page = "" if chunk.page is None else f", page {chunk.page}"
-    return f"{chunk.title or '(untitled)'}{page} — {chunk.chunk_id}"
+    return f"{chunk.title or '(untitled)'}{section}{page} — {chunk.chunk_id}"
 
 
 def _print_answer(args: argparse.Namespace, permitted: list) -> int:

@@ -8,13 +8,15 @@ from src.retrieval.tokenizer import MARKS, UNSPACED
 # Recognize heading markers once for reuse across every line and document.
 _HEADING = re.compile(r"#{1,6} ")
 _MIN_CHUNK_WORDS = 20
+# The name is repeated with every source of an answer, so a huge heading is cut.
+_MAX_SECTION_NAME = 200
 # A code block or a single line may pass the normal limit, but no chunk passes this one: ten
 # chunks go to the model with every question.
 _HARD_LIMIT_WORDS = 1000
 
 # Stored with every page's checksum, so a new value makes the next ingestion chunk every
 # page again. Change it whenever the same page would give different chunks.
-CHUNKING_VERSION = "3"
+CHUNKING_VERSION = "4"
 
 # A hyphen between a letter and the end of a line, and the first letter of the next line. The
 # two special hyphens are U+00AD, which marks where a word may be cut, and U+2010.
@@ -92,6 +94,8 @@ class Chunk:
     title: str | None = None
     # Position in the file, starting at 1. Only a PDF has pages.
     page: int | None = None
+    # The heading the text stands under. Only Markdown has headings we can trust.
+    section: str | None = None
 
 
 def chunk_document(
@@ -109,13 +113,17 @@ def chunk_document(
     # Split at headings first, then pack each section without mixing separate topics.
     pieces = []
     for section in split_into_sections(text):
-        pieces.extend(split_long_section(section, max_words))
+        # Only the first piece of a long section holds the heading, so every piece keeps the name.
+        name = _section_name(section)
+        pieces.extend((piece, name) for piece in split_long_section(section, max_words))
 
     # Blank lines (for example after front matter) form whitespace-only pieces with nothing
     # to search; drop them before numbering so chunk IDs stay consecutive from #000.
-    pieces = [piece for piece in pieces if piece.strip()]
+    pieces = [(piece, name) for piece, name in pieces if piece.strip()]
 
-    pieces = _merge_short(pieces, "\n\n")
+    # Merging keeps the order, so the names can be handed out again piece by piece.
+    names = iter([name for _piece, name in pieces])
+    groups = _merge_short([piece for piece, _name in pieces], "\n\n")
 
     # Source-based IDs are repeatable for unchanged input and distinguish pages without randomness.
     return [
@@ -124,11 +132,12 @@ def chunk_document(
             document_id=source_path,
             # Preserve the supplied manifest department for later access filtering.
             department=department,
-            text=piece,
+            text="\n\n".join(group),
             # Copy the page title to every chunk so citations retain page identity.
             title=title,
+            section=_main_section([(piece, next(names)) for piece in group]),
         )
-        for index, piece in enumerate(pieces)
+        for index, group in enumerate(groups)
     ]
 
 
@@ -157,7 +166,7 @@ def chunk_pdf(
             lines.extend(_cut_long_line(line, max_words))
         # PDF text rarely has empty lines between paragraphs, so it is packed line by line.
         pieces = [piece for piece in _pack(lines, "\n", max_words) if piece.strip()]
-        numbered.extend((page, piece) for piece in _merge_short(pieces, "\n"))
+        numbered.extend((page, "\n".join(group)) for group in _merge_short(pieces, "\n"))
 
     return [
         Chunk(
@@ -189,20 +198,49 @@ def _join_cut_words(text: str, compounds: set[tuple[str, str]]) -> str:
     return _CUT_WORD.sub(join, text)
 
 
-def _merge_short(pieces: list[str], separator: str) -> list[str]:
-    # Fold short pieces into the following piece in document order.
-    merged = []
-    for piece in pieces:
-        if merged and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(merged[-1], piece):
-            merged[-1] += separator + piece
-        else:
-            merged.append(piece)
+def _section_name(section: str) -> str | None:
+    """The heading of a section as a reader sees it, or None for text above the first heading."""
+    heading = section.split("\n", 1)[0]
+    if not _HEADING.match(heading):
+        return None
+    # Cut before the patterns run, so a huge line cannot make them slow.
+    name = heading.lstrip("#")[: 5 * _MAX_SECTION_NAME]
+    name = re.sub(r"<[^<>]*>", "", name)  # HTML, such as an icon.
+    name = re.sub(r"\{#[^{}]*\}\s*$", "", name)  # The name of a link target: {#leave}
+    name = re.sub(r"\[([^\[\]]*)\]\([^()]*\)", r"\1", name)  # A link keeps only its text.
+    name = re.sub(r"\s#+\s*$", "", name)  # Closing marks: "## Leave ##"
+    # Underscores stay, because in a heading they are usually part of a name.
+    name = " ".join(name.replace("**", "").replace("`", "").split())
+    return name[:_MAX_SECTION_NAME] or None
 
-    # A final short piece has no successor, so keep it with its predecessor.
-    if len(merged) > 1 and count_words(merged[-1]) < _MIN_CHUNK_WORDS and _fits(*merged[-2:]):
-        last = merged.pop()
-        merged[-1] += separator + last
-    return merged
+
+def _main_section(parts: list[tuple[str, str | None]]) -> str | None:
+    # A chunk can hold several short sections. The first name would often be a heading with
+    # nothing under it, so the one with most of the words is used; the earlier one wins a tie.
+    words = {}
+    for piece, name in parts:
+        words[name] = words.get(name, 0) + count_words(piece)
+    return max(words, key=words.get)
+
+
+def _merge_short(pieces: list[str], separator: str) -> list[list[str]]:
+    """Group pieces so that none is too short alone. The caller joins each group."""
+    def text(group: list[str]) -> str:
+        return separator.join(group)
+
+    # Fold short pieces into the following piece in document order.
+    groups = []
+    for piece in pieces:
+        if groups and count_words(text(groups[-1])) < _MIN_CHUNK_WORDS and _fits(text(groups[-1]), piece):
+            groups[-1].append(piece)
+        else:
+            groups.append([piece])
+
+    # A final short group has no successor, so keep it with its predecessor.
+    if len(groups) > 1 and count_words(text(groups[-1])) < _MIN_CHUNK_WORDS and _fits(*map(text, groups[-2:])):
+        last = groups.pop()
+        groups[-1].extend(last)
+    return groups
 
 
 def count_words(text: str) -> int:
