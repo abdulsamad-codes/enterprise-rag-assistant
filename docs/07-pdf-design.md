@@ -26,7 +26,7 @@ Facts checked on 24 December 2026 on PyPI and in the OSV vulnerability database.
 
 **What it costs.** OSV lists 68 pypdf advisories since January 2025, and pypdf made 14 releases between 17 October and 19 December 2026. Our daily check will fail whenever a new one affects our version, so expect to update pypdf often.
 
-**Not known yet:** how well pypdf reads real policies, above all Urdu and Arabic, which run right to left. Step 1 in section 8 measures this before we depend on it.
+**Right-to-left text decided it.** In our trial (section 10) pypdf kept Urdu and Arabic words in reading order. pypdfium2 returned most of them backwards, so search would not find them.
 
 ## 3. Reading a hostile or damaged file
 
@@ -42,11 +42,11 @@ ingest checks the JSON -> chunks
 | --- | --- | --- |
 | File size | 50 MB | Very large files |
 | Pages | 2,000 | Endless page lists |
-| Time | 60 seconds, then the process is ended | Endless loops |
+| Time | 5 minutes, then the process is ended | Endless loops |
 | Memory | 1 GB | Small files that unpack to gigabytes |
 | Text returned | 5 million characters | Floods of text |
 
-- The values are guesses until step 1. They will be constants in one file.
+- In the trial, a normal 492-page document took 50 seconds and 67 MB, so a limit of 60 seconds would refuse real files. The limits will be constants in one file.
 - The reader receives the bytes that were checked, not a path, so the file cannot be swapped in between.
 - The reader's environment holds no model key and no signing secret.
 - It reads page text only. Scripts, attachments, forms and links in the PDF are never opened.
@@ -60,9 +60,12 @@ This contains crashes and hangs. It is **not** a full sandbox: the reader runs a
 | --- | --- | --- |
 | Has text | Selected | Stored |
 | Only pictures (scanned) | Skipped: "PDF without text, probably scanned" | Stops with an error |
+| Text comes out damaged | Skipped: "PDF text is damaged" | Stops with an error |
 | Some pages without text | Selected; the report says how many pages have none | Stored |
 | Needs a password | Skipped: "PDF needs a password" | Stops with an error |
 | Damaged, or over a limit | Skipped, with the reason | Stops with an error |
+
+**Damaged text.** Some PDFs do not say which letters their shapes stand for, and then letters go missing. In one real Arabic file, 41% of the words came out as single letters; in the other files it was at most 10%. We treat a PDF as damaged when more than 25% of its words are single letters, or more than 5% of its characters are the sign for an unreadable one (�). This catches bad files only. Two real Urdu laws had about one broken word in five in the sentences we checked, and they stayed at 15%, so they would be accepted.
 
 Nothing is left out without a word. Ingestion stops, as it does today for a missing page, because a listed page that cannot be read means that something changed after the manifest was built.
 
@@ -72,6 +75,7 @@ Nothing is left out without a word. Ingestion stops, as it does today for a miss
 - **The page number is the position in the file**, starting at 1, as PDF viewers count. The number printed on the page can differ.
 - **Markdown rules do not apply.** In PDF text, `#`, `---` and three backticks are ordinary characters. Otherwise a PDF that begins with `---` could lose its first lines or set its own title.
 - **The title is the file name without `.pdf`.** Titles stored inside PDFs are often left over from another file.
+- **Words cut at the end of a line are joined.** pypdf returns "treat-" and "ment" on two lines, and search would miss "treatment". A few compound words lose their hyphen.
 - **Repeated headers and footers stay** in the first version.
 - **Chunk IDs keep their form:** `hr/leave.pdf#012`, numbered through the whole file.
 
@@ -97,16 +101,18 @@ Nothing is left out without a word. Ingestion stops, as it does today for a miss
 
 The path decides the department, exactly as for Markdown. Links, look-alike names and excluded folders are handled before a PDF is opened.
 
-Customers must be told two things:
+Customers must be told three things:
 
 - **A black box is not a redaction.** Text covered by a drawn box is usually still in the file, so search will find it. Remove the text before adding the file.
 - **A PDF can hold text that nobody sees**, such as white on white. It can carry instructions for the model. The defence is the one we already have: text is only data, the model only receives pages the person may read, and citations are checked.
+
+- **Text outside the visible page is read too**, such as printer's notes. pypdf returned some in the trial.
 
 ## 8. Order of work
 
 Each step starts with failing tests and stops for review.
 
-1. **Trial, no project change.** In a temporary environment, read about ten public PDFs with pypdf and pypdfium2: policies, two columns, tables, Urdu, Arabic, a scan. Compare the text, time and memory, then set the limits. If pypdf reads them badly, come back to section 2.
+1. Done: the trial in section 10.
 2. Add pypdf with hashes and build the reader process with its limits.
 3. Chunks with page numbers, and the database column.
 4. Manifest and ingestion.
@@ -119,3 +125,41 @@ Each step starts with failing tests and stops for review.
 3. A scanned PDF is reported and skipped. OCR is separate, later work.
 4. A listed PDF that cannot be read stops ingestion.
 5. `sources` is added next to `citations`, which does not change.
+
+## 10. Trial results, 24 December 2026
+
+pypdf 7.4.2 and pypdfium2 5.16.0 on Windows, each file in its own process, several at a time, so the times are rough. Nothing was installed in the project.
+
+| File | Pages | pypdf | pypdfium2 |
+| --- | --- | --- | --- |
+| University leave procedure (Surrey) | 14 | 1 s | under 1 s, same words |
+| French law (GDPR) | 88 | 7 s | 2 s |
+| Tax guide with tables (IRS) | 60 | 5 s | 1 s |
+| Security standard (NIST 800-53) | 492 | 50 s | 4 s |
+| Two-column paper | 12 | 1 s | 2 s |
+| Needs a password | | Refused | Refused |
+
+Five short texts that we wrote ourselves and printed to PDF with Edge, so every word is known. Urdu and Arabic were compared after folding look-alike letters, as search will do.
+
+| Language | pypdf | pypdfium2 |
+| --- | --- | --- |
+| Urdu | 53 of 53 words | 17 of 53 |
+| Arabic | 34 of 35 | 9 of 35 |
+| French, Chinese | All | All |
+| Thai | Some tone marks lost | Letters repeated |
+
+Four real Arabic documents: two read well with pypdf, one lost a few letters, one was unusable. pypdfium2 was no better on any of them.
+
+Seven real Urdu documents from Pakistani public bodies. The sentence was read by eye from the page, then compared with the extracted words.
+
+| Document | Pages | pypdf | pypdfium2 | What the design does |
+| --- | --- | --- | --- | --- |
+| State Bank, financial stability | 12 | 34 of 34 words | 2 of 34 | Accepts |
+| Course table, Urdu and English | 7 | 3 of 3 | 3 of 3 | Accepts |
+| Federal Excise Act | 93 | 14 of 18 | 1 of 18 | Accepts, with some broken words |
+| Customs Act | 342 | 13 of 17 | 2 of 17 | Accepts, with some broken words |
+| State Bank, monetary policy | 28 | 2 of 25 | 2 of 25 | Skips: damaged |
+| Assembly proceedings, old Urdu font | 68 | Refused by pypdf's own limit | 4 of 28 | Skips, with the reason |
+| Press release, scanned | 2 | No text | No text | Skips: scanned |
+
+**What this means for customers.** The two Urdu laws made with Word are usable, with some broken words. Damaged files, files with old Urdu fonts and scans need OCR, which is separate, later work. One sentence per file is a small sample, so test a customer's own files before promising anything about them.
