@@ -153,6 +153,17 @@ class ChunkStore:
         )
         return {row[0] for row in rows}
 
+    def stored_labels(self) -> dict[str, set[str]]:
+        """Return the departments on the chunks of each document. A document without chunks has none."""
+        labels = {row[0]: set() for row in self._connection.execute(
+            "SELECT document_id FROM documents"
+        )}
+        for document_id, department in self._connection.execute(
+            "SELECT DISTINCT document_id, department FROM chunks"
+        ):
+            labels.setdefault(document_id, set()).add(department)
+        return labels
+
     def get_document_state(self, document_id: str) -> tuple[str, str] | None:
         # Missing metadata means the document must be processed again.
         row = self._connection.execute(

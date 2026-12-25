@@ -75,7 +75,7 @@ Ingestion may run while the API is serving (FR-15). The API checks the database 
 
 The service starts only when it is ready. Before it accepts traffic it checks the sign-in settings and the model key, and builds the index once. If a setting is wrong, or the database is missing, damaged or empty, it stops and names the setting, never its value.
 
-Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. To change the path rules, follow the order in [Data Sources](data-sources.md#change-the-access-rules-later): stop the service, change the file, rebuild the manifest, ingest, start.
+Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. The `ask` command hides it too. `ingest` first deletes every stored page whose label differs from the manifest, so its old readers lose it even if the run then fails. To change the path rules, follow the order in [Data Sources](data-sources.md#change-the-access-rules-later): stop the service, change the file, rebuild the manifest, ingest, start.
 
 Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settings.py`).
 
