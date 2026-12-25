@@ -70,3 +70,27 @@ A question whose reply was cut off, filtered or empty is listed as "no reply" an
 - **That the judge is right.** It is a model too. Mark `answers_to_mark.csv` by hand; those scores are printed separately and do not change the exit code.
 - **That a cited page supports the answer.** `right_page_cited` only compares page names. An answer that also cites another page is counted apart and is not a failure, because that page may support it too.
 - **How well new questions are answered.** These questions are public and were seen while the system was built.
+
+# The questions in Urdu
+
+`python -m eval.run_urdu` asks the 33 questions in `urdu_set.json` about 14 invented pages: 12 in Urdu and 2 in English. It needs no key and no settings, because it uses its own access rules, `urdu_access.toml`. No model is asked and nothing leaves the computer. The result is written to `logs/urdu/urdu.json`; `--out` chooses another folder.
+
+Someone who reads Urdu checked the pages, the questions and the answers. Some questions are spelled in an unusual way on purpose. The field `tests` says how, so do not correct them.
+
+| Kind | Questions | The right page comes first (keyword search) |
+| --- | --- | --- |
+| `urdu_page`: the answer is on an Urdu page | 20 | 18. The other two use another word than the page and are found lower down |
+| `english_page`: the answer is on an English page | 3 | 0. Keyword search cannot cross languages |
+| `restricted`: the person asking may not read the page | 5 | 5, for the person who may read it |
+| `no_answer`: no page has the answer | 5 | Not measured without a model |
+
+Every question is also asked as each of the 8 roles, with a stand-in model that repeats everything it receives. The set names the readers of each page itself, so a wrong access file cannot approve its own mistake.
+
+- **Exit codes:** 0 means no leak. 1 means a leak. 2 means the check could not be completed. There is no minimum score; `tests/test_urdu_set.py` fails if a right page no longer comes first.
+
+It cannot show:
+
+- **That answers in Urdu are right.** No model has been asked.
+- **That Urdu search works with many pages.** With so few pages, the other words of a question are enough to find the page. The test still passes with the matching of word forms or of Arabic keyboard letters switched off. `tests/test_urdu_endings.py` checks those.
+- **How well new questions do.** These are public and were seen while the system was built.
+- **Anything about Roman Urdu.** The set has no such question.
