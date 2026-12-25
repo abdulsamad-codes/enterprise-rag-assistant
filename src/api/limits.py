@@ -19,6 +19,8 @@ from fastapi import Request
 
 # FR-19 fixes this at 64 KB. A question and its JSON wrapping need far less.
 MAX_BODY_BYTES = 64 * 1024
+# How long a body may take to arrive, unless LIMIT_REQUEST_BODY_SECONDS says otherwise.
+BODY_SECONDS = 10
 
 # Charged when the provider does not say how many tokens it used. Counting nothing would
 # let a provider that stops reporting switch the daily limits off.
@@ -59,35 +61,43 @@ class RequestId:
 
 
 class BodyLimit:
-    """Refuse a request body over the limit before the rest of the service sees any of it.
+    """Refuse a request body that is too large or too slow before the service sees any of it.
 
     The body is collected here first. It is small by definition, and waiting for a slow
     sender here holds no worker thread.
     """
 
-    def __init__(self, app) -> None:
+    def __init__(self, app, seconds: int = BODY_SECONDS) -> None:
         self._app = app
+        self._seconds = seconds
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
 
+        # One time for the whole body, so a byte now and then does not buy more of it.
+        end = asyncio.get_running_loop().time() + self._seconds
         declared = dict(scope["headers"]).get(b"content-length", b"")
         if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-            await self._refuse(send)
+            await self._refuse(send, 413, "request too large")
             return
 
         # Count what arrives as well: the size can be missing or wrong.
         body = bytearray()
         more = True
         while more:
-            message = await receive()
+            try:
+                async with asyncio.timeout_at(end):
+                    message = await receive()
+            except TimeoutError:
+                await self._refuse(send, 408, "request took too long")
+                return
             if message["type"] == "http.disconnect":
                 return
             body += message.get("body", b"")
             if len(body) > MAX_BODY_BYTES:
-                await self._refuse(send)
+                await self._refuse(send, 413, "request too large")
                 return
             more = message.get("more_body", False)
 
@@ -103,11 +113,11 @@ class BodyLimit:
         await self._app(scope, replay, send)
 
     @staticmethod
-    async def _refuse(send) -> None:
-        content = b'{"detail":"request too large"}'
+    async def _refuse(send, status: int, detail: str) -> None:
+        content = b'{"detail":"%s"}' % detail.encode()
         await send({
             "type": "http.response.start",
-            "status": 413,
+            "status": status,
             "headers": [
                 (b"content-type", b"application/json"),
                 (b"content-length", str(len(content)).encode()),
@@ -131,6 +141,8 @@ class Limits:
     # time also bounds how long people who wait can hold up a shutdown.
     sign_ins_waiting: int = 500
     sign_in_wait_seconds: int = 10
+    # Only until the body has arrived. Answering it does not count.
+    request_body_seconds: int = BODY_SECONDS
 
     @classmethod
     def from_env(cls) -> "Limits":
@@ -143,6 +155,7 @@ class Limits:
             "tokens_per_day": "LIMIT_TOKENS_PER_DAY",
             "sign_ins_waiting": "LIMIT_SIGN_INS_WAITING",
             "sign_in_wait_seconds": "LIMIT_SIGN_IN_WAIT_SECONDS",
+            "request_body_seconds": "LIMIT_REQUEST_BODY_SECONDS",
         }
         values = {}
         for field, name in settings.items():
