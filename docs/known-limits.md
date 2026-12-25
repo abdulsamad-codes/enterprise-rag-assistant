@@ -79,7 +79,9 @@ These are not recorded by any test. They were found by review, so there is no ru
 - The query log can store a sentence that is shaped like one of our pages. A removed citation is logged when it ends in `.md` or `.pdf` plus a chunk number and a path rule covers it, so `finance/The CEO earns 5 million.md#000` is stored although no such page exists. Other text is only counted.
 - One audit log file belongs to one process. During an update, stop the old service before starting the new one, or the new one refuses to start.
 - The lock on the audit log has not been tested on a network folder. Keep `QUERY_LOG_PATH` on a disk of the server itself.
-- `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
+- `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the beginning or the very end. It says so, and shows the times of the first and last record to compare.
+- On Windows, the audit log gets the access rights of its folder, so every account that can open the folder can read it. Restrict the folder of `QUERY_LOG_PATH` to the account that runs the service. On Linux the service restricts the files itself, but not a folder that already exists.
+- `/health/ready` reports a log that cannot be written only after the first write has failed, so a full disk is not noticed before somebody signs in or asks.
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.
 - A concurrent writer can make `/health/ready` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. Traffic may pause for a moment. A supervisor must use `/health/live` to decide on restarts, which this does not affect.
 

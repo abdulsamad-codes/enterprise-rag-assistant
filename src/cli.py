@@ -11,7 +11,7 @@ from pathlib import Path
 from src.api.passwords import MAX_PASSWORD_LENGTH, hash_password
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
-from src.core.query_log import log_files, verify_log
+from src.core.query_log import log_files, log_period, verify_log
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
 from src.generation.question_service import Found, QuestionService
@@ -287,11 +287,23 @@ def _verify_log(args: argparse.Namespace) -> int:
         return _fail(f"no log at {args.path}", 1)
     try:
         count, problem = verify_log(files)
+        first, last = log_period(files) if count and not problem else ("", "")
     except OSError:
         return _fail(f"{args.path} cannot be read", 1)
     if problem:
         return _fail(f"{problem} ({count} good records before it)", 1)
-    print(f"{count} records in {len(files)} files, no changes found")
+    if not Path(args.path).is_file():
+        # The daily change makes a new file at once, so the current one never just disappears.
+        return _fail(f"{Path(args.path).name} is missing, only older files are there", 1)
+    if not count:
+        return _fail("the log holds no records, so there is nothing to check", 1)
+    print(f"{count} records in {len(files)} files: the chain between them is unbroken")
+    print(f"first record {first}, last record {last}")
+    # Said every time, because this is the message an administrator or auditor relies on.
+    print(
+        "This cannot show a change to the last record, or records removed at the beginning "
+        "or at the end. Compare the times above with what you expect."
+    )
     return 0
 
 

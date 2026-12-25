@@ -150,7 +150,8 @@ def create_app(
         return None
 
     app.include_router(sign_in_router(sign_in, SignInLimiter(), records))
-    app.include_router(health_router(get_index, database if supplied_chunks is None else None))
+    file_to_check = database if supplied_chunks is None else None
+    app.include_router(health_router(get_index, file_to_check, records.working))
     app.include_router(question_router(questions, limiter, records, sign_in.verified_user))
     return app
 
