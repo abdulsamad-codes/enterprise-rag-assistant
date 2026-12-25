@@ -35,7 +35,10 @@ Search compares words by a shortened form, so "policies" finds "policy". The rul
 Search finds pages in any language. This says nothing about how well the model answers in that language. It leaves these limits.
 
 - Accents are ignored, so words that differ only by an accent find each other, such as French "côte" (coast) and "cote" (rating). A German "ü" matches "u", but not "ue".
-- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search. Urdu endings are not matched yet, so "چھٹی" (leave) does not find its plural "چھٹیاں".
+- Word endings are matched for English and for six common Urdu endings: "چھٹی" (leave) finds its plural "چھٹیاں". In other languages, a different form of a word is usually a different word to search. Arabic and Persian words with the same last letters are shortened too.
+- Urdu nouns such as "راستہ" (way), "راستے" and "راستوں" find each other only if they are in `src/retrieval/urdu_words.txt`. Without a line there, "اضافہ" (increase) does not find "اضافے", and a plural can find a different word: "درجوں" (grades) finds "درج" (entered). To add a noun, write a line in that file and restart the service.
+- The Urdu ending "‑ات" is not matched yet, so "اختیار" (authority) does not find "اختیارات".
+- A word joined to "ہیں" (are) without a space is recognised only if it is in the same file, as "مقررہیں" is.
 - The Urdu letters "ھ" and "ہ" count as one, because many people type one for both. A few different words therefore find each other, such as "کہا" (said) and "کھا" (eat).
 - Urdu written in Latin letters (Roman Urdu) is not supported. "chutti" finds only pages with that same spelling, not "چھٹی" (leave) or "chhutti". Support is planned after the first production release.
 - A word written with U+200C, as in Persian and Urdu, matches its joined spelling, but not the same word typed with a space.
