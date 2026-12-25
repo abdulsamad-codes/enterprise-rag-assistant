@@ -15,7 +15,9 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Lock, Thread
 from datetime import datetime, timezone
+from typing import Protocol, runtime_checkable
 
+from src.core.file_lock import FileInUse, FileLock
 from src.ingestion.departments import department_for
 
 
@@ -80,6 +82,32 @@ def _may_be_logged(citation: str) -> bool:
     return True
 
 
+class AuditLogInUse(RuntimeError):
+    """Another process, or another part of this one, is writing this log."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "QUERY_LOG_PATH is in use by another process: stop that one, or give each process "
+            "a file of its own"
+        )
+
+
+@runtime_checkable
+class AuditLog(Protocol):
+    """Where sign-ins and questions are recorded. QueryLogger is the version in use.
+
+    Every method that records raises RuntimeError when the record cannot be accepted.
+    """
+
+    def record(self, **event) -> None: ...
+
+    def record_sign_in(self, **event) -> None: ...
+
+    def record_sign_out(self, **event) -> None: ...
+
+    def close(self) -> None: ...
+
+
 class _QueryFileHandler(TimedRotatingFileHandler):
     def handleError(self, _record):
         # The default handler can print the log record, including opted-in content.
@@ -92,16 +120,19 @@ class QueryLogger:
     ) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Read before the file is opened for writing, so a restart continues the chain.
-        self._previous, torn = self._last_line(path)
-        self._handler = _QueryFileHandler(
-            path, when="midnight", backupCount=7, utc=True, encoding="utf-8"
-        )
-        self._handler.setFormatter(logging.Formatter("%(message)s"))
-        if torn:
-            # A crash cut the last line short. Start a new one instead of adding to it.
-            self._handler.stream.write("\n")
-            self._handler.flush()
+        # Taken before anything is read or repaired, because another writer may be in the
+        # middle of a line. On a file of its own: the daily change renames the log, and on
+        # Windows a locked file cannot be renamed or read. The dot in front keeps it out of
+        # log_files, which verify-log reads.
+        try:
+            self._file_lock = FileLock(path.with_name(f".{path.name}.lock"))
+        except FileInUse:
+            raise AuditLogInUse() from None
+        try:
+            self._open(path)
+        except BaseException:
+            self._file_lock.release()
+            raise
         self._content_logging = content_logging
         # Bound memory use if the disk cannot keep up with requests.
         self._queue: Queue[dict | None] = Queue(maxsize=1024)
@@ -114,8 +145,20 @@ class QueryLogger:
         # The event a failed write is holding on to. At most one, because record() refuses
         # while _failed is set, so nothing new can arrive behind it.
         self._pending: dict | None = None
-        self._worker = Thread(target=self._write, name="query-log", daemon=True)
+        self._worker = Thread(target=self._run, name="query-log", daemon=True)
         self._worker.start()
+
+    def _open(self, path: Path) -> None:
+        # Read before the file is opened for writing, so a restart continues the chain.
+        self._previous, torn = self._last_line(path)
+        self._handler = _QueryFileHandler(
+            path, when="midnight", backupCount=7, utc=True, encoding="utf-8"
+        )
+        self._handler.setFormatter(logging.Formatter("%(message)s"))
+        if torn:
+            # A crash cut the last line short. Start a new one instead of adding to it.
+            self._handler.stream.write("\n")
+            self._handler.flush()
 
     @staticmethod
     def _last_line(path: Path) -> tuple[str | None, bool]:
@@ -200,6 +243,16 @@ class QueryLogger:
             except Full:
                 raise RuntimeError("Query log unavailable") from None
 
+    def _run(self) -> None:
+        try:
+            self._write()
+        finally:
+            # By the writer itself, so the file is never free while it can still write.
+            try:
+                self._handler.close()
+            finally:
+                self._file_lock.release()
+
     def _write(self) -> None:
         while True:
             if self._pending is None:
@@ -262,8 +315,5 @@ class QueryLogger:
         # back. The worker is a daemon thread, so one left running cannot hold the process
         # open; waiting on it forever can. Events still queued at that point are lost,
         # which they were in any case: the disk that would have taken them is broken.
+        # The writer closes the file and gives up the lock when it stops.
         self._worker.join(timeout)
-        if not self._worker.is_alive():
-            # Only safe once the writer has stopped. Closing the handler under a live
-            # writer would race its next emit.
-            self._handler.close()

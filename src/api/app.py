@@ -59,7 +59,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app):
-        problem = startup_problem()
+        problem = startup_problem() or records.problem()
         # Raised here, outside any except block, so no other error is attached: the server
         # prints those too, and they can quote a path or a setting.
         if problem:
