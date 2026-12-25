@@ -203,6 +203,81 @@ def test_every_word_of_a_group_finds_the_others(group):
             assert _found(asked, OTHER, written) == [written]
 
 
+# A reader checked each plural here, because some could also belong to another word.
+PLURALS = """
+تبادلہ تبادلے تبادلوں
+تنازعہ تنازعے تنازعوں
+جملہ جملے جملوں
+خاتمہ خاتمے خاتموں
+خاکہ خاکے خاکوں
+خطرہ خطرے خطروں
+دورہ دورے دوروں
+طبقہ طبقے طبقوں
+قبضہ قبضے قبضوں
+نقشہ نقشے نقشوں
+احاطہ احاطے احاطوں
+ارادہ ارادے ارادوں
+استغاثہ استغاثے استغاثوں
+اضافہ اضافے اضافوں
+تسویہ تسویے تسویوں
+تصفیہ تصفیے تصفیوں
+حوالہ حوالے حوالوں
+ذائقہ ذائقے ذائقوں
+ذخیرہ ذخیرے ذخیروں
+ذریعہ ذریعے ذریعوں
+عرصہ عرصے عرصوں
+فائدہ فائدے فائدوں
+قاعدہ قاعدے قاعدوں
+مرحلہ مرحلے مرحلوں
+مسئلہ مسئلے مسئلوں
+مطالبہ مطالبے مطالبوں
+معائنہ معائنے معائنوں
+معاملہ معاملے معاملوں
+نتیجہ نتیجے نتیجوں
+نمائندہ نمائندے نمائندوں
+نکتہ نکتے نکتوں
+واسطہ واسطے واسطوں
+پرزہ پرزے پرزوں
+پیسہ پیسے پیسوں
+کارخانہ کارخانے کارخانوں
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("group", PLURALS)
+def test_a_checked_plural_finds_its_noun(group):
+    singular, with_e, plural = group.split()
+    for noun in (singular, with_e):
+        assert _found(noun, OTHER, plural) == [plural]
+        assert _found(plural, OTHER, noun) == [noun]
+
+
+# The plural of the first is written like a plural of the second, which it no longer finds.
+@pytest.mark.parametrize(
+    ("plural", "other"),
+    [
+        ("دوروں", "دور"),  # visits, era
+        ("خاکوں", "خاک"),  # sketches, dust
+        ("قبضوں", "قبض"),  # possessions, constipation
+        ("نقشوں", "نقش"),  # maps, mark
+        ("خاتموں", "خاتم"),  # endings, seal
+        ("طبقوں", "طبق"),  # classes, tray
+        ("جملوں", "جمل"),  # sentences, camel
+    ],
+)
+def test_a_checked_plural_does_not_find_the_other_word(plural, other):
+    assert _found(plural, other) == []
+    assert _found(other, plural) == []
+
+
+def test_the_plural_of_action_does_not_find_staff():
+    # The word for staff is almost never made plural, so this one stays with "action".
+    assert _found("عمل", OTHER, "عملوں") == ["عملوں"]
+    assert _found("عملوں", OTHER, "عمل") == ["عمل"]
+    for staff in ("عملہ", "عملے"):
+        assert _found(staff, "عملوں") == []
+        assert _found("عملوں", staff) == []
+
+
 def test_a_word_ending_in_the_letters_of_are_keeps_its_own_plural():
     # Only listed words lose a "hain" (are) that was typed without its space.
     assert _found("تنخواہ", OTHER, "تنخواہیں") == ["تنخواہیں"]
