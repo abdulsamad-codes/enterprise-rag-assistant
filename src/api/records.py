@@ -54,6 +54,7 @@ class Records:
             request_id=asker.request_id,
             removed=answer.dropped if answer else (),
             retrieved=matches,
+            left_out=answer.left_out if answer else (),
             citations=list(answer.citations) if answer else [],
             latency_ms=round((perf_counter() - started) * 1000, 3),
             prompt_tokens=cost.prompt_tokens if cost else None,

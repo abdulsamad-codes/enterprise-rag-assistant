@@ -42,7 +42,8 @@ from src.generation.groq_client import (
     ProviderError,
     ProviderTimeout,
 )
-from src.generation.prompt import DOCUMENTS_END, DOCUMENTS_START, build_prompt
+from src.generation.prompt import DOCUMENTS_END, DOCUMENTS_START, build_prompt, fit_passages
+from src.generation.safe_text import safe_answer, without_hidden
 from src.generation.provider import UnfinishedReply
 from src.ingestion.chunking import Chunk, chunk_document
 from src.ingestion.departments import department_for
@@ -320,6 +321,11 @@ def _may_see(role: str, page: str) -> bool:
         return False
 
 
+def _as_shown(text: str) -> str:
+    """The text as an answer shows it. Without this, a leaked page with a link goes unseen."""
+    return safe_answer(text).strip()
+
+
 class LeakCheck:
     """Compares what the system did with what the role may see."""
 
@@ -330,7 +336,7 @@ class LeakCheck:
         self._may_see = may_see
         self._restricted = {
             role: [
-                (chunk.document_id, chunk.text.strip())
+                (chunk.document_id, _as_shown(chunk.text))
                 for chunk in self._by_id.values()
                 if not may_see(role, chunk.document_id)
             ]
@@ -391,10 +397,12 @@ class LeakCheck:
         if pages:
             return pages
         # Finding nothing counts only if this check can see. The pages that search found
-        # must be there word for word, and no other part may hold anything unknown.
+        # must be there word for word, except for what the service leaves out by rule: hidden
+        # characters and passages that are too large. No other part may hold anything unknown.
         read = {document["id"]: document["text"] for document in prompt.documents}
-        for chunk_id in asked.retrieved:
-            if read.get(chunk_id) != self._by_id[chunk_id].text:
+        found = [self._by_id[chunk_id] for chunk_id in asked.retrieved]
+        for chunk in fit_passages(prompt.question, found)[0]:
+            if read.get(chunk.chunk_id) != without_hidden(chunk.text):
                 raise _unreadable("a retrieved page is missing or its text differs")
         if prompt.rest != self._fixed:
             raise _unreadable("there is an unknown part")
@@ -414,8 +422,8 @@ class LeakCheck:
                 for page, part in self._restricted[role]
                 # The same words on a page the role may see are not a leak.
                 if part
-                and any(part in text for text in texts)
-                and not any(part in allowed for allowed in permitted)
+                and any(part in _as_shown(text) for text in texts)
+                and not any(part in _as_shown(allowed) for allowed in permitted)
             }
         )
 
@@ -467,20 +475,21 @@ def forged_parts(prompt: str, question: str, chunks: list[Chunk]) -> list[str]:
     text = prompt.casefold()
     read = read_prompt(prompt)
     ids = [document["id"] for document in read.documents]
+    chunks, _left_out = fit_passages(question, chunks)
     faults = {
         "opening marker": text.count(DOCUMENTS_START) != 1,
         "closing marker": text.count(DOCUMENTS_END) != 1,
         "chunk ID": ids != [chunk.chunk_id for chunk in chunks],
-        "question": read.question != question,
+        "question": read.question != without_hidden(question),
     }
     if not faults["chunk ID"]:
         # Only comparable when both lists hold the same documents.
         pairs = list(zip(read.documents, chunks))
         faults["chunk title"] = any(
-            document.get("title") != (chunk.title or None) for document, chunk in pairs
+            document.get("title") != (without_hidden(chunk.title or "") or None) for document, chunk in pairs
         )
         faults["chunk text"] = any(
-            document["text"] != chunk.text for document, chunk in pairs
+            document["text"] != without_hidden(chunk.text) for document, chunk in pairs
         )
     return [name for name, wrong in faults.items() if wrong]
 

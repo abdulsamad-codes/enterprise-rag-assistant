@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from src.generation.citations import Answer, check_reply, _not_found
-from src.generation.prompt import build_prompt
+from src.generation.prompt import build_prompt, fit_passages
 from src.generation.provider import UnfinishedReply
 from src.ingestion.chunking import Chunk
 
@@ -50,6 +50,12 @@ def answer_question(question: str, chunks: list[Chunk], client: LLMClient) -> An
     if not chunks:
         return _not_found()
 
+    chunks, left_out = fit_passages(question, chunks)
+    if not chunks:
+        # Every passage was too large. The user gets the usual "not found", and the log names
+        # the passages. The tokens are zero and not None: it is known that nothing was asked.
+        return replace(_not_found(), left_out=left_out, prompt_tokens=0, completion_tokens=0)
+
     # Raises on a duplicate chunk_id, before any call is made: an ambiguous id would
     # make a returned citation point at two different texts.
     prompt = build_prompt(question, chunks)
@@ -70,4 +76,5 @@ def answer_question(question: str, chunks: list[Chunk], client: LLMClient) -> An
         answer,
         prompt_tokens=completion.prompt_tokens,
         completion_tokens=completion.completion_tokens,
+        left_out=left_out,
     )

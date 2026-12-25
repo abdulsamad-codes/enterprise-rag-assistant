@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from src.generation import groq_client
+from src.generation import groq_client, provider
 from src.generation.groq_client import GroqClient
 from src.generation.provider import (
     ProviderError,
@@ -175,7 +175,7 @@ def server(monkeypatch):
     """Answers with running.body, running.wait seconds after each request."""
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
+            running.sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             running.requests += 1
             time.sleep(running.wait)
             data = running.body.encode()
@@ -260,4 +260,32 @@ def test_a_slow_reply_within_the_limit_is_used(server):
 
     assert server.client.generate("p").completion_tokens == 900
     # One request: a second one would be paid for too.
+    assert server.requests == 1
+
+
+# --- the length of a reply ---
+
+
+def test_each_request_limits_the_length_of_the_reply(server):
+    server.client.generate("p")
+
+    # The limit belongs to every provider. Only the name of the field is Groq's.
+    assert server.sent["max_completion_tokens"] == provider.MAX_REPLY_TOKENS
+    # Groq's older name for the same thing. Sending both would leave open which one counts.
+    assert "max_tokens" not in server.sent
+
+
+def test_the_longest_reply_can_arrive_before_the_time_limit():
+    # Groq publishes about 500 tokens a second for this model. A longer reply would be paid
+    # for and then thrown away by the time limit.
+    assert 1024 <= provider.MAX_REPLY_TOKENS <= 500 * groq_client.LATENCY_BUDGET * 0.8
+
+
+def test_a_reply_cut_off_by_its_length_is_a_failure_even_if_it_can_be_read(server):
+    server.body = body('{"answered": true, "answer": "Yes.", "citations": ["a#000"]}', "length")
+
+    with pytest.raises(provider.UnfinishedReply) as failure:
+        server.client.generate("p")
+
+    assert failure.value.completion_tokens == 900
     assert server.requests == 1
