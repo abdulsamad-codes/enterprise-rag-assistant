@@ -48,7 +48,7 @@ Derived from the requirements. Every design decision below serves one of these:
         Ingestion CLI: documents → parse → chunk → tag
 ```
 
-**Planned, not built:** the Streamlit UI and the vector search. The vector search finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
+**Planned, not built:** the Streamlit UI. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
 
 ## 3. Data Flows
 
@@ -69,7 +69,7 @@ The index is **derived** from the chunk store, never edited separately. Updates 
 2. For a changed or deleted document, delete its chunks by `document_id` from the chunk store, then add the new chunks.
 3. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds.
 
-**Planned:** with embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` gets a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
+With embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` has a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
 
 Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API rebuilds the keyword index in the background and swaps it in whole. If it cannot confirm for 50 seconds that its copy is current, `/ask` returns 503, because an old copy may hold a page that has since been withdrawn.
 
@@ -99,13 +99,13 @@ Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settin
 8. Log asynchronously (after the response is sent)
 ```
 
-**Planned, off by default:** in step 3 a vector search over the permitted chunks runs as well. Each search gives its best 20, the two lists are merged by rank (reciprocal rank fusion), and the best 10 go on. The vector search always finds something, so step 4 then almost never stops a question. A reranker and a score threshold may follow later (see 4.3 and section 8).
+**With embeddings on (off by default):** in step 3 a vector search over the permitted chunks runs as well. Each search gives its best 20, the two lists are merged by rank (reciprocal rank fusion), and the best 10 go on. The vector search always finds something, so step 4 then almost never stops a question. A reranker and a score threshold may follow later (see 4.3 and section 8).
 
 ## 4. Key Design Decisions
 
 ### 4.1 Access control happens before the LLM
 
-The department filter is applied **inside the search**, and in both searches once the vector search exists. A chunk the role may not see is never retrieved, so it can never reach the LLM or the user. We do not rely on prompt instructions like "do not reveal Finance data", because prompts can be bypassed.
+The department filter is applied **inside the search**, and in both searches when the vector search is on. A chunk the role may not see is never retrieved, so it can never reach the LLM or the user. We do not rely on prompt instructions like "do not reveal Finance data", because prompts can be bypassed.
 
 ### 4.2 The role comes from the server, not the browser
 
@@ -116,7 +116,7 @@ The UI sends a login request; the backend checks credentials and returns a signe
 1. **No match.** If no permitted chunk shares a word with the question, we stop before calling the LLM.
 2. **LLM safety net.** The LLM says in a field of its own, `answered`, whether the chunks contain the answer. Only a plain `true` counts; `false`, a missing field or any other value is "not found". No sentence is recognised, so a refusal works in every language. This catches the borderline cases without us tuning a harsh number.
 
-**With embeddings on (planned),** the first layer almost never applies, because a vector search always returns *something*, even for an unrelated question. The second layer and the citation check then decide.
+**With embeddings on,** the first layer almost never applies, because a vector search always returns *something*, even for an unrelated question. The second layer and the citation check then decide.
 
 **Later: a score threshold.** It would stop clearly unrelated questions before the LLM is called. It reads the reranker score, or the best vector similarity without a reranker, and never the fused rank score, which only orders the candidates. BM25 scores did not separate answerable from unanswerable questions in our trial, so there is no threshold today. When there is one, it is calibrated on the test set, and we report **both** error rates: false refusals (answerable question refused) and false answers (unanswerable question answered). We do not assume one number fits every question length; the evaluation will show whether it does. If long questions are refused too often, we adjust then, with data.
 
@@ -133,7 +133,7 @@ Search:       search(question, departments, k) → [(chunk_id, score)]
 LLMClient:    generate(prompt) → Completion(text, prompt_tokens, completion_tokens, finished)
 ```
 
-`BM25Index` and Groq are the implementations today. The planned `HybridIndex` has the same `search` method and adds the vectors. Moving to another search or another LLM means writing one new class.
+`BM25Index` and Groq are the implementations today. `HybridIndex` has the same `search` method and adds the vectors. Moving to another search or another LLM means writing one new class.
 
 `Completion` carries what the call cost as well as what it said, because FR-08 logs the token count and NFR-04 reports a cost per query, and neither can be produced from the reply text alone. A count the provider does not report is `None`, never `0`: "nobody measured this" and "this call was free" are different facts, and only one of them may be added up. A provider that reports no usage at all is still a working provider, so a missing count is never an error.
 
@@ -149,6 +149,7 @@ Some rules hold for every provider, so they are outside the provider's own class
 - **An unfinished reply is a failure.** A reply that was cut off, filtered or empty raises `UnfinishedReply`. It is never "not found", because nobody learned anything about the documents. It was paid for, so its tokens are logged and counted. A provider's class must pass `finished=False` when the provider says so.
 - **The address is fixed in code.** It must use `https`, except on this machine. Settings that a provider's library reads by itself, such as `GROQ_BASE_URL`, are ignored: one wrong setting would send the key and the documents to another server.
 - **No debug messages from the library.** They hold the whole prompt, so `GROQ_LOG=debug` has no effect (4.10).
+- **A reply has a maximum length**, 3,000 tokens (`MAX_REPLY_TOKENS`). A reply that reaches it was cut off, so it is an unfinished reply: "service unavailable", counted, and not asked again.
 
 One call ends after 8 seconds, retries included, and one attempt may use all of it. A provider sends nothing until the answer is complete, so a shorter limit would cut off answers that still fit. Only a call that fails quickly is tried a second time.
 
@@ -158,6 +159,12 @@ The interface is what this design fixes; which model a provider is asked for is 
 
 Chunks are placed in the prompt inside a clearly marked "documents" section, and the system instruction says to treat them as reference material only. After generation, the system checks that every citation points to a chunk that was actually retrieved (FR-10).
 
+**Hidden characters are removed** from passages, titles and the question before they reach the model (`src/generation/safe_text.py`): the Unicode tag block, controls that reverse text, variation selectors and characters without width. A person who checks a page cannot see them, but a model can read them. The marks that Urdu, Persian and emoji need stay: U+200C, U+200D, U+200E, U+200F and U+061C. A chunk ID is never changed, because citations are compared with it exactly; hidden characters in it are shown to the model as codes.
+
+**The size of a prompt is limited**, so one huge page cannot break every question that finds it. One passage with its title may take 12,000 bytes and the whole prompt 36,000. Bytes are counted, because a token is never smaller than a byte in any language. Passages over their own limit are left out first, then the lowest-ranked ones until the prompt fits. A passage is sent whole or not at all. One that was left out cannot be cited, and the query log names it in `left_out`. If nothing fits, the answer is "not found", the model is not called and nothing is charged.
+
+**An answer is made safe to show** before anybody gets it, and so are the titles and section names in `sources`. Hidden and control characters are removed. After that only spaces are added, so that no link, picture or HTML tag is left: `![x](address)` becomes `![x] (address)`. A picture would load without a click, and its address could carry the question to a stranger. Refusing such an answer instead would let one hostile page block every question that finds it, and would lose honest answers that hold a link.
+
 ### 4.7 Keyword search ranks BEFORE filtering, then masks
 
 A keyword index scores every chunk. If we took the best 20 of all chunks and then removed chunks the user may not see, an Engineer asking a broad question could lose all 20 places to Finance chunks and get nothing back. So the order is fixed:
@@ -166,7 +173,7 @@ A keyword index scores every chunk. If we took the best 20 of all chunks and the
 score all chunks → hide chunks outside the allowed departments → take the best
 ```
 
-The planned vector search reaches the same result in another order: it removes the rows of other departments first and compares only the rest. That is safe there, because a similarity depends on the question and one chunk, never on the other chunks. The BM25 order is covered by a dedicated test (an Engineer asking a Finance-flavoured question must still get Engineering results, and never Finance ones).
+The vector search reaches the same result in another order: it removes the rows of other departments first and compares only the rest. That is safe there, because a similarity depends on the question and one chunk, never on the other chunks. The BM25 order is covered by a dedicated test (an Engineer asking a Finance-flavoured question must still get Engineering results, and never Finance ones).
 
 This section's heading read "filters BEFORE ranking" until version 0.5, which is the opposite of the three lines above it. Filtering first would change which chunks contribute to the corpus statistics BM25 ranks by, so the same query would score differently for two roles and ranking would depend on who asked. `tests/test_retrieval_score_contracts.py` exists to catch exactly that, so the old heading instructed a reader to write a bug the suite then fails on.
 
@@ -186,7 +193,7 @@ We do not re-prompt the LLM, to keep cost and latency predictable. Whether the r
 
 | Setting | Today | Planned |
 | --- | --- | --- |
-| Search | BM25 | BM25, or BM25 + embeddings, chosen by `EMBEDDINGS_ENABLED` (off by default) |
+| Search | BM25, or BM25 + embeddings, chosen by `EMBEDDINGS_ENABLED` (off by default) | the same |
 | Results given to the LLM | 10 (`TOP_K`) | the same |
 | Reranker | none | later, once it is fast enough (section 8) |
 | "Not found" threshold | none | later, one value **per configuration**, because the kind of score changes with it |
@@ -197,7 +204,7 @@ Per-client configuration files are possible later. Multi-tenant hosting is not p
 
 ### 4.10 Logging and privacy
 
-By default the query log stores only: role, chunk IDs, scores, latency, and token count. The question and answer text are stored only when content logging is switched on. It is on while developing and off by default for any client deployment. Log files are excluded from Git, and a retention period is documented in the README. Automatic masking of personal data is a v2 item (section 11).
+By default the query log stores only: role, chunk IDs (found, left out for their size, and cited), scores, latency, and token count. The question and answer text are stored only when content logging is switched on. It is on while developing and off by default for any client deployment. Log files are excluded from Git, and a retention period is documented in the README. Automatic masking of personal data is a v2 item (section 11).
 
 ## 5. Data Model
 
@@ -214,9 +221,9 @@ Every chunk carries:
 | checksum       | `a8f5f1...`               | Detects changed documents             |
 | text           | `...`                     | The content itself                    |
 
-**Planned:** with embeddings on, each chunk also gets a `vector`, and each document a `vector_version` that shows which model made its vectors. With embeddings off, neither column exists.
+With embeddings on, each chunk also gets a `vector`, and each document a `vector_version` that shows which model made its vectors. With embeddings off, neither column exists.
 
-**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25); without a file, the demo tables apply. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
+**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25). The demo tables apply only when somebody chooses them with `ACCESS_CONFIG_PATH=demo`. Without that setting nothing starts. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
 
 ## 6. API Design
 
@@ -276,6 +283,7 @@ A question waits seconds for the model, so each one runs in a thread of its own.
 | Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
 | Question empty, whitespace or over 2,000 characters | 422 | which field was wrong |
 | Body over 64 KB | 413 | `"request too large"` |
+| Body not complete within `LIMIT_REQUEST_BODY_SECONDS` (10) | 408 | `"request took too long"`, and the connection is closed |
 | Local accounts are switched off | 403 | the same for every name |
 | Ticket unknown, used or older than 60 seconds | 401 | one generic message |
 | Company sign-in is not configured | 404 | `"company sign-in is not configured"` |
@@ -328,7 +336,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
-- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. It also reports an empty log or a missing newest file, and shows the time of the first and last record. This shows tampering but does not prevent it. On Linux, only the account that runs the service can read the files. The full protection is a copy in the customer's monitoring system.
+- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. It also reports an empty log or a missing newest file, and shows the time of the first and last record. A write that fails halfway is removed and tried again. A line that a crash cut short is removed at the next start, and a `log_repaired` record says how many bytes that were; `verify-log` counts these repairs. This shows tampering but does not prevent it. On Linux, only the account that runs the service can read the files. The full protection is a copy in the customer's monitoring system.
 - **Passwords** (NFR-08): When local accounts are switched on, `API_USERS_JSON` maps each username to a `password_hash` and a `role`. `python -m src.cli hash-password` asks for a password and prints its Argon2id hash. Each check uses 19 MiB on purpose, so at most four run at once.
 - **What the audit log leaves out:** a name that is not configured, because it may be a password typed into the wrong field, and removed citations that are not shaped like a chunk ID, because the model could put document text there. Both are still counted.
 - **Evaluation runner** (FR-09): reads `eval/questions.csv`, calls the system as each test role, and scores the results. Because LLM-based scoring makes many calls, the runner limits how many run at once and retries with increasing delays when the provider returns a rate-limit error. Results are cached so a crashed run can resume.
@@ -338,12 +346,12 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 
 | Component      | Choice                   | Reason                                         | Known risk                                                                                       | Mitigation                                                                                                                                                              |
 | -------------- | ------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vectors (planned) | SQLite chunk store, compared in memory | One database: a page, its department and its vectors change together. Fast enough at 40,000 chunks | Every comparison reads all permitted vectors, so time and memory grow with the number of chunks | Measured in [the embeddings design](09-embeddings-design.md). Look again for several servers or far more than 40,000 chunks |
+| Vectors (off by default) | SQLite chunk store, compared in memory | One database: a page, its department and its vectors change together. Fast enough at 40,000 chunks | Every comparison reads all permitted vectors, so time and memory grow with the number of chunks | Measured in [the embeddings design](09-embeddings-design.md). Look again for several servers or far more than 40,000 chunks |
 | Keyword search | BM25 | Catches exact terms that meaning search misses | A stale index could leak restricted text | Single chunk store, index rebuilt from it, department filter in the search, a copy that cannot be confirmed for 50 seconds is not used |
 | Reranker (postponed) | Small cross-encoder, CPU | Measurable quality gain | Too slow today: 1.3 to 1.9 seconds at p95 for 10 results on a development laptop, where NFR-13 allows 0.25 | Try again on server hardware or with a faster model |
 | LLM            | Groq, free tier          | Free, fast, already used                       | Rate limits can crash evaluation runs                                                            | Concurrency cap, retry with backoff, result caching; LLM behind an interface                                                                                            |
 | UI             | Streamlit                | Fast to build                                  | Re-runs the script on every action; session state is fragile                                     | UI holds only the token; all permission checks are in the backend                                                                                                       |
-| Embeddings (planned) | Local Granite Embedding 97M Multilingual R2 | Free; no data leaves the machine for this step; many languages | A question that matches no word also reaches the LLM provider | Off by default; measured in the embeddings design; replaceable |
+| Embeddings (off by default) | Local Granite Embedding 97M Multilingual R2 | Free; no data leaves the machine for this step; many languages | A question that matches no word also reaches the LLM provider | Off by default; measured in the embeddings design; replaceable |
 
 ## 9. Planned Project Structure
 
@@ -351,7 +359,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 src/
   api/          FastAPI app, auth, routes
   ingestion/    parsing, chunking, tagging, index building
-  retrieval/    tokenizer, BM25, live index; planned: embeddings, merging both searches
+  retrieval/    tokenizer, BM25, embeddings, merging both searches, live index
   generation/   LLM interface, prompt building, citation check
   core/         config (role→department table), logging, models
 tests/

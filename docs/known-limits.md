@@ -35,7 +35,10 @@ Search compares words by a shortened form, so "policies" finds "policy". The rul
 Search finds pages in any language. This says nothing about how well the model answers in that language. It leaves these limits.
 
 - Accents are ignored, so words that differ only by an accent find each other, such as French "côte" (coast) and "cote" (rating). A German "ü" matches "u", but not "ue".
-- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search. Urdu endings are not matched yet, so "چھٹی" (leave) does not find its plural "چھٹیاں".
+- Word endings are matched for English and for six common Urdu endings: "چھٹی" (leave) finds its plural "چھٹیاں". In other languages, a different form of a word is usually a different word to search. Arabic and Persian words with the same last letters are shortened too.
+- Urdu nouns such as "راستہ" (way), "راستے" and "راستوں" find each other only if they are in `src/retrieval/urdu_words.txt`. Without a line there, "کمرہ" (room) does not find "کمرے". Some nouns are listed without their plural in "‑وں", because it needs a reader's check first. Such a plural does not find its noun and can find a different word: "دوروں" (visits) finds "دور" (era), not "دورہ" (visit). To add a noun, write a line in that file and restart the service.
+- The Urdu ending "‑ات" is not matched yet, so "اختیار" (authority) does not find "اختیارات".
+- A word joined to "ہیں" (are) without a space is recognised only if it is in the same file, as "مقررہیں" is.
 - The Urdu letters "ھ" and "ہ" count as one, because many people type one for both. A few different words therefore find each other, such as "کہا" (said) and "کھا" (eat).
 - Urdu written in Latin letters (Roman Urdu) is not supported. "chutti" finds only pages with that same spelling, not "چھٹی" (leave) or "chhutti". Support is planned after the first production release.
 - A word written with U+200C, as in Persian and Urdu, matches its joined spelling, but not the same word typed with a space.
@@ -43,6 +46,10 @@ Search finds pages in any language. This says nothing about how well the model a
 - Very long questions in these scripts are slow when many people ask at once. With 40,000 chunks of generated Chinese text on a development laptop, ten users each sending 2,000 characters at the same time had a p95 of 2.3 to 2.5 seconds, over the 1-second target of NFR-13. One such user took at most 0.24 seconds, and ten users asking ordinary questions took 0.47 to 0.57 seconds. No real Chinese pages were measured.
 - A question of one letter in those scripts finds that letter only where it stands alone, not inside longer text.
 - Simplified and traditional Chinese characters do not match each other.
+
+Search by meaning (`docs/09-embeddings-design.md`) does not have this limit. It is off unless `EMBEDDINGS_ENABLED` is `1`.
+
+- It always finds something. Even a question without words, such as "?!", gets the closest pages the person may read, and both go to the model provider. Today such a question finds nothing and never leaves the server.
 
 ## Generation
 
@@ -54,6 +61,11 @@ Text from a page or a question can no longer break out of its place in the promp
 - The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
 - The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
 - A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
+- A reply may have at most 3,000 tokens. A model that thinks before it answers uses up part of them, so a long answer can be cut off, and the user then gets an error. The number comes from the speed the provider publishes, not from a measurement. It must be checked with the real model.
+- A passage of more than 12,000 bytes, its title included, is never sent to the model, so its content cannot be used in an answer. The command line says so and the query log names it, but the API reply does not. Splitting such a passage when it is loaded would solve this.
+- When the passages found for a question do not fit into 36,000 bytes together, the lowest-ranked ones are left out in the same way.
+- Hidden characters are removed before the model sees a text, so some emoji look plainer, and the flags of England, Scotland and Wales become a black flag. The invisible marks that Urdu, Persian and emoji need are kept, so a message could still be hidden with those.
+- Links, pictures and HTML tags in an answer are made inactive by adding a space. Code can gain a space too: `List<String>` becomes `List< String>`. A plain web address stays as it is, and some programs make it clickable or load a preview of it.
 
 ## Markdown
 
@@ -77,13 +89,21 @@ These are not recorded by any test. They were found by review, so there is no ru
 - Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this when local accounts stay off.
 - A ticket from company sign-in is not tied to the browser that receives it. Someone could send a colleague a link with their own fresh ticket, and the colleague would then be signed in as the sender. It gives no access to the colleague's documents, and works once within 60 seconds. The interface should show who is signed in.
 - Live tokens are remembered in memory, so a restart signs everyone out, and a second API worker would refuse tokens issued by the first. Version 1 runs one worker.
-- Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
+- Failed sign-ins are limited per name, not in total. A flood of false passwords with random names still writes a line for each attempt, so the proxy in front of the service must limit requests per address.
+- Bad tickets and failed company sign-ins without a known user write at most five lines a minute for each reason. The rest are counted in `not_logged` on a later line of the same reason, so the lines plus `not_logged` give the exact number. A line that only brings the number has no request ID, and is written when the minute is over or the service stops. The number is kept in memory, so it is lost if the service crashes, or stops while the log cannot be written.
+- During such a flood, the failed ticket of a real user may have no line of its own. It is only counted, so their request ID may be missing from the log.
+- There is no shared limit on bad tickets. It would also refuse real users with a good ticket, so anyone could stop company sign-in for everybody by sending bad ones. Guessing a ticket is not a realistic attack: each one is long and random, works once and ends after 60 seconds.
+- While the company's provider cannot be reached, each attempt at a company sign-in still writes its own line (`unavailable`), however many there are.
+- A request body must arrive within 10 seconds (`LIMIT_REQUEST_BODY_SECONDS`). The service has no such limit for the headers, because it never sees a request whose headers are only half sent. The proxy in front must limit how long the headers may take, or someone can hold many connections open.
 - The sign-in line does not stop a flood either. False sign-ins with many names can fill it, and real users of the same way to sign in are then refused until the flood ends. Password sign-in and company sign-in have a line each, so one does not block the other. By default 500 people can wait in each, up to 1,000 in total, for at most 10 seconds.
 - A company user may wait in the line twice: once before going to the provider and once when coming back. If the line is full at the second step, they have to start again.
 - The query log can store a sentence that is shaped like one of our pages. A removed citation is logged when it ends in `.md` or `.pdf` plus a chunk number and a path rule covers it, so `finance/The CEO earns 5 million.md#000` is stored although no such page exists. Other text is only counted.
 - One audit log file belongs to one process. During an update, stop the old service before starting the new one, or the new one refuses to start.
 - The lock on the audit log has not been tested on a network folder. Keep `QUERY_LOG_PATH` on a disk of the server itself.
 - `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the beginning or the very end. It says so, and shows the times of the first and last record to compare.
+- Cutting the newest line of the audit log in half by hand looks the same as a crash. The next start removes the rest and writes a `log_repaired` record, and `verify-log` says how often that happened. If the disk is full at that start and the service stops again before there is room, the record of the repair is lost.
+- On Windows, the audit log cannot start a new file while another program, such as a backup, has the current one open. The service goes on in the same file and tries again about once a minute, when there is something to record. That file then covers more than one day, so its records are kept longer. An old file that is open when it should be deleted stays until the next daily change.
+- The audit log does not wait until the disk has stored each record, so a power cut can lose the newest ones.
 - On Windows, the audit log gets the access rights of its folder, so every account that can open the folder can read it. Restrict the folder of `QUERY_LOG_PATH` to the account that runs the service. On Linux the service restricts the files itself, but not a folder that already exists.
 - `/health/ready` reports a log that cannot be written only after the first write has failed, so a full disk is not noticed before somebody signs in or asks.
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. A model call that brings no reply is not counted.
@@ -93,9 +113,12 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 Found by review; no test records it.
 
-- CI never runs the real embedding model, because it installs neither the model nor its packages. The tests that need them are skipped there. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet.
+- CI never runs the real embedding model, because it does not download it. The Linux job installs the model's packages and tests the search with a small stand-in, including who may see what. The Windows job goes without the packages. The tests that need the real model are skipped in both. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`.
 - The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage
 
 - A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
+- `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. Until then the service does not start, or stops answering if it was running. This matters only with search by meaning switched on.
+- A wrong `EMBEDDINGS_ENABLED` or `EMBEDDINGS_MODEL_DIR`, or a missing or damaged model file, stops `ingest` before it changes anything. Pages that left the manifest are then still served, and the error says so. Correct the setting and run `ingest` again. To remove a withdrawn page at once, stop the service.
+- With search by meaning on, a page without current vectors is found only by its words until `ingest` has finished. Run `ingest` with the same settings as the service: without them it makes no vectors for changed pages, and the service then refuses its next start. The service writes how many there are to its own output, not to the audit log, and only when the number changes. It names no pages. `/health` does not show it, because anyone can read that address.

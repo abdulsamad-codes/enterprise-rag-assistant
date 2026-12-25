@@ -9,7 +9,8 @@ Phase 3 is in progress. The command line supports ingestion, keyword search and 
 ## Stack
 
 - **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
-- **Planned:** search by meaning with a local model ([design](docs/09-embeddings-design.md)), Streamlit, Docker
+- **Optional, off by default:** search by meaning with a local model ([design](docs/09-embeddings-design.md))
+- **Planned:** Streamlit, Docker
 
 ## Setup and tests
 
@@ -27,11 +28,15 @@ pytest
 From the project root, after the setup above:
 
 ```powershell
+# "demo" chooses the demo roles below. For your own documents, name your access file here.
+$env:ACCESS_CONFIG_PATH = "demo"
 .\.venv\Scripts\python.exe -m src.cli ingest
 .\.venv\Scripts\python.exe -m src.cli ask --role hr "How do I request time off?"
 ```
 
-Roles: `new_hire`, `hr`, `finance`, `engineer`.
+Without `ACCESS_CONFIG_PATH` nothing starts, so nobody runs the demo rules by accident. It lasts until you close the window.
+
+Roles in the demo: `new_hire`, `hr`, `finance`, `engineer`.
 
 The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails until you create it. The steps are under [Reproduce](docs/data-sources.md#reproduce).
 
@@ -43,6 +48,7 @@ Load the documents first, as above. These PowerShell commands start the service 
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
+$env:ACCESS_CONFIG_PATH = "demo"  # Or the path of your access file, the same as for ingest.
 $env:GROQ_API_KEY = Read-Host "Groq API key"
 $env:API_TOKEN_SECRET = & $python -c "import secrets; print(secrets.token_urlsafe(48))"
 
@@ -77,13 +83,29 @@ The question and the passages found for it are sent to Groq.
 - **Your own documents:** set the access rules first, as described in [Data sources](docs/data-sources.md#using-a-customers-documents).
 - **Before real people use it:** read [Before you load real data](docs/06-threat-model.md#before-you-load-real-data). Among other things, the service needs a proxy in front that encrypts connections.
 
+## Search by meaning (optional)
+
+This finds pages that use other words than the question. It is off unless you switch it on:
+
+1. Install its packages: `pip install --no-deps --require-hashes -r requirements-embeddings.txt`.
+2. Download the two model files and check their SHA-256. [Section 6 of the design](docs/09-embeddings-design.md#6-the-model-file) names both. Keep `model_quint8_avx2.onnx` in a folder called `onnx`, beside `tokenizer.json`.
+3. Set both settings, for `ingest` and for the service, then run `ingest`. The first run can take many minutes.
+
+```powershell
+$env:EMBEDDINGS_ENABLED = "1"
+$env:EMBEDDINGS_MODEL_DIR = "C:\models\granite97m"
+.\.venv\Scripts\python.exe -m src.cli ingest
+```
+
+**Privacy:** the model runs on your own computer. But with this on, a question that shares no word with any page is also sent to the model provider, together with the closest pages the person may read.
+
 ## The log
 
 The service writes every question, sign-in and sign-out to `logs/queries.jsonl`, one JSON
 object per line. A question is stored with the user, their role, the request ID, the IDs and
 scores of the passages found, the citations, the time it took, the token counts and the
-result. Missing token counts are `null`. `python -m src.cli verify-log` checks whether lines
-were changed or removed.
+result. Missing token counts are `null`. In a flood of failed company sign-ins, most are only
+counted. `python -m src.cli verify-log` checks whether lines were changed or removed.
 
 Question and answer text are excluded by default. Set `QUERY_LOG_CONTENT=1`
 only when content logging is appropriate. Set `QUERY_LOG_PATH` to change the
@@ -100,7 +122,7 @@ failure makes subsequent requests return service unavailable, and `/health/ready
 - [Settings](docs/settings.md)
 - [Requirements](docs/01-requirements.md)
 - [Design](docs/02-design.md)
-- [Search by meaning (planned)](docs/09-embeddings-design.md)
+- [Search by meaning (off by default)](docs/09-embeddings-design.md)
 - [Data sources](docs/data-sources.md)
 - [Threat model](docs/06-threat-model.md)
 - [PDF support](docs/07-pdf-design.md)

@@ -189,8 +189,14 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
         except ProviderUnavailable:
             return await back("sign_in_unavailable", "unavailable")
         except SignInRefused as refused:
-            user = None if refused.user is None else COMPANY_PREFIX + refused.user
-            return await back("sign_in_failed", "failed", refused.reason, user)
+            if refused.user is not None:
+                # The provider confirmed who this is, so nobody can cause these without end.
+                user = COMPANY_PREFIX + refused.user
+                return await back("sign_in_failed", "failed", refused.reason, user)
+            await in_own_thread(
+                records.anonymous_failure, http.state.request_id, refused.reason
+            )
+            return RedirectResponse(f"{ways.ui_url}?error=sign_in_failed", 303, headers=PRIVATE)
 
     @router.get(OIDC_PATH + "/start")
     async def company_start(http: Request):
@@ -233,7 +239,8 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
         try:
             user, role = checker.redeem(request.ticket)
         except ValueError:
-            records.sign_in(None, "failed", request_id, "company", "invalid_ticket")
+            # No limit on bad tickets: it would also refuse people with a good one.
+            records.anonymous_failure(request_id, "invalid_ticket")
             return JSONResponse(
                 status_code=401, content={"detail": "invalid or expired ticket"}, headers=PRIVATE
             )

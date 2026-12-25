@@ -1,6 +1,7 @@
 import re
 import unicodedata
 from operator import add
+from pathlib import Path
 
 # Letters of the scripts that put no spaces between words, and Korean, which joins particles
 # to its words: Thai, Lao, Burmese, Khmer, Japanese kana, Chinese characters, Korean.
@@ -146,15 +147,55 @@ def _pairs(run: str) -> list[str]:
     return list(map(add, letters, letters[1:])) or [run]
 
 
+def read_word_list(text: str) -> dict[str, str]:
+    """Return word -> form for a list of words that belong together, one group on each line."""
+    forms = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        # The text before a comment is read like a page, so it does not matter which keyboard
+        # typed the list.
+        words = tokenize(line.partition("#")[0])
+        for word in words:
+            if forms.setdefault(word, words[0]) != words[0]:
+                raise ValueError(f"Word list, line {number}: {word} is already in another group")
+    return forms
+
+
+# Words whose ending does not show which word they belong to. A missing or wrong list stops the
+# program, because search would quietly find other pages without it.
+_LISTED = read_word_list(Path(__file__).with_name("urdu_words.txt").read_text(encoding="utf-8"))
+
+# An Urdu ending, what replaces it, and how many letters must remain. The first match counts, so
+# longer endings come first. They are written as folded text has them, with a plain yeh.
+_URDU_ENDINGS = (
+    ("یاں", "ی", 3),
+    ("اییں", "ا", 3),
+    ("یں", "", 3),
+    ("وں", "", 3),  # Also turns the ending "یوں" into "ی".
+    ("ین", "", 4),
+)
+
+
+def _urdu_form(word: str) -> str:
+    for ending, replacement, remain in _URDU_ENDINGS:
+        if word.endswith(ending):
+            form = word[: -len(ending)] + replacement
+            return form if len(form) >= remain else word
+    return word
+
+
 def word_form(word: str) -> str:
     """Return the form shared by a lowercase word's ordinary endings: plans, planned -> plan.
 
     The form is only compared with other forms and never shown, so it need not be a real
     word (approved -> approv). A few different words share one, such as "new" and "news".
     """
+    if word in _LISTED:
+        return _LISTED[word]
     # Codes, numbers and short words ("401k", "2022", "sox", "hr") must match exactly.
     if len(word) < 4 or not word.isalpha():
         return word
+    if "\u0600" <= word[-1] <= "\u08ff":  # Arabic script, which Urdu uses.
+        return _urdu_form(word)
     # policies -> policy, applied -> apply. Cutting only "ed" would turn "dried" into DRI.
     if len(word) > 4 and word.endswith(("ies", "ied")):
         return word[:-3] + "y"

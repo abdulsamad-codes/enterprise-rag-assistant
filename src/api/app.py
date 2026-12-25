@@ -4,6 +4,7 @@ It reads the settings, connects the parts and checks them at startup. The addres
 sign_in.py, questions.py and health.py.
 """
 
+import asyncio
 import os
 import time
 from contextlib import asynccontextmanager
@@ -28,7 +29,12 @@ from src.generation.question_service import QuestionService
 from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
+from src.retrieval.embeddings import EmbeddingModelError, embedding_model
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
+
+
+# How often to look for floods of failed sign-ins whose minute is over.
+FLOOD_CHECK_SECONDS = 1
 
 
 class StartupError(RuntimeError):
@@ -57,6 +63,12 @@ def create_app(
     records = Records(make_logger)
     sign_in = SignInWays(auth, oidc, ui_url)
 
+    async def write_counts():
+        # A flood can simply end, and then no later failure would bring its number.
+        while True:
+            await asyncio.sleep(FLOOD_CHECK_SECONDS)
+            records.write_counts()
+
     @asynccontextmanager
     async def lifespan(_app):
         problem = startup_problem() or records.problem()
@@ -64,9 +76,11 @@ def create_app(
         # prints those too, and they can quote a path or a setting.
         if problem:
             raise StartupError(problem)
+        counts = asyncio.create_task(write_counts())
         try:
             yield
         finally:
+            counts.cancel()
             model.close()
             records.close()
 
@@ -78,7 +92,7 @@ def create_app(
     # Without the description at /openapi.json, FastAPI adds none of the other pages either.
     docs = os.environ.get("API_DOCS", "")
     app = FastAPI(lifespan=lifespan, openapi_url="/openapi.json" if docs == "1" else None)
-    app.add_middleware(BodyLimit)
+    app.add_middleware(BodyLimit, seconds=limits.request_body_seconds)
     # Added last, so it runs first and even a refused body gets an ID.
     app.add_middleware(RequestId)
 
@@ -101,7 +115,9 @@ def create_app(
             raise ValueError("Index is empty")
         return BM25Index(supplied_chunks), {chunk.chunk_id: chunk for chunk in supplied_chunks}
 
-    live_index = LiveIndex(database, clock=clock)
+    # Loaded at most once, because it takes seconds and much memory.
+    load_embeddings = lru_cache(maxsize=1)(embedding_model)
+    live_index = LiveIndex(database, clock=clock, model=load_embeddings)
 
     def get_index():
         try:
@@ -129,7 +145,15 @@ def create_app(
         except Exception as error:
             # Apart from the step above, because here even a ValueError is a library's.
             return f"The model client could not be created: {type(error).__name__}"
+        try:
+            embeddings = load_embeddings()
+        except EmbeddingModelError as error:
+            return str(error)  # Ours: it names a setting and never its value.
+        except Exception as error:
+            return f"The embedding model could not be loaded: {type(error).__name__}"
         if supplied_chunks is not None:
+            if embeddings is not None:
+                return "EMBEDDINGS_ENABLED needs a database: a supplied corpus has no vectors"
             if not supplied_chunks:
                 return "The supplied corpus is empty"
             supplied_index()
@@ -146,8 +170,20 @@ def create_app(
                 f"{count} stored document{'s' if count > 1 else ''} no longer match the path "
                 "rules: run the ingest command, then start again"
             )
+        if not loaded and embeddings is not None:
+            # A damaged vector ends here too, and ingest does not repair one.
+            return (
+                "CHUNK_DB_PATH has no readable documents, or a stored vector is damaged: run the "
+                "ingest command. If that does not help, delete the database and run it again"
+            )
         if not loaded:
             return "CHUNK_DB_PATH has no readable documents: run the ingest command first"
+        if live_index.without_vectors:
+            count = live_index.without_vectors
+            return (
+                f"{count} stored document{'s' if count > 1 else ''} without current vectors: "
+                "run the ingest command with EMBEDDINGS_ENABLED=1, then start again"
+            )
         return None
 
     app.include_router(sign_in_router(sign_in, limits, records))
