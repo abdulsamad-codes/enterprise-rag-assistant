@@ -343,21 +343,26 @@ class QueryLogger:
         return "".join(char if char.isprintable() else "_" for char in value)[:64]
 
     def record_sign_in(
-        self, *, user: str | None, status: str, request_id: str, method: str = "local",
-        reason: str | None = None,
+        self, *, user: str | None, status: str, request_id: str | None, method: str = "local",
+        reason: str | None = None, not_logged: int = 0,
     ) -> None:
         """Record an attempt to sign in. An unknown name is passed as None, never as typed.
 
         The reason is one of our own codes, never text from the request or the provider.
+        not_logged counts earlier failures of this kind that got no line of their own. A line
+        that is written only to bring this number belongs to no request.
         """
-        self._add({
+        event = {
             "event": "sign_in",
             "request_id": request_id,
             "user": self._safe(user),
             "status": status,
             "method": method,
             "reason": reason,
-        })
+        }
+        if not_logged:
+            event["not_logged"] = not_logged
+        self._add(event)
 
     def record_sign_out(self, *, user: str, request_id: str) -> None:
         """Record that a user ended a token."""

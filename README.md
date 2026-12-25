@@ -9,7 +9,8 @@ Phase 3 is in progress. The CLI supports ingestion, keyword search and generated
 ## Stack
 
 - **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
-- **Planned:** search by meaning with a local model ([design](docs/09-embeddings-design.md)), Streamlit, Docker
+- **Optional, off by default:** search by meaning with a local model ([design](docs/09-embeddings-design.md))
+- **Planned:** Streamlit, Docker
 
 ## Setup and tests
 
@@ -41,6 +42,22 @@ The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails u
 
 Run the tests with `.\.venv\Scripts\python.exe -m pytest -q`. CI runs the same tests on Linux and Windows for every pull request.
 
+## Search by meaning (optional)
+
+This finds pages that use other words than the question. It is off unless you switch it on:
+
+1. Install its packages: `pip install --no-deps --require-hashes -r requirements-embeddings.txt`.
+2. Download the two model files and check their SHA-256. [Section 6 of the design](docs/09-embeddings-design.md#6-the-model-file) names both. Keep `model_quint8_avx2.onnx` in a folder called `onnx`, beside `tokenizer.json`.
+3. Set both settings, for `ingest` and for the service, then run `ingest`. The first run can take many minutes.
+
+```powershell
+$env:EMBEDDINGS_ENABLED = "1"
+$env:EMBEDDINGS_MODEL_DIR = "C:\models\granite97m"
+.\.venv\Scripts\python.exe -m src.cli ingest
+```
+
+**Privacy:** the model runs on your own computer. But with this on, a question that shares no word with any page is also sent to the model provider, together with the closest pages the person may read.
+
 ## Query logs
 
 Authenticated API queries write JSON lines asynchronously to `logs/queries.jsonl`.
@@ -60,7 +77,7 @@ failure makes subsequent requests return service unavailable.
 
 - [Requirements](docs/01-requirements.md)
 - [Design](docs/02-design.md)
-- [Search by meaning (planned)](docs/09-embeddings-design.md)
+- [Search by meaning (off by default)](docs/09-embeddings-design.md)
 - [Data sources](docs/data-sources.md)
 - [Known limits](docs/known-limits.md)
 

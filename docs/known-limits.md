@@ -47,7 +47,7 @@ Search finds pages in any language. This says nothing about how well the model a
 - A question of one letter in those scripts finds that letter only where it stands alone, not inside longer text.
 - Simplified and traditional Chinese characters do not match each other.
 
-Search by meaning (`docs/09-embeddings-design.md`) is built, but no setting switches it on yet. Once it is on, it leaves this limit.
+Search by meaning (`docs/09-embeddings-design.md`) does not have this limit. It is off unless `EMBEDDINGS_ENABLED` is `1`.
 
 - It always finds something. Even a question without words, such as "?!", gets the closest pages the person may read, and both go to the model provider. Today such a question finds nothing and never leaves the server.
 
@@ -89,7 +89,12 @@ These are not recorded by any test. They were found by review, so there is no ru
 - Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this when local accounts stay off.
 - A ticket from company sign-in is not tied to the browser that receives it. Someone could send a colleague a link with their own fresh ticket, and the colleague would then be signed in as the sender. It gives no access to the colleague's documents, and works once within 60 seconds. The interface should show who is signed in.
 - Live tokens are remembered in memory, so a restart signs everyone out, and a second API worker would refuse tokens issued by the first. Version 1 runs one worker.
-- Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
+- Failed sign-ins are limited per name, not in total. A flood of false passwords with random names still writes a line for each attempt, so the proxy in front of the service must limit requests per address.
+- Bad tickets and failed company sign-ins without a known user write at most five lines a minute for each reason. The rest are counted in `not_logged` on a later line of the same reason, so the lines plus `not_logged` give the exact number. A line that only brings the number has no request ID, and is written when the minute is over or the service stops. The number is kept in memory, so it is lost if the service crashes, or stops while the log cannot be written.
+- During such a flood, the failed ticket of a real user may have no line of its own. It is only counted, so their request ID may be missing from the log.
+- There is no shared limit on bad tickets. It would also refuse real users with a good ticket, so anyone could stop company sign-in for everybody by sending bad ones. Guessing a ticket is not a realistic attack: each one is long and random, works once and ends after 60 seconds.
+- While the company's provider cannot be reached, each attempt at a company sign-in still writes its own line (`unavailable`), however many there are.
+- A request body must arrive within 10 seconds (`LIMIT_REQUEST_BODY_SECONDS`). The service has no such limit for the headers, because it never sees a request whose headers are only half sent. The proxy in front must limit how long the headers may take, or someone can hold many connections open.
 - The sign-in line does not stop a flood either. False sign-ins with many names can fill it, and real users of the same way to sign in are then refused until the flood ends. Password sign-in and company sign-in have a line each, so one does not block the other. By default 500 people can wait in each, up to 1,000 in total, for at most 10 seconds.
 - A company user may wait in the line twice: once before going to the provider and once when coming back. If the line is full at the second step, they have to start again.
 - The query log can store a sentence that is shaped like one of our pages. A removed citation is logged when it ends in `.md` or `.pdf` plus a chunk number and a path rule covers it, so `finance/The CEO earns 5 million.md#000` is stored although no such page exists. Other text is only counted.
@@ -108,10 +113,12 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 Found by review; no test records it.
 
-- CI never runs the real embedding model, because it does not download it. The Linux job installs the model's packages and tests the search with a small stand-in, including who may see what. The Windows job goes without the packages. The tests that need the real model are skipped in both. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet: `ingest` can store vectors, but no command or setting switches that on.
+- CI never runs the real embedding model, because it does not download it. The Linux job installs the model's packages and tests the search with a small stand-in, including who may see what. The Windows job goes without the packages. The tests that need the real model are skipped in both. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`.
 - The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage
 
 - A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
-- `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. This matters only once search by meaning is switched on.
+- `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. Until then the service does not start, or stops answering if it was running. This matters only with search by meaning switched on.
+- A wrong `EMBEDDINGS_ENABLED` or `EMBEDDINGS_MODEL_DIR`, or a missing or damaged model file, stops `ingest` before it changes anything. Pages that left the manifest are then still served, and the error says so. Correct the setting and run `ingest` again. To remove a withdrawn page at once, stop the service.
+- With search by meaning on, a page without current vectors is found only by its words until `ingest` has finished. Run `ingest` with the same settings as the service: without them it makes no vectors for changed pages, and the service then refuses its next start. The service writes how many there are to its own output, not to the audit log, and only when the number changes. It names no pages. `/health` does not show it, because anyone can read that address.
