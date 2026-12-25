@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import stat
+import time
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -32,6 +33,10 @@ _CHUNK_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}#[0-9]{3,6}")
 # A name may also hold spaces and other letters, and then a sentence can have this shape.
 _PAGE_CHUNK_ID = re.compile(r"([^#]{1,200}\.(?:md|pdf))#[0-9]{3,6}", re.IGNORECASE)
 _MAX_REMOVED = 20
+
+# Seconds before the daily change is tried again while another program has the file open. Each
+# try closes the file and opens it again, so not with every record.
+_CHANGE_PAUSE = 60
 
 # The event that says an unfinished last line was removed.
 _REPAIRED = "log_repaired"
@@ -188,6 +193,8 @@ class _QueryFileHandler(TimedRotatingFileHandler):
 
     # Where the line that is being written starts. Still set after a write that failed.
     _line_start: int | None = None
+    # Not before this time is a daily change that failed tried again.
+    _next_change = 0
 
     def _open(self):
         # Also called for the new file of each day. Without a buffer: one would keep the rest of
@@ -201,7 +208,7 @@ class _QueryFileHandler(TimedRotatingFileHandler):
         self._remove_piece()
         if self.shouldRollover(record):
             self.doRollover()
-        if self.stream is None:  # The daily change could not open the new file last time.
+        if self.stream is None:  # The daily change closed it. Fails if there is no new file.
             self.stream = self._open()
         self._line_start = os.fstat(self.stream.fileno()).st_size
         try:
@@ -216,6 +223,36 @@ class _QueryFileHandler(TimedRotatingFileHandler):
             self._remove_piece()
             raise
         self._line_start = None
+
+    def doRollover(self):
+        """Start the file of a new day, or go on in the old one if it cannot be renamed.
+
+        Python's own version raises then, and every sign-in and question would be refused until
+        the other program lets go. Which file a record is in matters less than the record.
+        """
+        now = int(time.time())
+        if now < self._next_change:
+            return
+        started = time.gmtime(self.rolloverAt - self.interval)
+        dated = f"{self.baseFilename}.{time.strftime(self.suffix, started)}"
+        # A file that already has the name is never overwritten. Two days then share a file.
+        if not os.path.exists(dated):
+            # Windows does not rename a file that we have open ourselves.
+            if self.stream is not None:
+                self.stream.close()
+                self.stream = None
+            try:
+                os.rename(self.baseFilename, dated)
+            except OSError:
+                self._next_change = now + _CHANGE_PAUSE
+                return
+        # Before anything else can fail, or the next change would never come.
+        self.rolloverAt = self.computeRollover(now)
+        for old in self.getFilesToDelete():
+            try:
+                os.remove(old)
+            except OSError:
+                pass  # Also in use. The next daily change finds it again.
 
     def _remove_piece(self) -> None:
         """Cut off what a failed write left behind, and nothing that anybody else wrote."""
