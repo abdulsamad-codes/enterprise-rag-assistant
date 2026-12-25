@@ -5,12 +5,15 @@ import os
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore
 from uuid import uuid4
 
 import jwt
 
 from src.api.passwords import matches, require_strong_hash
+from src.api.token_store import (
+    Entry, InMemoryTicketStore, InMemoryTokenStore, TicketStore, TokenStore,
+)
 from src.core.config import ROLE_DEPARTMENTS
 
 # Each check uses 19 MiB on purpose, so a burst of sign-ins waits instead of filling memory.
@@ -37,6 +40,7 @@ class TokenAuth:
     def __init__(
         self, secret: str, users: dict[str, tuple[str, str]],
         now: Callable[[], datetime] = _utc_now, company_sign_in: bool = False,
+        tokens: TokenStore | None = None, tickets: TicketStore | None = None,
     ) -> None:
         # A long secret prevents accidentally running with a guessable demo default.
         if not isinstance(secret, str) or len(secret.encode("utf-8")) < 32:
@@ -60,13 +64,13 @@ class TokenAuth:
         # Copy the mapping so callers cannot change the role policy after validation.
         self._users = {name: (stored, role) for name, (stored, role) in users.items()}
         self._now = now
-        # Token ID -> user, role and expiry. Only a token listed here is accepted, so logout is a
-        # removal. The list is lost on restart, which is also the only time users are read:
-        # a changed password or role therefore ends every token issued before it.
-        self._live: dict[str, tuple[str, str, datetime]] = {}
-        # Ticket -> user, role and expiry, for company users on their way back to the UI.
-        self._tickets: dict[str, tuple[str, str, datetime]] = {}
-        self._lock = Lock()
+        # Only a token kept here is accepted, so logout is a removal. In memory the list is lost
+        # on restart, which is also the only time users are read: a changed password or role
+        # therefore ends every token issued before it. A store that outlives a restart must
+        # refuse those tokens itself.
+        self._tokens = InMemoryTokenStore(now) if tokens is None else tokens
+        # For company users on their way back to the UI.
+        self._tickets = InMemoryTicketStore(now) if tickets is None else tickets
 
     @classmethod
     def from_env(cls, company_sign_in: bool = False) -> "TokenAuth":
@@ -135,10 +139,7 @@ class TokenAuth:
             self._secret,
             algorithm="HS256",
         )
-        with self._lock:
-            # Forget expired tokens here, so the list cannot grow without end.
-            self._live = {key: item for key, item in self._live.items() if item[2] > issued}
-            self._live[token_id] = (user, role, expires)
+        self._tokens.add(token_id, Entry(user, role, expires))
         return token
 
     def issue_ticket(self, user: str, role: str) -> str:
@@ -147,39 +148,32 @@ class TokenAuth:
         The browser carries it to the UI in an address. A token must not travel that way,
         because addresses are kept in histories and server logs.
         """
-        ticket, now = token_urlsafe(32), self._now()
-        with self._lock:
-            self._tickets = {key: item for key, item in self._tickets.items() if item[2] > now}
-            self._tickets[ticket] = (user, role, now + TICKET_TIME)
+        ticket = token_urlsafe(32)
+        self._tickets.add(ticket, Entry(user, role, self._now() + TICKET_TIME))
         return ticket
 
     def redeem(self, ticket: str) -> tuple[str, str]:
         """Use up a ticket and return its user and role, or raise ValueError."""
-        with self._lock:
-            # Removing is the test, so of two uses at once only one succeeds.
-            entry = self._tickets.pop(ticket, None)
-        if entry is None or entry[2] <= self._now():
+        entry = self._tickets.take(ticket)
+        if entry is None:
             raise ValueError("Invalid ticket")
-        return entry[0], entry[1]
+        return entry.user, entry.role
 
     def waiting_tickets(self) -> int:
         """How many tickets are being remembered."""
-        with self._lock:
-            return len(self._tickets)
+        return self._tickets.count()
 
     def logout(self, token: str) -> str:
         """End this token and return its user. The user's other tokens keep working."""
         claims = self._claims(token)
-        with self._lock:
-            # Removing is the test, so of two logouts at once only one succeeds.
-            if self._live.pop(claims["jti"], None) is None:
-                raise ValueError("Invalid token")
+        # Removing is the test, so of two logouts at once only one succeeds.
+        if not self._tokens.remove(claims["jti"]):
+            raise ValueError("Invalid token")
         return claims["sub"]
 
     def live_tokens(self) -> int:
         """How many tokens are being remembered."""
-        with self._lock:
-            return len(self._live)
+        return self._tokens.count()
 
     def knows(self, username: str) -> bool:
         """Tell whether this name is configured. For the log only, never for a reply."""
@@ -204,9 +198,8 @@ class TokenAuth:
             )
         except (jwt.PyJWTError, ValueError, TypeError) as error:
             raise ValueError("Invalid token") from error
-        with self._lock:
-            live = self._live.get(claims["jti"])
-        if live is None or live[:2] != (claims["sub"], claims["role"]):
+        live = self._tokens.find(claims["jti"])
+        if live is None or (live.user, live.role) != (claims["sub"], claims["role"]):
             raise ValueError("Invalid token")
         if not claims["sub"].startswith(COMPANY_PREFIX):
             # Check current configuration too, so removed users and changed roles fail closed.
