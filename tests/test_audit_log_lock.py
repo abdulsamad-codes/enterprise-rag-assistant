@@ -219,9 +219,9 @@ def test_after_a_crash_the_file_works_again(path, keeper, cut_short):
     lines = path.read_bytes().splitlines()
     assert json.loads(lines[-1])["user"] == "keeper"
     if cut_short:
-        assert lines[1] == b'{"half'
-    else:
-        assert verify_log(log_files(path)) == (2, None)
+        assert json.loads(lines[1])["event"] == "log_repaired"
+    assert verify_log(log_files(path)) == (len(lines), None)
+    assert len(lines) == (3 if cut_short else 2)
 
 
 # --- the daily file ---

@@ -33,6 +33,9 @@ _CHUNK_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}#[0-9]{3,6}")
 _PAGE_CHUNK_ID = re.compile(r"([^#]{1,200}\.(?:md|pdf))#[0-9]{3,6}", re.IGNORECASE)
 _MAX_REMOVED = 20
 
+# The event that says an unfinished last line was removed.
+_REPAIRED = "log_repaired"
+
 
 def _hash(line: bytes) -> str:
     return hashlib.sha256(line).hexdigest()
@@ -78,6 +81,49 @@ def log_period(paths: list[Path]) -> tuple[str, str]:
     """
     rows = [row for path in paths for row in Path(path).read_bytes().splitlines()]
     return _time_of(rows[0]), _time_of(rows[-1])
+
+
+def count_repairs(paths: list[Path]) -> int:
+    """Return how often a start removed an unfinished last line. For files that verify_log passed."""
+    rows = (json.loads(row) for path in paths for row in Path(path).read_bytes().splitlines())
+    return sum(row.get("event") == _REPAIRED for row in rows)
+
+
+def _repair(path: Path) -> int:
+    """Remove a last line that a crash cut short. Returns how many bytes were removed.
+
+    Every line is written with its line end, so only a missing one shows that writing stopped
+    halfway. Anything else that looks wrong stays as it is, for verify_log to report.
+    """
+    if not path.is_file():
+        return 0
+    before = path.stat()
+    with path.open("r+b") as stream:
+        start = max(0, before.st_size - _TAIL_BYTES)
+        stream.seek(start)
+        tail = stream.read()
+        piece = tail[tail.rfind(b"\n") + 1:]
+        if not piece:
+            return 0
+        # Longer than any record of ours, so no crash of ours made it.
+        not_ours = start > 0 and len(piece) == len(tail)
+        if not_ours or _is_record(piece):
+            # Only the line end is missing. The line stays, and the next one starts below it.
+            stream.write(b"\n")
+            removed = 0
+        else:
+            stream.truncate(before.st_size - len(piece))
+            removed = len(piece)
+    # The daily change goes by this time. With today's, yesterday's file would get today's lines.
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    return removed
+
+
+def _is_record(line: bytes) -> bool:
+    try:
+        return isinstance(json.loads(line), dict)
+    except (ValueError, RecursionError):
+        return False
 
 
 def _time_of(line: bytes) -> str:
@@ -138,13 +184,47 @@ class AuditLog(Protocol):
 
 
 class _QueryFileHandler(TimedRotatingFileHandler):
-    def _open(self):
-        # Also called for the new file of each day.
-        return open(self.baseFilename, self.mode, encoding=self.encoding, opener=owner_only)
+    """Writes each line whole or not at all, and a new file each day."""
 
-    def handleError(self, _record):
-        # The default handler can print the log record, including opted-in content.
-        raise RuntimeError("Query log write failed") from None
+    # Where the line that is being written starts. Still set after a write that failed.
+    _line_start: int | None = None
+
+    def _open(self):
+        # Also called for the new file of each day. Without a buffer: one would keep the rest of
+        # a failed line and write it later, behind our back.
+        return open(self.baseFilename, "ab", buffering=0, opener=owner_only)
+
+    def emit(self, record):
+        """Write one line, or raise. The usual emit prints the record, which may hold a question."""
+        rest = (self.format(record) + "\n").encode("ascii")
+        # Before the daily change, or the piece would move into yesterday's file.
+        self._remove_piece()
+        if self.shouldRollover(record):
+            self.doRollover()
+        if self.stream is None:  # The daily change could not open the new file last time.
+            self.stream = self._open()
+        self._line_start = os.fstat(self.stream.fileno()).st_size
+        try:
+            while rest:
+                # The system may take only a part, for example the last free space on a disk.
+                written = self.stream.write(rest)
+                if not written:
+                    raise OSError("nothing was written")
+                rest = rest[written:]
+        except OSError:
+            # Now, because the service may be stopped before the next try.
+            self._remove_piece()
+            raise
+        self._line_start = None
+
+    def _remove_piece(self) -> None:
+        """Cut off what a failed write left behind, and nothing that anybody else wrote."""
+        if self._line_start is None:
+            return
+        # Never when the file is shorter: truncate would then fill it up with zeros.
+        if os.fstat(self.stream.fileno()).st_size > self._line_start:
+            self.stream.truncate(self._line_start)
+        self._line_start = None
 
 
 class QueryLogger:
@@ -163,7 +243,7 @@ class QueryLogger:
         except FileInUse:
             raise AuditLogInUse() from None
         try:
-            self._open(path)
+            removed = self._open(path)
         except BaseException:
             self._file_lock.release()
             raise
@@ -181,19 +261,21 @@ class QueryLogger:
         self._pending: str | None = None
         self._worker = Thread(target=self._run, name="query-log", daemon=True)
         self._worker.start()
+        if removed:
+            # Not in silence: somebody can also cut off the end on purpose.
+            self._add({"event": _REPAIRED, "removed_bytes": removed})
 
-    def _open(self, path: Path) -> None:
+    def _open(self, path: Path) -> int:
+        """Open the log and return how many bytes of an unfinished line were removed."""
         self._close_to_others(log_files(path))
+        removed = _repair(path)
         # Read before the file is opened for writing, so a restart continues the chain.
-        self._previous, torn = self._last_line(path)
+        self._previous = self._last_line(path)
         self._handler = _QueryFileHandler(
-            path, when="midnight", backupCount=7, utc=True, encoding="utf-8"
+            path, when="midnight", backupCount=7, utc=True
         )
         self._handler.setFormatter(logging.Formatter("%(message)s"))
-        if torn:
-            # A crash cut the last line short. Start a new one instead of adding to it.
-            self._handler.stream.write("\n")
-            self._handler.flush()
+        return removed
 
     @staticmethod
     def _close_to_others(files: list[Path]) -> None:
@@ -205,17 +287,16 @@ class QueryLogger:
                 file.chmod(0o600)
 
     @staticmethod
-    def _last_line(path: Path) -> tuple[str | None, bool]:
-        """Return the hash of the last line written, and whether it was cut short."""
+    def _last_line(path: Path) -> str | None:
+        """Return the hash of the last line written."""
         for file in reversed(log_files(path)):
             with file.open("rb") as stream:
                 size = stream.seek(0, 2)
                 stream.seek(max(0, size - _TAIL_BYTES))
                 tail = stream.read()
             if tail.strip():
-                torn = file == path and not tail.endswith(b"\n")
-                return _hash(tail.splitlines()[-1]), torn
-        return None, False
+                return _hash(tail.splitlines()[-1])
+        return None
 
     @staticmethod
     def _safe(value: str | None) -> str | None:
