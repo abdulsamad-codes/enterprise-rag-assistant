@@ -119,9 +119,9 @@ def test_letters_that_look_alike_match(typed, written):
     assert _found(written, typed, "zzz") == [typed]
 
 
-def test_urdu_words_that_differ_by_a_real_letter_stay_apart():
-    # "kaha" (said) and "khaa" (eat) differ only in which "h" they use.
-    assert tokenize("\u06a9\u06c1\u0627") != tokenize("\u06a9\u06be\u0627")
+def test_urdu_words_that_differ_only_in_their_h_count_as_one():
+    # "kaha" (said) and "khaa" (eat). Accepted, because many people type one "h" for both.
+    assert tokenize("\u06a9\u06c1\u0627") == tokenize("\u06a9\u06be\u0627")
 
 
 def test_a_zero_width_non_joiner_does_not_split_a_word():

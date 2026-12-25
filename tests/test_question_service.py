@@ -4,7 +4,6 @@ The API and the command line each had their own copy of these steps. A rule that
 only one copy, such as the access filter, would leave the other one open.
 """
 
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,6 +20,7 @@ from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.settings import TOP_K
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 
 def chunk(chunk_id, department, text, **more):
@@ -59,9 +59,7 @@ class Model:
     """Cites the IDs it is told to, and keeps the prompts it was sent."""
 
     def __init__(self, *citations, error=None):
-        self.reply = json.dumps(
-            {"answer": "Ask your manager.", "citations": list(citations)}
-        )
+        self.reply = model_reply(*citations, answer="Ask your manager.")
         self.error = error
         self.prompts = []
         self.made = 0

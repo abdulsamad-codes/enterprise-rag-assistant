@@ -14,6 +14,7 @@ from src.core.query_log import QueryLogger, verify_log
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 CHUNK = "general/a.md#000"
@@ -34,7 +35,7 @@ def path(tmp_path, monkeypatch):
 def replying(*citations):
     class Provider:
         def generate(self, _prompt):
-            return Completion(json.dumps({"answer": "Use the form.", "citations": list(citations)}), 4, 2)
+            return Completion(model_reply(*citations), 4, 2)
 
     return Provider
 

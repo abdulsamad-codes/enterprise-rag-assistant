@@ -12,6 +12,7 @@ from src.core.chunk_store import ChunkStore
 from src.core.query_log import QueryLogger
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
@@ -90,7 +91,7 @@ def test_successful_answer_returns_only_the_public_response_fields(auth):
     class Provider:
         def generate(self, _prompt):
             return Completion(
-                '{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}',
+                model_reply("finance/expenses.md#000", answer="Submit a receipt."),
                 prompt_tokens=42,
                 completion_tokens=10,
             )
@@ -166,7 +167,7 @@ def test_index_is_loaded_from_the_chunk_store(auth, tmp_path):
 
     class Provider:
         def generate(self, _prompt):
-            return Completion('{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}')
+            return Completion(model_reply("finance/expenses.md#000", answer="Submit a receipt."))
 
     client = TestClient(create_app(db_path=path, client_factory=Provider, auth=auth))
     response = client.post("/ask", json={"question": "reimbursement"}, headers=login(client, "alice"))
@@ -271,7 +272,7 @@ def test_successful_query_logs_scores_citations_and_token_counts(auth, query_eve
     class Provider:
         def generate(self, _prompt):
             return Completion(
-                '{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}',
+                model_reply("finance/expenses.md#000", answer="Submit a receipt."),
                 prompt_tokens=12, completion_tokens=5,
             )
 
@@ -303,7 +304,7 @@ def test_the_api_serves_again_once_the_query_log_recovers(auth, tmp_path, monkey
     class Provider:
         def generate(self, _prompt):
             return Completion(
-                '{"answer": "Claim it in the portal.", "citations": ["finance/expenses.md#000"]}',
+                model_reply("finance/expenses.md#000", answer="Claim it in the portal."),
                 prompt_tokens=10,
                 completion_tokens=5,
             )
@@ -411,7 +412,7 @@ def test_ask_keeps_serving_from_the_warm_index_when_the_database_disappears(auth
 
     class Provider:
         def generate(self, _prompt):
-            return Completion('{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}')
+            return Completion(model_reply("finance/expenses.md#000", answer="Submit a receipt."))
 
     database = tmp_path / "chunks.db"
     _store_with_one_chunk(database)
@@ -482,7 +483,7 @@ def test_a_deleted_document_stops_being_served_without_a_restart(auth, tmp_path)
 
     class Provider:
         def generate(self, _prompt):
-            return Completion('{"answer":"Submit a receipt.","citations":["finance/expenses.md#000"]}')
+            return Completion(model_reply("finance/expenses.md#000", answer="Submit a receipt."))
 
     database = tmp_path / "chunks.db"
     _store_with_one_chunk(database)
