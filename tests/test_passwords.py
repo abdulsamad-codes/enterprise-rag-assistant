@@ -1,8 +1,10 @@
 """Local passwords are stored only as Argon2id hashes (NFR-08)."""
 
+import asyncio
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import argon2
 import pytest
@@ -12,7 +14,7 @@ from src import cli
 from src.api import auth as auth_module
 from src.api.app import create_app
 from src.api.auth import MAX_CHECKS_AT_ONCE, TokenAuth
-from src.api.limits import MAX_SIGN_INS_AT_ONCE, LimitExceeded, SignInLimiter
+from src.api.limits import MAX_SIGN_INS_AT_ONCE, Limits, LineFull, SignInLine
 from src.api.passwords import hash_password, matches, require_strong_hash
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
@@ -164,35 +166,87 @@ def test_only_a_few_passwords_are_checked_at_once(monkeypatch):
 # --- too many sign-ins at the same moment ---
 
 
-def test_sign_ins_beyond_the_limit_are_refused_until_one_finishes():
-    now = [1000.0]
-    limiter = SignInLimiter(clock=lambda: now[0])
-    inside = [limiter.place() for _ in range(MAX_SIGN_INS_AT_ONCE)]
+class Connection:
+    """Stands in for a request whose sender can close the connection."""
+
+    def __init__(self):
+        self.closed = asyncio.Event()
+
+    async def receive(self):
+        await self.closed.wait()
+        return {"type": "http.disconnect"}
+
+
+async def take_every_place(line):
+    inside = [line.place(Connection()) for _ in range(MAX_SIGN_INS_AT_ONCE)]
     for place in inside:
-        place.__enter__()
+        await place.__aenter__()
+    return inside
 
-    with pytest.raises(LimitExceeded) as first:
-        limiter.place().__enter__()
-    with pytest.raises(LimitExceeded) as second:
-        limiter.place().__enter__()
-    now[0] += 60
-    with pytest.raises(LimitExceeded) as later:
-        limiter.place().__enter__()
 
+def test_sign_ins_beyond_the_line_are_refused_until_one_finishes():
+    now = [1000.0]
+
+    async def run():
+        line = SignInLine(Limits(sign_ins_waiting=1), clock=lambda: now[0])
+        inside = await take_every_place(line)
+        waiting = asyncio.create_task(line.place(Connection()).__aenter__())
+        await asyncio.sleep(0)
+        refusals = []
+        for seconds in (0, 0, 60):
+            now[0] += seconds
+            with pytest.raises(LineFull) as refused:
+                await line.place(Connection()).__aenter__()
+            refusals.append(refused.value)
+        await inside[0].__aexit__(None, None, None)
+        await asyncio.wait_for(waiting, 5)
+        return refusals
+
+    refusals = asyncio.run(run())
     # Only the first refusal in a minute is logged.
-    assert [first.value.first, second.value.first, later.value.first] == [True, False, True]
-    assert first.value.retry_after == 1
-    inside[0].__exit__(None, None, None)
-    with limiter.place():
-        pass
+    assert [refused.first for refused in refusals] == [True, False, True]
+    assert refusals[0].retry_after == 1
 
 
 def test_a_failed_sign_in_gives_its_place_back():
-    limiter = SignInLimiter()
-    for _ in range(MAX_SIGN_INS_AT_ONCE + 1):
-        with pytest.raises(RuntimeError):
-            with limiter.place():
-                raise RuntimeError
+    async def run():
+        # Nobody may wait long, so a place that is not given back fails the test.
+        line = SignInLine(Limits(sign_in_wait_seconds=1))
+        for _ in range(MAX_SIGN_INS_AT_ONCE + 1):
+            with pytest.raises(RuntimeError):
+                async with line.place(Connection()):
+                    raise RuntimeError
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("steps", range(5))
+@pytest.mark.parametrize("ends", ["closed", "cancelled"])
+def test_a_place_that_comes_as_the_person_leaves_is_not_lost(ends, steps):
+    async def run():
+        line = SignInLine(Limits(sign_in_wait_seconds=1))
+        inside = await take_every_place(line)
+        connection = Connection()
+        leaving = asyncio.create_task(line.place(connection).__aenter__())
+        await asyncio.sleep(0.05)
+        # The place comes at each possible moment while the line notices that the person left.
+        if ends == "closed":
+            connection.closed.set()
+            for _ in range(steps):
+                await asyncio.sleep(0)
+            await inside[0].__aexit__(None, None, None)
+        else:
+            await inside[0].__aexit__(None, None, None)
+            for _ in range(steps):
+                await asyncio.sleep(0)
+            leaving.cancel()
+        await asyncio.wait({leaving}, timeout=5)
+        if not leaving.cancelled() and leaving.exception() is None:
+            return  # The place came first, and this person has it.
+        async with line.place(Connection()):
+            pass
+
+    asyncio.run(run())
 
 
 @pytest.fixture
@@ -221,9 +275,14 @@ def sign_in(client):
 
 def test_a_busy_service_refuses_and_records_without_using_up_attempts(path, monkeypatch):
     monkeypatch.setattr("src.api.limits.MAX_SIGN_INS_AT_ONCE", 0)
+    monkeypatch.setenv("LIMIT_SIGN_INS_WAITING", "1")
+    monkeypatch.setenv("LIMIT_SIGN_IN_WAIT_SECONDS", "1")
     with TestClient(api()) as client:
-        # More than the ten failures allowed per name.
-        replies = [sign_in(client) for _ in range(12)]
+        # More than the ten failures allowed per name, sent together so they wait only once.
+        with ThreadPoolExecutor(12) as pool:
+            replies = list(pool.map(lambda _: sign_in(client), range(12)))
+        # A wrongly counted attempt would show here as a longer Retry-After.
+        replies.append(sign_in(client))
 
     assert {reply.status_code for reply in replies} == {429}
     assert replies[0].headers["Retry-After"] == "1"
