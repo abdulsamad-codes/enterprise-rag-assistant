@@ -4,6 +4,7 @@ It reads the settings, connects the parts and checks them at startup. The addres
 sign_in.py, questions.py and health.py.
 """
 
+import asyncio
 import os
 import time
 from contextlib import asynccontextmanager
@@ -29,6 +30,10 @@ from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.live_index import IndexUnavailable, LiveIndex
+
+
+# How often to look for floods of failed sign-ins whose minute is over.
+FLOOD_CHECK_SECONDS = 1
 
 
 class StartupError(RuntimeError):
@@ -57,6 +62,12 @@ def create_app(
     records = Records(make_logger)
     sign_in = SignInWays(auth, oidc, ui_url)
 
+    async def write_counts():
+        # A flood can simply end, and then no later failure would bring its number.
+        while True:
+            await asyncio.sleep(FLOOD_CHECK_SECONDS)
+            records.write_counts()
+
     @asynccontextmanager
     async def lifespan(_app):
         problem = startup_problem() or records.problem()
@@ -64,9 +75,11 @@ def create_app(
         # prints those too, and they can quote a path or a setting.
         if problem:
             raise StartupError(problem)
+        counts = asyncio.create_task(write_counts())
         try:
             yield
         finally:
+            counts.cancel()
             model.close()
             records.close()
 
@@ -78,7 +91,7 @@ def create_app(
     # Without the description at /openapi.json, FastAPI adds none of the other pages either.
     docs = os.environ.get("API_DOCS", "")
     app = FastAPI(lifespan=lifespan, openapi_url="/openapi.json" if docs == "1" else None)
-    app.add_middleware(BodyLimit)
+    app.add_middleware(BodyLimit, seconds=limits.request_body_seconds)
     # Added last, so it runs first and even a refused body gets an ID.
     app.add_middleware(RequestId)
 

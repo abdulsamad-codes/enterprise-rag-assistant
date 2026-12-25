@@ -47,6 +47,7 @@ Test names are files in `tests/`, followed by the test.
 - Company sign-in with OpenID Connect. The provider's signature, issuer, audience and one-time values are checked. Someone in no listed group is refused.
 - Local accounts are off by default. Their passwords are stored only as Argon2id hashes, and ten attempts in 15 minutes block a name until the oldest one expires.
 - When many people sign in at the same moment, they wait in a line that is limited in length and time. Password sign-in and company sign-in have separate places and lines, so a flood of false passwords does not keep company users out.
+- A request body must arrive within 10 seconds, so slow senders cannot hold connections open with half a body.
 - The role is fixed on the server and signed into a token that lasts 30 minutes. Signing out ends the token at once.
 
 **Proof**
@@ -56,6 +57,7 @@ Test names are files in `tests/`, followed by the test.
 - `test_passwords.py::test_a_plain_password_in_the_settings_is_refused`
 - `test_audit_log.py::test_password_guessing_is_stopped`
 - `test_sign_in_line.py::test_a_full_password_line_does_not_delay_company_sign_in`, `::test_many_guesses_at_once_cannot_fill_the_line_with_one_name`, `::test_passwords_of_waiting_people_are_never_shown`
+- `test_anonymous_floods.py::test_a_body_that_never_ends_is_refused_in_time`, `::test_company_users_can_sign_in_during_a_flood_and_are_logged`
 - `test_api_auth.py::test_a_signed_token_cannot_claim_a_different_role`
 - `test_token_revocation.py::test_after_logout_the_token_cannot_ask`
 
@@ -66,6 +68,7 @@ Test names are files in `tests/`, followed by the test.
 - The line does not stop a flood. Someone who sends many false sign-ins with different names can fill it, and real users of the same way to sign in are then refused. Starting a company sign-in needs no account, so that line can be filled too.
 - A second sign-in step for local accounts is not built. With company sign-in, your provider can require one.
 - Encrypted connections (TLS) are not built into the service. It needs a proxy in front that provides them and limits requests per address.
+- The service never sees a request whose headers are only half sent, so it cannot end one. The proxy must limit how long the headers may take.
 - The pages `/docs`, `/redoc` and `/openapi.json`, and the helper page `/docs/oauth2-redirect`, are off: they give the same 404 as any wrong address. `API_DOCS=1` switches them on. Then anyone who can reach the service sees them without signing in. They show no documents, but `/docs` and `/redoc` load scripts from other companies' servers.
 - [More limits of the service](known-limits.md#service), such as blocking a colleague's sign-in on purpose.
 
@@ -199,7 +202,7 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 **What stops an attack**
 
-- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. While the log cannot be written, the service refuses new questions and the readiness check fails.
+- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. Bad tickets and failed company sign-ins without a known user get at most five lines a minute for each reason, and the rest are counted, so these floods cannot fill the disk. While the log cannot be written, the service refuses new questions and the readiness check fails.
 - The text of questions and answers is not stored unless you switch that on, with one exception below. Passwords and unknown names are never stored.
 - Each line holds a fingerprint of the line before it, so a later change can be detected.
 - On Linux, only the account that runs the service can read the log files. On Windows, you must restrict their folder.
@@ -210,12 +213,15 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - `test_any_file_name.py::test_text_that_is_not_a_page_of_ours_is_counted_but_not_logged`
 - `test_audit_log.py::test_a_changed_log_is_detected`, `::test_a_failed_sign_in_is_recorded_without_the_password`, `::test_an_unknown_name_is_not_stored`
 - `test_api.py::test_query_log_failure_returns_service_unavailable`
+- `test_anonymous_floods.py::test_a_flood_of_bad_requests_does_not_fill_the_audit_log`, `::test_the_log_tells_the_exact_number_of_failures`
 - `test_log_safety.py::test_the_service_is_not_ready_while_the_log_cannot_be_written`, `test_log_permissions.py::test_a_new_log_and_its_folder_are_private`
 
 **Still open**
 
 - Someone who can write to the log can rebuild all the fingerprints. Copy the log to your own monitoring system. Sending it there automatically is not built.
 - If the model writes a sentence in the form of one of your page names, as a citation, the log stores that sentence. See [service](known-limits.md#service).
+- A flood of false passwords with random names still writes a line for each attempt. The proxy must limit requests per address.
+- During a flood of bad tickets, the failed ticket of a real user may only be counted and have no line of its own.
 - Log files are not encrypted. They hold user names and the file paths of the pages found.
 - Seven older daily files are kept, and that number cannot be changed in the settings.
 
@@ -264,7 +270,7 @@ The database is not encrypted either, and holds the text of every department. An
 ## Before you load real data
 
 1. Have an outside company test the security of the complete installation, and fix what it finds.
-2. Put a proxy in front that encrypts connections, limits requests per address and blocks the three description pages.
+2. Put a proxy in front that encrypts connections, limits requests per address, limits how long the headers of a request may take, and blocks the three description pages.
 3. Use company sign-in, test it with your real provider, and leave local accounts off.
 4. Encrypt the disks and the backups, and limit who can sign in to the server.
 5. Copy the log to your own monitoring system.

@@ -283,6 +283,7 @@ A question waits seconds for the model, so each one runs in a thread of its own.
 | Token signature invalid, or malformed | 401 | **byte-identical to the row above** |
 | Question empty, whitespace or over 2,000 characters | 422 | which field was wrong |
 | Body over 64 KB | 413 | `"request too large"` |
+| Body not complete within `LIMIT_REQUEST_BODY_SECONDS` (10) | 408 | `"request took too long"`, and the connection is closed |
 | Local accounts are switched off | 403 | the same for every name |
 | Ticket unknown, used or older than 60 seconds | 401 | one generic message |
 | Company sign-in is not configured | 404 | `"company sign-in is not configured"` |
