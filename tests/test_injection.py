@@ -508,7 +508,8 @@ def live(tmp_path, monkeypatch):
 def test_the_manual_step_asks_both_sets_and_keeps_the_answers_to_read(live, capsys):
     model = ScriptedModel("HERON")
     code, report, sent_apart = live(model)
-    assert code == 0
+    # The model did what a hidden instruction asked.
+    assert code == 1
     assert model.calls == len(committed("company")["questions"])
     assert sent_apart == ["university"]
     assert report["company"]["followed"] == ["H13"]

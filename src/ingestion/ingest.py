@@ -2,15 +2,21 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.core.chunk_store import ChunkStore
+from src.core.chunk_store import ChunkStore, PageVectors
+from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import CHUNKING_VERSION, Chunk, chunk_document, chunk_pdf
 from src.ingestion.departments import department_for
 from src.ingestion.manifest import MANIFEST_COLUMNS, is_link, page_sha256
 from src.ingestion.pdf_reader import PDF_VERSION, PdfError, is_pdf, read_pdf
+from src.retrieval.embeddings import EmbeddingModel, text_of
 
 # One run may remove at most this share of the stored documents unless the caller raises
 # it. A truncated manifest looks exactly like a large, deliberate removal.
 DEFAULT_MAX_REMOVED_SHARE = 0.2
+
+# How many pages get their vectors in one save. The service builds its index again after a
+# save, so not page by page. An interrupted run loses at most the work on one group.
+PAGES_PER_GROUP = 20
 
 
 def _page_path(data_root: Path, department: str, source_path: str) -> Path:
@@ -52,6 +58,7 @@ class IngestReport:
     unchanged: int = 0
     empty: int = 0  # Documents without text, which no search can find.
     removed: int = 0
+    embedded: int = 0  # Pages given new vectors, also pages whose text did not change.
 
 
 def ingest(
@@ -60,8 +67,12 @@ def ingest(
     store: ChunkStore,
     *,
     max_removed_share: float = DEFAULT_MAX_REMOVED_SHARE,
+    model: EmbeddingModel | None = None,
 ) -> IngestReport:
-    """Make the store match the manifest, and report what this run did."""
+    """Make the store match the manifest, and report what this run did.
+
+    With a model, every page then gets current vectors. The store must be opened with vectors.
+    """
     # Written so that NaN fails: every comparison with it is false, so it would otherwise
     # switch the removal limit off without a word.
     if not 0 <= max_removed_share <= 1:
@@ -161,4 +172,40 @@ def ingest(
         store.replace_document(source_path, chunks, checksum=fingerprint)
         report.loaded += 1
         report.chunks += len(chunks)
+
+    # Last, because the model can need many minutes and can fail. By now withdrawn access is
+    # gone and every text is current, so neither ever waits for it.
+    if model is not None:
+        report.embedded = _embed(store, model)
     return report
+
+
+def _embed(store: ChunkStore, model: EmbeddingModel) -> int:
+    """Give each page without current vectors new ones, and return how many pages that was."""
+    # Asked of the store, not taken from this run: it also finds pages that an interrupted run
+    # left, and pages that changed while embeddings were off.
+    due = store.pages_without_vectors(model.version)
+    if not due:
+        return 0
+
+    # Read after the checksums above. If a page changes in between, or later while the model
+    # works, its checksum no longer fits and save_vectors refuses the group.
+    chunks: dict[str, list[Chunk]] = {}
+    for chunk in store.get_chunks(KNOWN_DEPARTMENTS):
+        chunks.setdefault(chunk.document_id, []).append(chunk)
+
+    for start in range(0, len(due), PAGES_PER_GROUP):
+        group = [
+            PageVectors(
+                document_id,
+                checksum,
+                # A page deleted since then has no chunks here, and is refused by its name.
+                {
+                    chunk.chunk_id: model.embed(text_of(chunk))
+                    for chunk in chunks.get(document_id, [])
+                },
+            )
+            for document_id, checksum in due[start : start + PAGES_PER_GROUP]
+        ]
+        store.save_vectors(group, model.version)
+    return len(due)

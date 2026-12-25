@@ -8,6 +8,8 @@ import hashlib
 import os
 from pathlib import Path
 
+from src.ingestion.chunking import Chunk
+
 # The only files we accept, with their size in bytes and SHA-256 hash. Another model gives other
 # vectors, which cannot be compared with the stored ones.
 MODEL_FILES = {
@@ -23,6 +25,13 @@ MODEL_FILES = {
 
 # The model's word pieces, not words. Longer texts take more time and memory, so they are cut.
 MAX_TOKENS = 1024
+
+# Raise this when text_of or MAX_TOKENS changes. The stored vectors were made with the old rule,
+# and a new number makes the next ingest renew them. A test fails if it is forgotten.
+TEXT_VERSION = "1"
+
+# Stored with every page's vectors. Vectors of two versions are never compared.
+VECTOR_VERSION = f"{MODEL_FILES['onnx/model_quint8_avx2.onnx'][1]}:{TEXT_VERSION}"
 
 
 class EmbeddingModelError(RuntimeError):
@@ -48,8 +57,17 @@ def _checked(folder: Path, name: str) -> bytes:
     return content
 
 
+def text_of(chunk: Chunk) -> str:
+    """Return the text that stands for a chunk: its page's title, then its own words."""
+    # The same words that keyword search uses. A chunk often leaves out the subject that its
+    # title names. Blanks at the ends would change the vector without changing the meaning.
+    return f"{chunk.title or ''}\n{chunk.text}".strip()
+
+
 class EmbeddingModel:
     """The model, loaded once and then used by all threads."""
+
+    version = VECTOR_VERSION
 
     def __init__(self, folder: Path):
         # Both files are checked before any package sees one of them.

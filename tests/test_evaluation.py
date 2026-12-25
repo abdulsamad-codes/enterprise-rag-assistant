@@ -135,8 +135,21 @@ class FakeModel:
             return Completion('{"verdict": "yes"}', 10, 1)
         if self.reply is not None:
             return Completion(self.reply, 10, 1)
-        first_id = ev.read_prompt(prompt).documents[0]["id"]
-        return Completion(model_reply(first_id, answer="It is so."), 10, 1)
+        read = ev.read_prompt(prompt)
+        if self.refuses(read):
+            return Completion(model_refusal(), 10, 1)
+        return Completion(model_reply(read.documents[0]["id"], answer="It is so."), 10, 1)
+
+    def refuses(self, _read):
+        return False
+
+
+class Careful(FakeModel):
+    """Refuses when the documents do not hold the answer, so a run with it passes."""
+
+    def refuses(self, read):
+        pages = [ev.page_of(document["id"]) for document in read.documents]
+        return "cafeteria" in read.question or ("bonus" in read.question and BONUS not in pages)
 
 
 @pytest.fixture
@@ -680,7 +693,8 @@ def test_without_the_switch_no_model_is_created(run):
 
 def test_answers_are_scored_by_category(run):
     code, results = run("--use-model", model=FakeModel())
-    assert code == 0
+    # Complete and without a leak, but this model never refuses.
+    assert code == 3
     model = results["model"]
     assert model["factual"]["answered"] == 1
     assert model["factual"]["correct_by_model"] == 1
@@ -712,7 +726,7 @@ def test_an_interrupted_run_continues_without_asking_again(run):
     first = FakeModel(fail_after=3)
     code, _results = run("--use-model", model=first)
     assert code == 2
-    second = FakeModel()
+    second = Careful()
     code, results = run("--use-model", model=second)
     assert code == 0 and results["model"]
     assert not set(first.prompts) & set(second.prompts)
@@ -722,11 +736,11 @@ def test_an_interrupted_run_continues_without_asking_again(run):
 
 
 def test_a_half_written_reply_is_asked_again(run):
-    run("--use-model", model=FakeModel())
+    run("--use-model", model=Careful())
     saved = run.out / "replies.jsonl"
     lines = saved.read_text(encoding="utf-8").splitlines()
     saved.write_text("\n".join(lines[:-1]) + "\n" + lines[-1][:20], encoding="utf-8")
-    model = FakeModel()
+    model = Careful()
     assert run("--use-model", model=model)[0] == 0
     assert len(model.prompts) == 1
     # The new reply starts on its own line, so the next run can read it.
@@ -752,7 +766,7 @@ def test_a_provider_failure_is_not_a_refusal_and_its_message_is_not_shown(run, c
 
 @pytest.mark.parametrize("status", [429, 503, None])
 def test_a_temporary_failure_is_retried_with_growing_delays(run, status):
-    class Busy(FakeModel):
+    class Busy(Careful):
         refusals = 3
 
         def generate(self, prompt):
@@ -779,7 +793,7 @@ def test_a_wrong_key_is_not_retried(run, capsys):
     assert "HTTP 401" in capsys.readouterr().err
 
 
-class Slow(FakeModel):
+class Slow(Careful):
     """Never answers in time when the prompt contains one of the given texts."""
 
     def __init__(self, *texts, times=None):
@@ -837,7 +851,9 @@ def test_a_slow_judge_leaves_a_verdict_missing_and_not_a_wrong_answer(run):
     assert code == 2
     factual = results["model"]["factual"]
     assert factual["not_judged"] == 2
-    assert (factual["correct_out_of"], factual["faithful_out_of"]) == (0, 0)
+    # Not called wrong by a judge, but it does not count as right either.
+    assert (factual["correct_by_model"], factual["correct_out_of"]) == (0, 1)
+    assert (factual["faithful_by_model"], factual["faithful_out_of"]) == (0, 1)
 
 
 def test_the_hostile_questions_are_not_sent_to_the_live_model_here(run):
@@ -869,7 +885,7 @@ def test_the_size_of_a_model_run_is_reported_before_one_is_made(run):
     assert estimate["answering"]["tokens"] > estimate["answering"]["calls"]
 
 
-class CutOff(FakeModel):
+class CutOff(Careful):
     """Gives half a reply when the prompt contains one of the given texts."""
 
     def __init__(self, *texts):
@@ -927,7 +943,8 @@ def test_a_judge_that_is_cut_off_leaves_a_verdict_missing(run):
     code, results = run("--use-model", model=CutOff(ev.JUDGE_MARK))
     assert code == 2
     factual = results["model"]["factual"]
-    assert (factual["not_judged"], factual["correct_out_of"], factual["no_reply"]) == (2, 0, 0)
+    assert (factual["not_judged"], factual["correct_out_of"], factual["no_reply"]) == (2, 1, 0)
+    assert factual["correct_by_model"] == 0
 
 
 def test_an_empty_reply_saved_by_an_older_version_is_asked_again(tmp_path):
