@@ -102,10 +102,10 @@ $env:EMBEDDINGS_MODEL_DIR = "C:\models\granite97m"
 ## The log
 
 The service writes every question, sign-in and sign-out to `logs/queries.jsonl`, one JSON
-object per line. A question is stored with the user, their role, the request ID, the IDs and
-scores of the passages found, the citations, the time it took, the token counts and the
-result. Missing token counts are `null`. In a flood of failed company sign-ins, most are only
-counted. `python -m src.cli verify-log` checks whether lines were changed or removed.
+object per line. A question is stored with the user, their role, the access rules in use, the
+request ID, the IDs and scores of the passages found, the citations, the time it took, the
+token counts and the result. Missing token counts are `null`. In a flood of failed company
+sign-ins, most are only counted. `python -m src.cli verify-log` checks whether lines were changed or removed.
 
 Question and answer text are excluded by default. Set `QUERY_LOG_CONTENT=1`
 only when content logging is appropriate. Set `QUERY_LOG_PATH` to change the

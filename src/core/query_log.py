@@ -20,6 +20,7 @@ from threading import Lock, Thread
 from datetime import datetime, timezone
 from typing import Protocol, runtime_checkable
 
+from src.core.config import ACCESS_RULES
 from src.core.file_lock import FileInUse, FileLock, owner_only
 from src.ingestion.departments import department_for
 
@@ -387,6 +388,8 @@ class QueryLogger:
             "request_id": request_id,
             "user": self._safe(user),
             "role": self._safe(role),
+            # With every question, because a record from the start is deleted after some days.
+            "access_rules": ACCESS_RULES,
             "retrieved": [{"chunk_id": chunk_id, "score": score} for chunk_id, score in retrieved],
             "left_out": list(left_out),
             "citations": list(citations),

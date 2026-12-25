@@ -205,6 +205,7 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. Bad tickets, failed company sign-ins without a known user, and attempts while your provider cannot be used get at most five lines a minute for each kind, and the rest are counted, so these floods cannot fill the disk. While the log cannot be written, the service refuses new questions and the readiness check fails.
 - The text of questions and answers is not stored unless you switch that on, with one exception below. Passwords and unknown names are never stored.
 - Each line holds a fingerprint of the line before it, so a later change can be detected.
+- Each question is recorded with a fingerprint of the access file in use, so a change of the rules is visible.
 - On Linux, only the account that runs the service can read the log files. On Windows, you must restrict their folder.
 
 **Proof**
