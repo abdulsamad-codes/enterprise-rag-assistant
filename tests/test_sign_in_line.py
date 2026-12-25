@@ -34,6 +34,8 @@ TOO_MANY = {"detail": "too many sign-in attempts, try again later"}
 UI = "https://chat.example.com/"
 UNAVAILABLE = UI + "?error=sign_in_unavailable"
 PEOPLE = [f"person{number}" for number in range(530)]
+# Longer than any test may take, so nobody who is held gets free before the test says so.
+HELD = 120
 
 
 class Checks:
@@ -54,7 +56,7 @@ class Checks:
             self.seen.append(password)
         try:
             # Ends by itself, so a broken test fails instead of hanging.
-            self.open.wait(20)
+            self.open.wait(HELD)
             time.sleep(self.seconds)
         finally:
             with self._lock:
@@ -487,20 +489,21 @@ def signed_in(reply):
 
 
 def test_a_full_password_line_does_not_delay_company_sign_in(checks, line, provider):
-    line(3)
+    line(3, seconds=HELD)
 
     async def run():
         async with service(checks, api(provider)) as client:
             browser, = await go_to_provider(client, provider, 1)
             passwords = await fill(client, checks, waiting=3)
             assert (await sign_in(client, "person100")).status_code == 429, "the line is not full"
-            async with asyncio.timeout(3):
-                start = await client.get("/auth/oidc/start")
-                back = await come_back(client, browser)
+            # The order is the proof, not the speed: company sign-in ends while everyone in the
+            # password line is still held. Waiting for one of them would take until HELD.
+            start = await client.get("/auth/oidc/start")
+            back = await come_back(client, browser)
             assert not any(task.done() for task in passwords)
             return start, back
 
-    start, back = finish(run())
+    start, back = finish(run(), seconds=HELD / 2)
     assert start.headers["Location"].startswith("https://login.example.com/")
     assert signed_in(back)
 

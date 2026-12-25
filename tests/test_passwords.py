@@ -3,7 +3,6 @@
 import asyncio
 import json
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import argon2
@@ -138,14 +137,16 @@ def test_an_unknown_name_costs_one_full_check(monkeypatch):
 
 def test_only_a_few_passwords_are_checked_at_once(monkeypatch):
     auth = TokenAuth(SECRET, {"alice": (hashed("test-password"), "finance")})
-    lock, running, most = threading.Lock(), [0], [0]
+    changed, running, most, release = threading.Condition(), [0], [0], threading.Event()
 
     def slow(_stored, _password):
-        with lock:
+        with changed:
             running[0] += 1
             most[0] = max(most[0], running[0])
-        time.sleep(0.02)
-        with lock:
+            changed.notify_all()
+        # Nobody leaves before the test says so, so it does not matter how slowly they arrive.
+        release.wait(60)
+        with changed:
             running[0] -= 1
         return True
 
@@ -156,6 +157,12 @@ def test_only_a_few_passwords_are_checked_at_once(monkeypatch):
     ]
     for thread in threads:
         thread.start()
+    with changed:
+        # Long, because only a program that allows too few ever waits for the end of it.
+        changed.wait_for(lambda: most[0] >= MAX_CHECKS_AT_ONCE, timeout=30)
+        # Everyone has started and nobody has left, so one more would come in now.
+        changed.wait_for(lambda: most[0] > MAX_CHECKS_AT_ONCE, timeout=0.5)
+    release.set()
     for thread in threads:
         thread.join()
 
