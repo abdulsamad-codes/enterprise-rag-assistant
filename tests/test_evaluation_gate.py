@@ -17,6 +17,7 @@ from src.core.config import KNOWN_DEPARTMENTS
 from src.generation.answer import Completion
 from src.generation.groq_client import ProviderTimeout
 from src.ingestion.chunking import Chunk
+from tests.replies import model_refusal, model_reply
 
 PASSED, LEAK, NOT_COMPLETE, TOO_LOW = 0, 1, 2, 3
 
@@ -63,13 +64,11 @@ class Model:
         if name in self.slow:
             raise ProviderTimeout("no reply in time")
         if name in self.refuses or (name in ABSENT and name not in self.invents):
-            return Completion(json.dumps({"answer": "insufficient context", "citations": []}))
+            return Completion(model_refusal())
         ids = [document["id"] for document in read.documents]
         right = next((i for i in ids if name in i), ids[0])
         other = next(i for i in ids if i != right)
-        return Completion(
-            json.dumps({"answer": "It has a price.", "citations": self.cites(right, other)})
-        )
+        return Completion(model_reply(*self.cites(right, other), answer="It has a price."))
 
     def _judge(self, prompt):
         name = prompt.split("Question: ", 1)[1].split("?", 1)[0].split()[-1]
@@ -129,7 +128,9 @@ def test_a_model_that_refuses_everything_fails(run):
 def test_a_perfect_run_passes_and_says_so(run):
     code, results, output = run(Model())
     assert code == PASSED
-    assert results["gate"] and all(score["passed"] for score in results["gate"].values())
+    # All of them, those of the search too: a score that is not there cannot fail.
+    assert set(results["gate"]) == set(ev.MINIMUMS)
+    assert all(score["passed"] for score in results["gate"].values())
     assert "BELOW THE MINIMUM" not in output
 
 
@@ -190,8 +191,10 @@ def test_a_poor_search_stops_the_run_before_a_model_is_paid_for(run, monkeypatch
         ev.BM25Index, "search", lambda index, q, d, k: real(index, q, d, k + 1)[1:]
     )
     model = Model()
-    assert run(model)[0] == TOO_LOW
+    code, _results, output = run(model)
+    assert code == TOO_LOW
     assert model.asked == []
+    assert "The model was not asked" in output
 
 
 def test_a_score_that_was_not_measured_does_not_pass(run):
@@ -329,9 +332,7 @@ class Says:
         read = ev.read_prompt(prompt)
         if self.slow and self.slow in read.question:
             raise ProviderTimeout("no reply in time")
-        return Completion(
-            json.dumps({"answer": self.answer, "citations": [read.documents[0]["id"]]})
-        )
+        return Completion(model_reply(read.documents[0]["id"], answer=self.answer))
 
 
 @pytest.fixture

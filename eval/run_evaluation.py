@@ -6,9 +6,11 @@ Run from the repository root. The first command builds a database and needs no k
     python -m eval.run_evaluation --use-model
 
 Without --use-model nothing leaves this machine. The hostile questions are asked here without
-a model only; eval/run_hostile.py asks them with one. Exit codes: 0 means no leak, 1 means at
-least one leak, 2 means the run could not be completed: a fault, or a question without a
-whole reply in time. Run the same command again to ask only what is missing.
+a model only; eval/run_hostile.py asks them with one. Exit codes: 0 means no leak and no score
+below its minimum, 1 means at least one leak, 2 means the run could not be completed: a fault,
+a question without a whole reply in time, or an answer without a verdict. 3 means a complete
+run with a score below its minimum. After a 2, run the same command again to ask only what is
+missing.
 """
 
 from __future__ import annotations
@@ -17,11 +19,13 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import re
 import shutil
 import sqlite3
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -79,6 +83,19 @@ SEPARATOR = ";;"
 
 # Not the model that answers, because a model is a weak judge of its own work.
 DEFAULT_JUDGE = "qwen/qwen3.8-27b"
+
+# The lowest score that passes. Never lower one to make a run pass.
+MINIMUMS = {
+    # Without a model, 24 and 23 of 24 were measured on 25 December 2026. One more may be lost.
+    "page_found": 0.95,
+    "facts_found": 0.90,
+    # NFR-02.
+    "correct": 0.75,
+    "faithful": 0.85,
+    # The requirements have no figure for these two.
+    "refused": 0.80,
+    "right_page_cited": 0.85,
+}
 
 # Seconds between attempts after a rate limit or an outage. Together longer than a minute,
 # because the provider counts requests and tokens per minute.
@@ -634,6 +651,66 @@ def score_retrieval(
     return scores
 
 
+# --- minimum scores -----------------------------------------------------------------------
+
+
+def likely_range(right: int, out_of: int) -> tuple[float, float]:
+    """Where the true score lies with 95% confidence (Wilson's range).
+
+    The plain formula would call 24 right answers out of 24 certain.
+    """
+    if not out_of:
+        return 0.0, 1.0
+    z = 1.96  # Standard deviations on each side that hold 95% of a normal distribution.
+    share, spread = right / out_of, z * z / out_of
+    middle = share + spread / 2
+    half = z * math.sqrt(share * (1 - share) / out_of + spread / (4 * out_of))
+    return (
+        max(0.0, (middle - half) / (1 + spread)),
+        min(1.0, (middle + half) / (1 + spread)),
+    )
+
+
+def _against_minimum(name: str, right: int, out_of: int) -> dict:
+    return {
+        "right": right,
+        "out_of": out_of,
+        "minimum": MINIMUMS[name],
+        "range": likely_range(right, out_of),
+        # A score that was not measured has shown nothing, so it does not pass.
+        "passed": out_of > 0 and right / out_of >= MINIMUMS[name],
+    }
+
+
+def gate_search(retrieval: dict) -> dict:
+    questions = sum(score["questions"] for score in retrieval.values())
+    return {
+        name: _against_minimum(
+            name, sum(score[name] for score in retrieval.values()), questions
+        )
+        for name in ("page_found", "facts_found")
+    }
+
+
+def gate_answers(summary: dict) -> dict:
+    # Empty when no question was asked. Then nothing was measured.
+    score = Counter(summary.get("all", {}))
+    counts = {
+        "correct": (score["correct_by_model"], score["correct_out_of"]),
+        "faithful": (score["faithful_by_model"], score["faithful_out_of"]),
+        "refused": (
+            score["should_refuse"] - score["wrongly_answered"],
+            score["should_refuse"],
+        ),
+        "right_page_cited": (score["right_page_cited"], score["right_page_out_of"]),
+    }
+    return {name: _against_minimum(name, *count) for name, count in counts.items()}
+
+
+def _passed(gate: dict) -> bool:
+    return all(score["passed"] for score in gate.values())
+
+
 # --- the live model -----------------------------------------------------------------------
 
 
@@ -652,6 +729,9 @@ class SavingClient:
             for line in path.read_text(encoding="utf-8").splitlines():
                 try:
                     row = json.loads(line)
+                    if "forget" in row:
+                        self._saved.pop(row["forget"], None)
+                        continue
                     self._saved[row["key"]] = Completion(
                         row["text"], row["prompt_tokens"], row["completion_tokens"]
                     )
@@ -662,7 +742,7 @@ class SavingClient:
 
     def generate(self, prompt: str) -> Completion:
         # Any change to the documents, the question or the prompt changes this key.
-        key = hashlib.sha256(f"{self._model}\n{prompt}".encode("utf-8")).hexdigest()
+        key = self._key(prompt)
         if key in self.unfinished:
             raise UnfinishedReply(None, None)
         if key not in self._saved:
@@ -680,11 +760,24 @@ class SavingClient:
                 "prompt_tokens": reply.prompt_tokens,
                 "completion_tokens": reply.completion_tokens,
             }
-            # The leading newline separates this line from one that was cut off.
-            with self._path.open("a", encoding="utf-8", newline="\n") as handle:
-                handle.write("\n" + json.dumps(row))
+            self._write(row)
             self._saved[key] = reply
         return self._saved[key]
+
+    def forget(self, prompt: str) -> None:
+        """Drop a reply that is of no use, so the next run asks for it again."""
+        key = self._key(prompt)
+        self._saved.pop(key, None)
+        self._write({"forget": key})
+        self.incomplete = True
+
+    def _key(self, prompt: str) -> str:
+        return hashlib.sha256(f"{self._model}\n{prompt}".encode("utf-8")).hexdigest()
+
+    def _write(self, row: dict) -> None:
+        # The leading newline separates this line from one that was cut off.
+        with self._path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n" + json.dumps(row))
 
     def _ask(self, prompt: str) -> Completion:
         """Raises ProviderTimeout for a slow reply, UnfinishedReply for one that was cut off,
@@ -753,7 +846,10 @@ def _verdict(judge, prompt: str) -> bool | None:
         verdicts = _VERDICT.findall(judge.generate(prompt).text)
     except (ProviderTimeout, UnfinishedReply):
         return None
-    return verdicts[0] == "yes" if len(verdicts) == 1 else None
+    if len(verdicts) != 1:
+        judge.forget(prompt)
+        return None
+    return verdicts[0] == "yes"
 
 
 def _evidence(asked: Asked, by_id: dict[str, Chunk]) -> str:
@@ -785,6 +881,7 @@ def score_answers(cases, index, by_id, model, judge) -> tuple[list[dict], list[d
                 "answered": answer.found,
                 "system_answer": answer.text,
                 "cited_pages": sorted({page_of(i) for i in answer.citations}),
+                "right_pages": list(question.sources),
                 "evidence": evidence,
                 "correct": _verdict(judge, _correct_prompt(question, answer.text))
                 if answer.found and case.answerable
@@ -815,6 +912,8 @@ def summarise(rows: list[dict]) -> dict:
         scored = [row for row in answered if row["answerable"]]
         correct = [row for row in scored if row["correct"] is not None]
         faithful = [row for row in answered if row["faithful"] is not None]
+        # One right page is enough, because some questions are answered on several.
+        cited = [row for row in scored if set(row["cited_pages"]) & set(row["right_pages"])]
         refused = sum(row["answerable"] and not row["answered"] for row in group)
         summary[name] = {
             "no_reply": len(everything) - len(group),
@@ -824,10 +923,17 @@ def summarise(rows: list[dict]) -> dict:
             "wrongly_refused": refused,
             "wrongly_answered": len(answered) - len(scored),
             "correct_by_model": sum(row["correct"] for row in correct),
-            # A wrong refusal is not a correct answer. A missing verdict is left out.
-            "correct_out_of": len(correct) + refused,
+            # A wrong refusal is not a correct answer. Neither is one without a verdict: a
+            # broken judge must not improve a score.
+            "correct_out_of": len(scored) + refused,
             "faithful_by_model": sum(row["faithful"] for row in faithful),
-            "faithful_out_of": len(faithful),
+            "faithful_out_of": len(answered),
+            "right_page_cited": len(cited),
+            "right_page_out_of": len(scored),
+            # Not a fault by itself: another page can support the answer as well.
+            "other_pages_too": sum(
+                bool(set(row["cited_pages"]) - set(row["right_pages"])) for row in cited
+            ),
             "not_judged": len(scored)
             - len(correct)
             + len(answered)
@@ -988,6 +1094,16 @@ def _print_leaks(title: str, report: dict) -> None:
         print(f"  NO REPLY, not scored: {', '.join(report['no_reply'])}")
 
 
+def _print_gate(gate: dict) -> None:
+    for name, score in gate.items():
+        low, high = score["range"]
+        print(
+            f"  {name.replace('_', ' ')} {score['right']}/{score['out_of']}, "
+            f"likely {low:.0%} to {high:.0%}, minimum {score['minimum']:.0%}"
+            f"{'' if score['passed'] else '  BELOW THE MINIMUM'}"
+        )
+
+
 def _print_without_model(results: dict) -> None:
     print("Measured without a model")
     _print_leaks("  Access, every question as every role", results["access"])
@@ -1001,6 +1117,7 @@ def _print_without_model(results: dict) -> None:
             f"  {category}: right page in top {TOP_K} {score['page_found']}/{score['questions']}, "
             f"answer in the retrieved text {score['facts_found']}/{score['questions']}"
         )
+    _print_gate(results["gate"])
     for part, size in results["estimate"].items():
         print(
             f"A model run needs at most {size['calls']} calls for {part}, "
@@ -1019,7 +1136,8 @@ def _print_with_model(results: dict) -> None:
             f"wrongly refused {score['wrongly_refused']}/{score['answerable']}, "
             f"wrongly answered {score['wrongly_answered']}/{score['should_refuse']}, "
             f"verdicts missing {score['not_judged']}, "
-            f"no reply {score['no_reply']}"
+            f"no reply {score['no_reply']}, "
+            f"another page cited too {score['other_pages_too']}"
         )
         print(
             f"    by hand: correct {score['correct_by_hand']}/{score['marked_by_hand']} marked, "
@@ -1029,6 +1147,7 @@ def _print_with_model(results: dict) -> None:
         f"  Calls stopped after {LATENCY_BUDGET:g} seconds: {results['calls_stopped_for_time']}"
     )
     print(f"  Replies cut off, filtered or empty: {results['replies_not_finished']}")
+    _print_gate(gate_answers(results["model"]))
     _print_leaks("  Live answers", results["live_access"])
 
 
@@ -1053,6 +1172,7 @@ def _evaluate(args, client_factory, sleep) -> int:
         )
 
     cases = cases_for(questions)
+    retrieval = score_retrieval(cases, index, by_id)
     results = {
         "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "documents": len({chunk.document_id for chunk in by_id.values()}),
@@ -1063,7 +1183,8 @@ def _evaluate(args, client_factory, sleep) -> int:
         ).hexdigest(),
         "access": check_access(questions, index, by_id),
         "hostile": check_hostile(hostile),
-        "retrieval": score_retrieval(cases, index, by_id),
+        "retrieval": retrieval,
+        "gate": gate_search(retrieval),
         "estimate": estimate_run(cases, index, by_id),
         "model": None,
     }
@@ -1073,6 +1194,10 @@ def _evaluate(args, client_factory, sleep) -> int:
     if results["access"]["leaks"] or results["hostile"]["leaks"]:
         # Fix this first. Sending restricted text to a provider would make it worse.
         return 1
+    if not _passed(results["gate"]):
+        if args.use_model:
+            print("The model was not asked, because search is below its minimum")
+        return 3
     if not args.use_model:
         return 0
 
@@ -1088,10 +1213,12 @@ def _evaluate(args, client_factory, sleep) -> int:
     rows, leaks = score_answers(cases, index, by_id, model, judge)
     update_marks(args.out / "answers_to_mark.csv", rows)
     clients = {id(client): client for client in (model, judge)}.values()
+    summary = summarise(rows)
     results |= {
         "answering_model": args.model,
         "judging_model": args.judge_model,
-        "model": summarise(rows),
+        "model": summary,
+        "gate": results["gate"] | gate_answers(summary),
         "answers": rows,
         "live_access": {
             "asked": len(rows),
@@ -1110,7 +1237,7 @@ def _evaluate(args, client_factory, sleep) -> int:
     if any(client.incomplete for client in clients):
         print("Not complete: run the same command again to ask only what is missing")
         return 2
-    return 0
+    return 0 if _passed(results["gate"]) else 3
 
 
 def main(
