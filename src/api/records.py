@@ -63,6 +63,11 @@ class Records:
             answer=answer.text if answer else (NOT_FOUND if status == "not_found" else None),
         ))
 
+    def working(self) -> bool:
+        """Whether the log takes records. Not opened yet is fine: startup opens it."""
+        with self._lock:
+            return self._logger is None or self._logger.is_working()
+
     def close(self) -> None:
         # A later app lifespan needs a new writer after the old one is closed.
         with self._lock:

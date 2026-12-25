@@ -8,7 +8,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 
-def health_router(get_index: Callable, database: str | None) -> APIRouter:
+def health_router(
+    get_index: Callable, database: str | None, log_working: Callable[[], bool]
+) -> APIRouter:
     """Build the health addresses. No database means the corpus was handed in by the caller."""
     router = APIRouter()
 
@@ -30,6 +32,9 @@ def health_router(get_index: Callable, database: str | None) -> APIRouter:
             # Without a file there is no loss that health could report.
             if database is not None:
                 probe_store(database)
+            # Every sign-in and question is refused while the log cannot be written.
+            if not log_working():
+                raise ValueError("The audit log cannot be written")
         except (HTTPException, OSError, sqlite3.Error, ValueError):
             # Nothing from the probe reaches the caller: a driver message quotes the path,
             # and there is no guarantee of what a path holds.

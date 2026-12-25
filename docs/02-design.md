@@ -229,7 +229,7 @@ Every chunk carries:
 | `POST /auth/ticket` | Exchange a one-time ticket for a token (6.3)              | Ticket         |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, sources, found flag | Token required |
 | `GET /health/live` | Whether the process is running. Reads nothing, so use it to decide on a restart | None |
-| `GET /health/ready` | Whether questions can be answered: the index and the database are both usable. Use it to decide whether to send traffic | None |
+| `GET /health/ready` | Whether questions can be answered: the index, the database and the audit log are all usable. Use it to decide whether to send traffic | None |
 | `GET /health` | The same as `/health/ready` | None |
 
 Ingestion and evaluation are command-line scripts, not API endpoints, so there is no remote way to change documents.
@@ -328,7 +328,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
-- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. This shows tampering but does not prevent it. The full protection is a copy in the customer's monitoring system.
+- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. It also reports an empty log or a missing newest file, and shows the time of the first and last record. This shows tampering but does not prevent it. On Linux, only the account that runs the service can read the files. The full protection is a copy in the customer's monitoring system.
 - **Passwords** (NFR-08): When local accounts are switched on, `API_USERS_JSON` maps each username to a `password_hash` and a `role`. `python -m src.cli hash-password` asks for a password and prints its Argon2id hash. Each check uses 19 MiB on purpose, so at most four run at once.
 - **What the audit log leaves out:** a name that is not configured, because it may be a password typed into the wrong field, and removed citations that are not shaped like a chunk ID, because the model could put document text there. Both are still counted.
 - **Evaluation runner** (FR-09): reads `eval/questions.csv`, calls the system as each test role, and scores the results. Because LLM-based scoring makes many calls, the runner limits how many run at once and retries with increasing delays when the provider returns a rate-limit error. Results are cached so a crashed run can resume.

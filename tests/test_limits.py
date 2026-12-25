@@ -285,6 +285,9 @@ def events(monkeypatch):
         def record_sign_in(self, **_event):
             pass
 
+        def is_working(self):
+            return True
+
         def close(self):
             pass
 

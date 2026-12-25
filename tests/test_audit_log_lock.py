@@ -262,7 +262,8 @@ def test_verify_log_reads_the_file_while_another_process_writes_it(path, keeper)
         env=child_settings(), capture_output=True, text=True, encoding="utf-8", timeout=PATIENCE,
     )
 
-    assert (done.returncode, done.stdout.strip()) == (0, "1 records in 1 files, no changes found")
+    assert done.returncode == 0
+    assert done.stdout.startswith("1 records in 1 files: the chain between them is unbroken")
     # Reading must not have ended the lock.
     assert try_to_open(path).returncode == 3
 
