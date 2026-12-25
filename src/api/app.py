@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from src.api.auth import TokenAuth
 from src.api.errors import unavailable
 from src.api.health import health_router
-from src.api.limits import BodyLimit, Limits, RequestId, SignInLimiter, UsageLimiter
+from src.api.limits import BodyLimit, Limits, RequestId, UsageLimiter
 from src.api.oidc import OidcClient
 # MAX_QUESTION_LENGTH is not used here, but other code imports it from this module.
 from src.api.questions import MAX_QUESTION_LENGTH, question_router
@@ -71,7 +71,8 @@ def create_app(
             records.close()
 
     # Read here, so a wrong setting stops startup instead of failing the first question.
-    limiter = UsageLimiter(limits if limits is not None else Limits.from_env())
+    limits = limits if limits is not None else Limits.from_env()
+    limiter = UsageLimiter(limits)
 
     # The pages that describe the API are for developers, so they are off unless asked for.
     # Without the description at /openapi.json, FastAPI adds none of the other pages either.
@@ -149,7 +150,7 @@ def create_app(
             return "CHUNK_DB_PATH has no readable documents: run the ingest command first"
         return None
 
-    app.include_router(sign_in_router(sign_in, SignInLimiter(), records))
+    app.include_router(sign_in_router(sign_in, limits, records))
     app.include_router(health_router(get_index, database if supplied_chunks is None else None))
     app.include_router(question_router(questions, limiter, records, sign_in.verified_user))
     return app

@@ -5,15 +5,16 @@ from dataclasses import dataclass
 from functools import lru_cache
 from urllib.parse import urlencode
 
+from anyio import CapacityLimiter, to_thread
 from argon2.exceptions import Argon2Error
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.auth import COMPANY_PREFIX, TokenAuth
 from src.api.errors import too_many, unavailable
-from src.api.limits import LimitExceeded, SignInLimiter
+from src.api.limits import GaveUp, LimitExceeded, Limits, LineFull, SignInLimiter, SignInLine
 from src.api.oidc import (
     SIGN_IN_TIME, OidcClient, OidcSettings, ProviderUnavailable, SignInRefused, ui_address_from_env,
 )
@@ -108,71 +109,91 @@ def with_token(credentials: HTTPAuthorizationCredentials | None, use):
         raise HTTPException(status_code=401, detail="invalid or expired token") from None
 
 
-def sign_in_router(
-    sign_in: SignInWays, limiter: SignInLimiter, records: Records
-) -> APIRouter:
+async def in_own_thread(work, *args):
+    """Run slow work outside the event loop and outside the shared threads.
+
+    A limiter of its own takes a call out of the shared count, so sign-ins cannot use up the
+    threads that health checks need. The places in the line bound the slow ones.
+    """
+    return await to_thread.run_sync(work, *args, limiter=CapacityLimiter(1))
+
+
+def nobody_there() -> Response:
+    # Nobody reads this reply. 499 is what web servers log for a connection the client closed.
+    return Response(status_code=499)
+
+
+def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> APIRouter:
     """Build the addresses for signing in and out."""
     router = APIRouter()
+    attempts = SignInLimiter()
+    # Apart, so a flood of false passwords cannot keep company users out, or the reverse.
+    password_line = SignInLine(limits, attempts)
+    company_line = SignInLine(limits)
 
     @router.post("/auth/login")
-    def login(request: LoginRequest, http: Request):
+    async def login(request: LoginRequest, http: Request):
         checker, request_id = sign_in.get().auth, http.state.request_id
         if not checker.has_local_accounts:
             # The same for every name, so it says nothing about who exists.
             raise HTTPException(status_code=403, detail="local accounts are switched off")
         # An unknown name may be a password typed into the wrong field, so it is not stored.
         user = request.username if checker.knows(request.username) else None
-        refusal = "busy"
         try:
-            # A place first, so being turned away does not use up one of the ten attempts.
-            with limiter.place():
-                refusal = "limited"
-                limiter.attempt(request.username)
-                token = checker.login(request.username, request.password)
+            async with password_line.place(http, request.username):
+                token = await in_own_thread(checker.login, request.username, request.password)
+        except GaveUp:
+            return nobody_there()
         except LimitExceeded as refused:
             if refused.first:
-                records.sign_in(user, refusal, request_id)
+                status = "busy" if isinstance(refused, LineFull) else "limited"
+                await in_own_thread(records.sign_in, user, status, request_id)
             raise too_many("too many sign-in attempts, try again later", refused) from None
         except Argon2Error:
             # The check could not run, for example for lack of memory.
-            records.sign_in(user, "unavailable", request_id)
+            await in_own_thread(records.sign_in, user, "unavailable", request_id)
             raise unavailable() from None
         # Recorded before replying, so nobody gets a token that the log does not show.
-        records.sign_in(user, "failed" if token is None else "success", request_id)
+        status = "failed" if token is None else "success"
+        await in_own_thread(records.sign_in, user, status, request_id)
         if token is None:
             raise HTTPException(status_code=401, detail="invalid credentials")
-        limiter.succeeded(request.username)
+        attempts.succeeded(request.username)
         return {"token": token}
 
-    def company_step(http: Request, ways: SignIn, step) -> RedirectResponse:
+    async def company_step(http: Request, ways: SignIn, step) -> Response:
         """Run one step of a company sign-in and send the browser where it should go next.
 
         The person sees one message for every refusal; the log has the reason.
         """
-        def back(error: str, status: str, reason=None, user=None) -> RedirectResponse:
-            records.sign_in(user, status, http.state.request_id, "company", reason)
+        async def back(error: str, status: str, reason=None, user=None) -> RedirectResponse:
+            await in_own_thread(
+                records.sign_in, user, status, http.state.request_id, "company", reason
+            )
             return RedirectResponse(
                 f"{ways.ui_url}?{urlencode({'error': error})}", 303, headers=PRIVATE
             )
 
         try:
-            # Each step may wait for the provider, so it needs a place like any sign-in.
-            with limiter.place():
-                return step()
-        except LimitExceeded as refused:
+            # Each step may wait for the provider, so each needs a place.
+            async with company_line.place(http):
+                return await in_own_thread(step)
+        except GaveUp:
+            return nobody_there()
+        except LineFull as refused:
             if refused.first:
-                return back("sign_in_unavailable", "busy")
+                return await back("sign_in_unavailable", "busy")
             return RedirectResponse(
                 f"{ways.ui_url}?error=sign_in_unavailable", 303, headers=PRIVATE
             )
         except ProviderUnavailable:
-            return back("sign_in_unavailable", "unavailable")
+            return await back("sign_in_unavailable", "unavailable")
         except SignInRefused as refused:
             user = None if refused.user is None else COMPANY_PREFIX + refused.user
-            return back("sign_in_failed", "failed", refused.reason, user)
+            return await back("sign_in_failed", "failed", refused.reason, user)
 
     @router.get(OIDC_PATH + "/start")
-    def company_start(http: Request):
+    async def company_start(http: Request):
         ways = sign_in.get_company()
 
         def step():
@@ -183,10 +204,10 @@ def sign_in_router(
             )
             return reply
 
-        return company_step(http, ways, step)
+        return await company_step(http, ways, step)
 
     @router.get(OIDC_PATH + "/callback")
-    def company_callback(
+    async def company_callback(
         http: Request, state: str | None = None, code: str | None = None, error: str | None = None
     ):
         ways = sign_in.get_company()
@@ -201,7 +222,7 @@ def sign_in_router(
                 f"{ways.ui_url}?{urlencode({'ticket': ticket})}", 303, headers=PRIVATE
             )
 
-        reply = company_step(http, ways, step)
+        reply = await company_step(http, ways, step)
         # One attempt for each cookie, whatever the result.
         reply.delete_cookie(OIDC_COOKIE, **COOKIE_OPTIONS)
         return reply

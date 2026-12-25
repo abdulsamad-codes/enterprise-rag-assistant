@@ -113,6 +113,19 @@ Targets are **initial and provisional**. They will be revised after the first ba
 
 Capacity targets are based on measurements taken on a laptop on 23 December 2026, and must be confirmed on server hardware. On a laptop, with 40,000 generated chunks, search has a p95 of 27 ms for one user and 472 ms for ten (measured for pull request #84).
 
+**Load test, 25 December 2026, measured on a laptop with a stand-in model** (`eval/load_test.py`). Invented users signed in with local passwords, all at the same moment, and then asked questions about invented documents. The stand-in answered after 3 or 7 seconds. No question failed. The figures show how this service behaves, not what a server can carry.
+
+| Users | When they ask | Questions refused, at most 20 at once (default) | Questions refused, limit raised to the number of users | Most questions at once, limit raised |
+| --- | --- | --- | --- | --- |
+| 100 | Every two minutes on average | 0 of 39 (3 s), 1 of 39 (7 s) | 0 of 39 (3 s), 1 of 39 (7 s) | 6 (3 s), 11 (7 s) |
+| 100 | All within 10 seconds | 37 of 100 (3 s), 60 of 100 (7 s) | 0 of 100 | 38 (3 s), 76 (7 s) |
+| 500 | Every two minutes on average | 0 of 195 (3 s), 71 of 195 (7 s) | 0 of 195 (3 s), 1 of 195 (7 s) | 19 (3 s), 38 (7 s) |
+| 500 | All within 10 seconds | 420 of 500 (3 s), 460 of 500 (7 s) | 0 of 500 | 159 (3 s), 359 (7 s) |
+
+- Apart from the model, an answered question took 10 to 16 ms (median) and 11 to 23 ms (p95).
+- The service used at most 162 MB of memory with 100 users and 230 MB with 500.
+- Signing in all 500 users took 8.2 to 9.1 seconds. This was measured before sign-ins waited in a line: a user who was refused tried again, 904 to 941 times in total for each run. It has not been measured again with the line.
+
 | ID | Priority | Requirement | Target |
 | --- | --- | --- | --- |
 | NFR-08 | P1 | Password storage | Any local password is stored only as an Argon2id hash, using at least OWASP's minimum settings (19 MiB memory, 2 iterations, parallelism 1) |
@@ -195,7 +208,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-16 | `src/api/oidc.py`, `src/api/auth.py`, `src/api/sign_in.py` | `tests/test_oidc.py`, `tests/test_company_sign_in.py` | Partly met. The service side is built and local accounts are off by default. It has only been tested against a simulated provider, and the interface does not use it yet. |
 | FR-17 | `src/api/auth.py`, `src/api/sign_in.py` | `tests/test_token_revocation.py`, `tests/test_api_auth.py` | Partly met. Logout ends a token at once, and issuer and audience are checked. A local user who is disabled, or whose role or password changes, keeps the old access until the service is restarted, because users are read at startup. A company user who is disabled or loses a group keeps the token until it ends, at most 30 minutes. |
 | FR-18 | `src/core/query_log.py`, `src/api/records.py`, `src/cli.py` (`verify-log`) | `tests/test_audit_log.py`, `tests/test_query_log.py` | Partly met. Questions and sign-ins are recorded with user, request ID, time and outcome, one JSON object per line, which monitoring tools can read. Changing or removing a line is detected but not prevented. |
-| FR-19 | `src/api/limits.py`, `src/api/questions.py`, `src/api/sign_in.py` | `tests/test_limits.py` | Met. Counts are kept in memory, so a restart sets them back to zero. |
+| FR-19 | `src/api/limits.py`, `src/api/questions.py`, `src/api/sign_in.py` | `tests/test_limits.py`, `tests/test_sign_in_line.py` | Met. Counts are kept in memory, so a restart sets them back to zero. |
 | FR-20 | `src/generation/prompt.py` | `tests/test_prompt_structure.py::test_hostile_text_stays_inside_its_own_field`, `::test_hostile_text_adds_no_line_and_no_marker`, `tests/test_evaluation_hostile.py::test_the_committed_set_forges_no_part_of_the_prompt` | Met. Each document is one line of JSON and the question is a JSON string, with `<`, `>` and line breaks escaped, so text, titles, chunk IDs and questions stay inside their own field. |
 | FR-21 | Nothing. | Nothing. | Not met. The interface is not merged. Roadmap item 27. |
 | FR-22 | Nothing. | Nothing. | Not met. Roadmap item 27. |

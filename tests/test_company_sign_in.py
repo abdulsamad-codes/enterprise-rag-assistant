@@ -258,9 +258,13 @@ def test_an_unreachable_provider_is_reported_as_an_outage(app, provider, log, pa
     assert (event["status"], event["method"]) == ("unavailable", "company")
 
 
-def test_company_sign_ins_share_the_limit_on_sign_ins_in_progress(app, provider, monkeypatch):
+def test_each_company_step_needs_a_place_before_it_asks_the_provider(
+    request, provider, monkeypatch
+):
     monkeypatch.setattr("src.api.limits.MAX_SIGN_INS_AT_ONCE", 0)
-    with browser(app) as client:
+    monkeypatch.setenv("LIMIT_SIGN_IN_WAIT_SECONDS", "1")
+    # Built only now, because the service reads its settings once.
+    with browser(request.getfixturevalue("app")) as client:
         assert client.get("/auth/oidc/start").headers["Location"] == UNAVAILABLE
         assert client.get("/auth/oidc/callback").headers["Location"] == UNAVAILABLE
     assert provider.calls == []

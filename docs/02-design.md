@@ -238,7 +238,16 @@ Token counts are **not** in the response either. They exist for the query log (F
 
 `POST /auth/login` returns `{"token": "..."}`. `POST /auth/logout` returns 204 with no body. The health checks return a status only.
 
-A question waits seconds for the model, so each one runs in a thread of its own. `LIMIT_QUESTIONS_AT_ONCE` bounds how many run together. Sign-in and the readiness check use the shared threads, which questions cannot fill (NFR-14).
+A question waits seconds for the model, so each one runs in a thread of its own. `LIMIT_QUESTIONS_AT_ONCE` bounds how many run together. The readiness check uses the shared threads, which questions and sign-ins cannot fill (NFR-14).
+
+**Signing in waits in a line.** Sixteen password sign-ins and sixteen steps of company sign-ins can be in progress at the same time. Anyone after that waits for a place, and nobody who waits holds a thread.
+
+- **Two lines.** Password sign-in and company sign-in each have their own places, line and threads, so a flood of false passwords does not keep company users out, or the reverse.
+- **Two settings, applied to each line separately.** `LIMIT_SIGN_INS_WAITING` (500) is how many people may wait, and `LIMIT_SIGN_IN_WAIT_SECONDS` (10) is for how long. So up to 1,000 people can wait in total. After that, a person is refused as in section 6.2.
+- **A company user may wait twice:** once before going to the provider, and once when coming back.
+- **Attempts are counted when a person gets a place,** so being turned away uses up none of the ten. A name with no attempts left is refused before it joins the line, and its waiting tries count too, so one guesser cannot fill the line with one name.
+- **Someone who closes the connection leaves the line,** and their password is not checked.
+- **The line does not stop a flood.** Someone who sends false sign-ins with many names can fill a line, and real users of that line are then refused. The proxy in front of the service must limit requests per address.
 
 ### 6.2 Status codes, and what each one may not reveal
 
@@ -256,7 +265,8 @@ A question waits seconds for the model, so each one runs in a thread of its own.
 | Ticket unknown, used or older than 60 seconds | 401 | one generic message |
 | Company sign-in is not configured | 404 | `"company sign-in is not configured"` |
 | Ten failed sign-ins for one name in 15 minutes | 429 | the same for a real and an unknown name |
-| Sixteen sign-ins already in progress | 429 | identical to the row above, with `Retry-After: 1` |
+| Password sign-in: the line is full, or the wait was too long | 429 | the same body as the row above, with `Retry-After: 1` |
+| Company sign-in: the line is full, or the wait was too long | 303 | back to the UI with `?error=sign_in_unavailable` |
 | Usage limit reached (questions per minute, questions at once, or tokens per day) | 429 | one message for all of them, and a `Retry-After` header |
 | Provider failed, timed out, or exhausted its retries | 503 | `"service unavailable"` |
 | Chunk store lost while running | 503 | identical to the row above |

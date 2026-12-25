@@ -18,6 +18,7 @@ import argon2
 import httpx
 import pytest
 import uvicorn
+from anyio import to_thread
 
 from src.api.app import create_app
 from src.api.auth import MAX_CHECKS_AT_ONCE, TokenAuth
@@ -560,6 +561,8 @@ def test_health_checks_are_answered_while_both_lines_are_full(checks, line, prov
             provider.open.clear()
             company = [come_back(client, browser) for browser in browsers]
             assert len(await settled(company)) == PLACES + 40, "these people should all be waiting"
+            # One shared thread is enough if no sign-in holds any, waiting or not.
+            to_thread.current_default_thread_limiter().total_tokens = 1
             try:
                 async with asyncio.timeout(3):
                     return [await client.get("/health/live"), await client.get("/health/ready")]
