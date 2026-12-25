@@ -74,6 +74,18 @@ def test_the_limits_in_the_table_are_the_ones_in_the_code(monkeypatch):
     assert Limits.from_env() == Limits()
 
 
+def test_the_settings_that_are_always_needed_are_in_the_steps_of_the_readme():
+    # Somebody who follows the steps must end with a service that starts.
+    needed = {name for name, (needed, _default) in table().items() if needed == "Yes"}
+    assert needed == {"ACCESS_CONFIG_PATH", "API_TOKEN_SECRET", "GROQ_API_KEY"}
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    steps = readme.split("\n## Run the service\n")[1].split("\n## ")[0]
+    assert needed <= set(re.findall(rf"\$env:({NAME}) = ", steps))
+    # Filled in by everybody, so not hidden behind a "#" in the example file.
+    assert needed == {line[:-1] for line in example_lines() if re.fullmatch(f"{NAME}=", line)}
+
+
 def test_the_readme_leads_to_the_settings_and_starts_one_worker():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
 

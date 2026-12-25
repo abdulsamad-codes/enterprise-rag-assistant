@@ -10,6 +10,7 @@ A wrong value stops the start, and the message names the setting but never its v
 
 | Setting | Needed | Default | What it does |
 | --- | --- | --- | --- |
+| `ACCESS_CONFIG_PATH` | Yes | none | The path of your file with departments, roles and path rules, or the word `demo` for the demo rules. The commands need it as well: give them the same value. See [Data sources](data-sources.md#using-a-customers-documents). |
 | `GROQ_API_KEY` | Yes | none | The key of the model provider. Questions and the passages found for them are sent there. |
 | `API_TOKEN_SECRET` | Yes | none | Signs the tokens of people who are signed in. At least 32 bytes, random and secret. Changing it signs everyone out. |
 
@@ -39,12 +40,20 @@ Meant for development and emergencies.
 | `API_LOCAL_ACCOUNTS` | For local accounts | off | `1` switches them on, `0` or nothing means off. |
 | `API_USERS_JSON` | For local accounts | none | Each name with its `password_hash` and `role`, as JSON. Make the hash with `python -m src.cli hash-password`. Plain passwords are refused. |
 
-## Documents and access
+## Documents
 
 | Setting | Needed | Default | What it does |
 | --- | --- | --- | --- |
-| `ACCESS_CONFIG_PATH` | For your own documents | the demo rules | Your file with departments, roles and path rules. **Without it, the demo roles and rules apply and nothing warns you.** Set it for `ingest` as well. See [Data sources](data-sources.md#using-a-customers-documents). |
 | `CHUNK_DB_PATH` | No | `data/chunks.db` | The database that the service reads. The commands do not read this setting: give them the same file with `--db`. |
+
+## Search by meaning
+
+Off by default. The packages, the model files and the steps are in the [README](../README.md#search-by-meaning-optional). Give `ingest`, `ask` and the service the same two values. Otherwise changed pages get no vectors, and the service refuses its next start.
+
+| Setting | Needed | Default | What it does |
+| --- | --- | --- | --- |
+| `EMBEDDINGS_ENABLED` | No | off | `1` switches it on, `0` or nothing means off. Questions that match no word then also reach the model provider. |
+| `EMBEDDINGS_MODEL_DIR` | For search by meaning | none | The folder with the model files. A missing or changed file stops the start. |
 
 ## The log
 
@@ -66,6 +75,7 @@ Each one is a whole number above 0. The counts are kept in memory, so a restart 
 | `LIMIT_TOKENS_PER_DAY` | No | 5,000,000 | Model tokens all people together may use in a day (UTC). |
 | `LIMIT_SIGN_INS_WAITING` | No | 500 | People who may wait for a sign-in place, for each way to sign in. |
 | `LIMIT_SIGN_IN_WAIT_SECONDS` | No | 10 | How long they wait before they are refused. |
+| `LIMIT_REQUEST_BODY_SECONDS` | No | 10 | How long the content of a request may take to arrive. A slower one is refused. |
 
 ## For developers
 
