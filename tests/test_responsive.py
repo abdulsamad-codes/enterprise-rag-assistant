@@ -158,7 +158,7 @@ def test_the_running_check_never_touches_the_documents(stored, monkeypatch):
     client, _database = stored
     touched = []
     monkeypatch.setattr(LiveIndex, "get", lambda _self: touched.append("index"))
-    monkeypatch.setattr("src.api.app.sqlite3.connect", lambda *_a, **_k: touched.append("database"))
+    monkeypatch.setattr("src.api.health.sqlite3.connect", lambda *_a, **_k: touched.append("database"))
 
     assert client.get("/health/live").status_code == 200
     assert touched == []
