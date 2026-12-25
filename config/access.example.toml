@@ -1,5 +1,6 @@
 # Who can read what. Copy this file, change it for the customer, and set
-# ACCESS_CONFIG_PATH to the copy. This example is the demo: the GitLab Handbook.
+# ACCESS_CONFIG_PATH to the copy. Without that setting nothing starts.
+# This example is the demo: the GitLab Handbook.
 #
 # The file replaces the built-in demo tables completely. If it has a mistake, the
 # service does not start. Changes take effect after an ingestion and a restart.

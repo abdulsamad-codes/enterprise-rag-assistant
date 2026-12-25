@@ -67,7 +67,7 @@ These are refused even though their parent folder is mapped.
 
 1. `git clone --depth 1 https://gitlab.com/gitlab-com/content-sites/handbook.git handbook-source`
 2. `git -C handbook-source fetch --depth 1 origin 2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb` then `git -C handbook-source checkout FETCH_HEAD` (needed only if the clone has moved on)
-3. From the assistant project root, regenerate the manifest with `.\.venv\Scripts\python.exe -c "from pathlib import Path; from src.ingestion.manifest import build_manifest; build_manifest(Path('../handbook-source/content/handbook'), Path('docs/data-manifest.csv'))"`.
+3. From the assistant project root, choose the demo rules with `$env:ACCESS_CONFIG_PATH = "demo"`, then regenerate the manifest with `.\.venv\Scripts\python.exe -c "from pathlib import Path; from src.ingestion.manifest import build_manifest; build_manifest(Path('../handbook-source/content/handbook'), Path('docs/data-manifest.csv'))"`.
 4. Copy each manifest page unmodified into `data/<department>/<source_path>`, then run `pytest -q` to verify the copied dataset.
 
 ## Using a customer's documents
@@ -75,7 +75,7 @@ These are refused even though their parent folder is mapped.
 ### Set the access rules
 
 1. Copy `config/access.example.toml` and change the departments, roles, path rules and excluded paths. The comments in the file explain each part.
-2. Set `ACCESS_CONFIG_PATH` to the copy, both for the commands below and for the service.
+2. Set `ACCESS_CONFIG_PATH` to the copy, both for the commands below and for the service. Without it nothing starts. The word `demo` chooses the demo tables instead of a file.
 
 The file replaces the demo tables completely. A mistake in it stops the program; the demo tables are never used instead.
 

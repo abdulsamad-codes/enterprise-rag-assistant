@@ -8,6 +8,13 @@ import sqlite3
 import sys
 from pathlib import Path
 
+try:
+    # Before the other imports, because nearly all of them need the access rules. Everybody
+    # meets this message at the first start, so it is one line and not a traceback.
+    import src.core.config  # noqa: F401
+except ValueError as error:
+    sys.exit(f"error: {error}")
+
 from src.api.passwords import MAX_PASSWORD_LENGTH, hash_password
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments

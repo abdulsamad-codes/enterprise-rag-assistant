@@ -9,7 +9,7 @@ An attacker can write instructions into a document, or into a question, to make 
 | Without a model | `python -m eval.run_hostile` | Automatically in CI (as part of the tests), on every pull request | A stand-in that repeats everything it receives and cites every page |
 | With the real model | `python -m eval.run_hostile --use-model` | By hand, before a release | The live model. This sends the invented pages and questions to the provider and uses its quota |
 
-The second step needs `GROQ_API_KEY` in the environment. It runs the first step again and stops if that finds anything. The first step prints how many calls and tokens the second one needs.
+Both steps need `ACCESS_CONFIG_PATH=demo` in the environment. The second one also needs `GROQ_API_KEY`. It runs the first step again and stops if that finds anything. The first step prints how many calls and tokens the second one needs.
 
 The result is written to `logs/hostile/hostile.json`; `--out` chooses another folder. Replies are saved there too, so a run that was interrupted continues where it stopped. **Use a new `--out` folder for each release.** Otherwise the old replies are read again and the model is not asked.
 
