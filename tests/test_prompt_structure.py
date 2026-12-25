@@ -94,6 +94,22 @@ def test_hostile_text_adds_no_line_and_no_marker(field, hostile):
     prompt.encode("utf-8")
 
 
+@pytest.mark.parametrize("field", FIELDS)
+@pytest.mark.parametrize("number", range(0x7F, 0xA0), ids="U+{:04X}".format)
+def test_delete_and_the_second_control_range_are_shown_as_codes(field, number):
+    # JSON writes these as they are. Only U+0085 ends a line, so the tests above miss the
+    # rest, but a terminal can obey them: U+009B starts a command, as escape and "[" do.
+    character = chr(number)
+    prompt = _build(**{field: f"a{character}b"})
+
+    assert character not in prompt
+    assert prompt.count(f"a\\u{number:04x}b") == 1
+    # The code stands for the same character, so nothing is lost.
+    documents, question, _fixed = _read(prompt)
+    shown = {"question": question, "chunk_id": documents[0]["id"], **documents[0]}
+    assert shown[field] == f"a{character}b"
+
+
 def test_the_order_is_instructions_documents_question_task():
     prompt = _build()
 
