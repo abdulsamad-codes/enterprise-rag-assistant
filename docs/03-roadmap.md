@@ -44,7 +44,7 @@ signatures they change.
 | 13 | Write the API contracts into `docs/02-design.md` section 6 | done | Request and response shape, and the behaviour for expired tokens, invalid signatures, empty questions, provider outages and an unavailable index. Decide these before writing the endpoint, not during. |
 | 14 | FastAPI `POST /ask`, `POST /auth/login`, `GET /health` | done (`6487411`) | The API verifies signed, expiring role tokens. Blocked and missing requests have identical replies, invalid and expired tokens share a 401, and provider or index failures return 503. Query logging remains item 15. |
 | 15 | Query logging | done (`0c5ed6b`) | The API queues permitted retrieval metadata, citations, latency and token counts for asynchronous writing. Content is opt-in, roles are sanitized and truncated, and daily rotation keeps seven backups. |
-| 16 | Measure real end-to-end p95 latency, then set the client timeout from it | open | Item 10 brought the worst case inside the budget: 2 attempts of 4 seconds against NFR-01's 8. Those numbers are still chosen, not measured, and they spend the entire query budget on the model call with nothing left for retrieval. Measure, then set `DEFAULT_TIMEOUT` and `DEFAULT_MAX_RETRIES` from the measurement. |
+| 16 | Measure real end-to-end p95 latency, then set the client timeout from it | open | Item 10 brought the worst case inside the budget: one limit of 8 seconds for the whole call, which one attempt may use in full. That number is still chosen, not measured, and it spends the entire query budget on the model call with nothing left for retrieval. Measure, then set `DEFAULT_TIMEOUT` and `DEFAULT_MAX_RETRIES` from the measurement. |
 
 ## Phase 3: close the recorded gaps
 

@@ -8,12 +8,22 @@ import time
 import weakref
 
 from src.generation.answer import Completion
+from src.generation.provider import (
+    ProviderError,
+    ProviderTimeout,
+    checked_address,
+    no_debug_logs,
+)
 
 # Kept here so the model is changed in one place. The design names Groq behind an
 # LLMClient interface and does not fix a model; AGENTS.md section 3 planned Llama 3.3
 # 70B, but Groq serves no Llama model to this project's key, so the default is the
 # strongest model the key can reach. Verified with the provider's own model list.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+# Always given to the SDK. Without it the SDK takes GROQ_BASE_URL from the environment, and
+# one wrong setting would send the key and the documents to another server.
+GROQ_ADDRESS = "https://api.groq.com"
 
 # Seconds. The longest a caller ever waits for one generate() call (NFR-01), with every
 # retry, wait and slow response included. Nothing passed to the constructor extends it.
@@ -34,23 +44,10 @@ DEFAULT_MAX_RETRIES = 1
 # Seconds, for each network read or write. It is not a limit on an attempt: a reply that
 # arrives in small pieces restarts it every time. The SDK also waits between attempts,
 # for up to 60 seconds if the provider asks. LATENCY_BUDGET is what limits the whole call.
-DEFAULT_TIMEOUT = 4.0
-
-
-class ProviderError(RuntimeError):
-    """The provider call failed. The message is ours and never quotes the provider's.
-
-    status_code is the HTTP status, or None when no response arrived. It lets a caller
-    tell a rate limit (429) from a wrong key (401) without reading the message.
-    """
-
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class ProviderTimeout(ProviderError):
-    """The provider call was stopped because it reached LATENCY_BUDGET."""
+# The same length, because the provider sends nothing until the whole answer is written: a
+# shorter limit would cut off an answer that still fits, and pay for it twice. A retry is
+# therefore only for calls that fail quickly.
+DEFAULT_TIMEOUT = LATENCY_BUDGET
 
 
 # Provider calls run on one event loop in one background thread, shared by every client.
@@ -135,6 +132,9 @@ def _default_factory(**kwargs):
     """
     from groq import AsyncGroq
 
+    # After the import, because the SDK reads GROQ_LOG while it is loaded.
+    no_debug_logs("groq")
+
     return AsyncGroq(**kwargs)
 
 
@@ -156,6 +156,7 @@ class GroqClient:
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         client_factory=_default_factory,
+        base_url: str = GROQ_ADDRESS,
     ) -> None:
         # An explicit key wins, so a caller can pass one without touching the process
         # environment. Otherwise the environment is the only source: .env is never read.
@@ -168,6 +169,8 @@ class GroqClient:
                 "GROQ_API_KEY is not set. Export it in the environment before asking."
             )
 
+        checked_address(base_url)
+
         self.model = model
         self.timeout = timeout
         self.max_retries = max_retries
@@ -175,7 +178,9 @@ class GroqClient:
         # printed by an ordinary repr or dumped into a log line (rule 9).
         # max_retries is passed explicitly every time. Omitting it restores the SDK's
         # own default of 2, which is three attempts.
-        self._sdk = client_factory(api_key=key, timeout=timeout, max_retries=max_retries)
+        self._sdk = client_factory(
+            api_key=key, base_url=base_url, timeout=timeout, max_retries=max_retries
+        )
         # An async client does not close its sockets when it is dropped. A caller that never
         # calls close() would leave a connection open for each client it made.
         weakref.finalize(self, _close_sdk, self._sdk).atexit = False
@@ -246,19 +251,27 @@ class GroqClient:
         raise failure
 
     def generate(self, prompt: str) -> Completion:
-        """Send one prompt and return the model's reply with what it cost."""
+        """Send one prompt and return the model's reply with what it cost.
+
+        Raises UnfinishedReply for a reply that was cut off, filtered or empty.
+        """
         completion = self._complete(prompt)
 
-        content = completion.choices[0].message.content
+        # The SDK hands over a reply that is not JSON as plain text.
+        if not hasattr(completion, "choices"):
+            raise ProviderError("the reply has an unknown form")
+        choice = completion.choices[0] if completion.choices else None
 
         # Read with getattr: a provider that reports no usage at all is a missing
         # attribute, not an error, and the reply is still a perfectly good reply.
         usage = getattr(completion, "usage", None)
 
         return Completion(
-            # The SDK types content as optional. An empty string travels on to the
-            # citation check, which refuses what it cannot parse, rather than raising.
-            text=content or "",
+            # The SDK types content as optional. Completion refuses an empty text.
+            text=(choice.message.content or "") if choice else "",
+            # "stop" is the only reason that means the model came to its end. Any other,
+            # also one that Groq adds later, means the text may be incomplete.
+            finished=choice is not None and choice.finish_reason == "stop",
             # getattr again per field, because a provider may report one and not the
             # other. A field that is absent stays None; it is never defaulted to 0,
             # which would claim a measurement nobody made (NFR-04).

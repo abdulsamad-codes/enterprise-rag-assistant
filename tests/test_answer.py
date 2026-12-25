@@ -4,6 +4,7 @@ from src.generation.answer import Completion, answer_question
 from src.generation.citations import NOT_FOUND
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk
+from tests.replies import model_reply
 
 
 class FakeClient:
@@ -49,9 +50,7 @@ CHUNKS = [
 
 
 def _reply(answer, citations):
-    import json
-
-    return json.dumps({"answer": answer, "citations": citations})
+    return model_reply(*citations, answer=answer)
 
 
 def test_the_model_is_sent_exactly_the_built_prompt():
@@ -140,7 +139,7 @@ def test_duplicate_chunk_ids_are_rejected_before_the_model_is_called():
 def test_the_token_counts_reach_the_answer():
     # FR-08 logs the token count; it can only log what answer_question hands back.
     client = FakeClient(
-        reply='{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}',
+        reply=_reply("Ask your manager.", ["people-group/leave.md#000"]),
         prompt_tokens=1200,
         completion_tokens=64,
     )
@@ -156,7 +155,7 @@ def test_a_refused_answer_still_reports_what_it_cost():
     # The citation was never supplied, so the answer is dropped. The tokens were still
     # spent, and a query log that omitted them would understate the bill (NFR-04).
     client = FakeClient(
-        reply='{"answer": "Ask your manager.", "citations": ["finance/secret.md#000"]}',
+        reply=_reply("Ask your manager.", ["finance/secret.md#000"]),
         prompt_tokens=1200,
         completion_tokens=64,
     )
@@ -184,7 +183,7 @@ def test_a_question_with_no_permitted_chunk_spends_nothing():
 
 def test_a_provider_that_reports_no_counts_leaves_them_unset():
     client = FakeClient(
-        reply='{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}'
+        reply=_reply("Ask your manager.", ["people-group/leave.md#000"])
     )
 
     result = answer_question("How do I request leave?", CHUNKS, client)

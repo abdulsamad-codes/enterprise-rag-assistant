@@ -2,10 +2,6 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-# The words the prompt tells the model to use when it has no answer. Imported rather
-# than repeated, so rewording the prompt cannot leave this check behind.
-from src.generation.prompt import REFUSAL
-
 # One reply for every refusal, so a blocked document and a missing one look identical
 # to the user (design 4.4, FR-12).
 NOT_FOUND = "not found"
@@ -68,12 +64,13 @@ def _strip_code_fence(reply: str) -> str:
     return "\n".join(lines[opening + 1:closing])
 
 
-def _is_refusal(answer: str) -> bool:
-    """Is this answer the model saying it has nothing, rather than an answer?"""
-    # The whole answer must be the refusal. A sentence that merely contains the words
-    # is a real answer, and suppressing it would swap a fail-open path for a fail-closed
-    # one. Case and a trailing stop are forgiven: models reformat their own instructions.
-    return answer.strip().casefold().rstrip(".!") == REFUSAL
+def _can_be_sent(answer: str) -> bool:
+    """JSON can carry half of a character. It cannot be written out and would crash a reply."""
+    try:
+        answer.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def check_reply(reply: str, supplied_ids: Iterable[str]) -> Answer:
@@ -86,8 +83,9 @@ def check_reply(reply: str, supplied_ids: Iterable[str]) -> Answer:
 
     try:
         data = json.loads(_strip_code_fence(reply))
-    except (json.JSONDecodeError, ValueError):
-        # Fail closed: an unreadable reply carries no verified citation.
+    except (ValueError, RecursionError):
+        # Fail closed: an unreadable reply carries no verified citation. Python gives up on
+        # very deep nesting with a RecursionError, which is not a ValueError.
         return _not_found()
 
     # A list or a bare string is not the agreed shape, so nothing can be trusted from it.
@@ -118,10 +116,14 @@ def check_reply(reply: str, supplied_ids: Iterable[str]) -> Answer:
         return _not_found(tuple(dropped))
 
     # The citations survived; the answer itself still has to say something. An empty
-    # answer prints a blank line under a citation, and the refusal is the model stating
-    # it has no answer at all. Either one, shown because its citations happened to be
-    # valid, is this layer's one fail-open path (roadmap item 9).
-    if not answer.strip() or _is_refusal(answer):
+    # answer would print a blank line under a citation (roadmap item 9).
+    if not answer.strip() or not _can_be_sent(answer):
+        return _not_found(tuple(dropped))
+
+    # The model says in this field whether the documents answered the question, so no
+    # sentence has to be recognised in any language. Only a plain true counts: a missing
+    # field, 1 or "true" is not the agreed reply.
+    if data.get("answered") is not True:
         return _not_found(tuple(dropped))
 
     return Answer(

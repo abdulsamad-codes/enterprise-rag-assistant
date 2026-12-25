@@ -11,6 +11,7 @@ from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
 
 from eval.benchmark_latency import _load_users, BENCHMARK_CASES, BenchmarkCase, percentile, run_benchmark
+from tests.replies import model_reply
 
 
 SECRET = "benchmark-test-secret-that-is-long-enough"
@@ -60,11 +61,8 @@ def test_benchmark_reports_all_ask_requests_and_logged_usage(tmp_path):
         def generate(self, _prompt):
             calls.append("called")
             return Completion(
-                json.dumps(
-                    {
-                        "answer": "Submit the expense with receipts.",
-                        "citations": ["finance/expenses.md#000"],
-                    }
+                model_reply(
+                    "finance/expenses.md#000", answer="Submit the expense with receipts."
                 ),
                 prompt_tokens=17,
                 completion_tokens=5,
@@ -193,11 +191,8 @@ def test_malformed_ask_response_is_failed_and_later_samples_continue(
         def generate(self, _prompt):
             calls.append("called")
             return Completion(
-                json.dumps(
-                    {
-                        "answer": "Submit the expense with receipts.",
-                        "citations": ["finance/expenses.md#000"],
-                    }
+                model_reply(
+                    "finance/expenses.md#000", answer="Submit the expense with receipts."
                 ),
                 prompt_tokens=17,
                 completion_tokens=5,

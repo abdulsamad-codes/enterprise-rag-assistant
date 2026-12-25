@@ -15,6 +15,7 @@ from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from src.retrieval.live_index import LiveIndex
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 PAGE = Chunk("company/a.md#000", "company/a.md", "general", "holiday form")
@@ -35,7 +36,7 @@ class SlowModel:
         with self._lock:
             self.waiting += 1
         self.release.wait(30)
-        return Completion('{"answer": "Use the form.", "citations": ["company/a.md#000"]}', 4, 2)
+        return Completion(model_reply("company/a.md#000"), 4, 2)
 
 
 @pytest.fixture(autouse=True)

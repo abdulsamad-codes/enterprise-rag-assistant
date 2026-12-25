@@ -18,6 +18,7 @@ from src.generation.answer import Completion
 from src.ingestion.ingest import ingest
 from src.retrieval import live_index
 from src.retrieval.live_index import MAX_STALE, RETRY_PAUSE, LiveIndex
+from tests.replies import model_reply
 from tests.test_ingest_removal import write_corpus
 from tests.test_live_index import Clock, ids, put, remove
 
@@ -275,7 +276,7 @@ class Model:
 
     def generate(self, prompt):
         self.prompts.append(prompt)
-        return Completion('{"answer": "Yes.", "citations": ["company/a.md#000"]}')
+        return Completion(model_reply("company/a.md#000", answer="Yes."))
 
 
 @pytest.mark.parametrize("role", ["new_hire", "finance"])
