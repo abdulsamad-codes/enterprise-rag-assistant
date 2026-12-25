@@ -55,6 +55,10 @@ def _unpack(chunk_id: str, stored: object) -> array:
     vector = array("f", stored)
     if sys.byteorder == "big":
         vector.byteswap()
+    # NaN and infinity can only come from damage, because _pack refuses them. One such number
+    # makes this sum NaN or infinite too, and this is much faster than looking at each number.
+    if not math.isfinite(math.sumprod(vector, vector)):
+        raise ValueError(f"The stored vector of {chunk_id} is damaged")
     return vector
 
 
