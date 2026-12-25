@@ -30,3 +30,4 @@ jobs:
       - run: python -m pip install --require-hashes -r requirements-audit.txt
       # Reads the list without installing it. Any known vulnerability fails the job.
       - run: python -m pip_audit --strict --require-hashes --disable-pip -r requirements.txt
+      - run: python -m pip_audit --strict --require-hashes --disable-pip -r requirements-embeddings.txt

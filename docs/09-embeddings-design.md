@@ -103,7 +103,8 @@ Checked on PyPI and OSV on 24 December 2026. All have files for Python 3.12 on W
 | protobuf 7.37.1 and flatbuffers 26.12.11, for onnxruntime | BSD-3-Clause; Apache-2.0 | 0.5 / 0.4 MB; under 0.1 MB |
 
 - **Linux:** needs glibc 2.28 or newer, so not Alpine.
-- **tokenizers:** we tried 1.0.0. The newer 1.0.1 changes Unicode handling, so PR 2 compares both.
+- **tokenizers:** we use 1.0.0. The newer 1.0.1 split all test texts, including Urdu and Arabic, in the same way and was not clearly faster.
+- **packaging:** ONNX Runtime also needs it. `requirements.txt` already has it.
 - **Left out:** tokenizers also asks for `huggingface-hub`, a download client. The trial ran without it. The five go into `requirements-embeddings.txt`, installed with `--no-deps --require-hashes` and covered by the daily audit. `pip check` will report the missing package, which is accepted.
 
 ## 8. Cost

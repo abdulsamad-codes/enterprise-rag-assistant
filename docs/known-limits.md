@@ -84,6 +84,7 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 Found by review; no test records it.
 
+- CI never runs the real embedding model, because it installs neither the model nor its packages. The tests that need them are skipped there. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet.
 - The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage
