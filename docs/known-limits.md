@@ -44,6 +44,10 @@ Search finds pages in any language. This says nothing about how well the model a
 - A question of one letter in those scripts finds that letter only where it stands alone, not inside longer text.
 - Simplified and traditional Chinese characters do not match each other.
 
+Search by meaning (`docs/09-embeddings-design.md`) is built, but no setting switches it on yet. Once it is on, it leaves this limit.
+
+- It always finds something. Even a question without words, such as "?!", gets the closest pages the person may read, and both go to the model provider. Today such a question finds nothing and never leaves the server.
+
 ## Generation
 
 Text from a page or a question can no longer break out of its place in the prompt; `tests/test_prompt_structure.py` proves it. These limits remain.
@@ -54,6 +58,11 @@ Text from a page or a question can no longer break out of its place in the promp
 - The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
 - The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
 - A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
+- A reply may have at most 3,000 tokens. A model that thinks before it answers uses up part of them, so a long answer can be cut off, and the user then gets an error. The number comes from the speed the provider publishes, not from a measurement. It must be checked with the real model.
+- A passage of more than 12,000 bytes, its title included, is never sent to the model, so its content cannot be used in an answer. The command line says so and the query log names it, but the API reply does not. Splitting such a passage when it is loaded would solve this.
+- When the passages found for a question do not fit into 36,000 bytes together, the lowest-ranked ones are left out in the same way.
+- Hidden characters are removed before the model sees a text, so some emoji look plainer, and the flags of England, Scotland and Wales become a black flag. The invisible marks that Urdu, Persian and emoji need are kept, so a message could still be hidden with those.
+- Links, pictures and HTML tags in an answer are made inactive by adding a space. Code can gain a space too: `List<String>` becomes `List< String>`. A plain web address stays as it is, and some programs make it clickable or load a preview of it.
 
 ## Markdown
 
@@ -93,9 +102,10 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 Found by review; no test records it.
 
-- CI never runs the real embedding model, because it installs neither the model nor its packages. The tests that need them are skipped there. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet.
+- CI never runs the real embedding model, because it does not download it. The Linux job installs the model's packages and tests the search with a small stand-in, including who may see what. The Windows job goes without the packages. The tests that need the real model are skipped in both. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet: `ingest` can store vectors, but no command or setting switches that on.
 - The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage
 
 - A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
+- `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. This matters only once search by meaning is switched on.

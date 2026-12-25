@@ -149,6 +149,7 @@ Some rules hold for every provider, so they are outside the provider's own class
 - **An unfinished reply is a failure.** A reply that was cut off, filtered or empty raises `UnfinishedReply`. It is never "not found", because nobody learned anything about the documents. It was paid for, so its tokens are logged and counted. A provider's class must pass `finished=False` when the provider says so.
 - **The address is fixed in code.** It must use `https`, except on this machine. Settings that a provider's library reads by itself, such as `GROQ_BASE_URL`, are ignored: one wrong setting would send the key and the documents to another server.
 - **No debug messages from the library.** They hold the whole prompt, so `GROQ_LOG=debug` has no effect (4.10).
+- **A reply has a maximum length**, 3,000 tokens (`MAX_REPLY_TOKENS`). A reply that reaches it was cut off, so it is an unfinished reply: "service unavailable", counted, and not asked again.
 
 One call ends after 8 seconds, retries included, and one attempt may use all of it. A provider sends nothing until the answer is complete, so a shorter limit would cut off answers that still fit. Only a call that fails quickly is tried a second time.
 
@@ -157,6 +158,12 @@ The interface is what this design fixes; which model a provider is asked for is 
 ### 4.6 Retrieved text is data, not instructions
 
 Chunks are placed in the prompt inside a clearly marked "documents" section, and the system instruction says to treat them as reference material only. After generation, the system checks that every citation points to a chunk that was actually retrieved (FR-10).
+
+**Hidden characters are removed** from passages, titles and the question before they reach the model (`src/generation/safe_text.py`): the Unicode tag block, controls that reverse text, variation selectors and characters without width. A person who checks a page cannot see them, but a model can read them. The marks that Urdu, Persian and emoji need stay: U+200C, U+200D, U+200E, U+200F and U+061C. A chunk ID is never changed, because citations are compared with it exactly; hidden characters in it are shown to the model as codes.
+
+**The size of a prompt is limited**, so one huge page cannot break every question that finds it. One passage with its title may take 12,000 bytes and the whole prompt 36,000. Bytes are counted, because a token is never smaller than a byte in any language. Passages over their own limit are left out first, then the lowest-ranked ones until the prompt fits. A passage is sent whole or not at all. One that was left out cannot be cited, and the query log names it in `left_out`. If nothing fits, the answer is "not found", the model is not called and nothing is charged.
+
+**An answer is made safe to show** before anybody gets it, and so are the titles and section names in `sources`. Hidden and control characters are removed. After that only spaces are added, so that no link, picture or HTML tag is left: `![x](address)` becomes `![x] (address)`. A picture would load without a click, and its address could carry the question to a stranger. Refusing such an answer instead would let one hostile page block every question that finds it, and would lose honest answers that hold a link.
 
 ### 4.7 Keyword search ranks BEFORE filtering, then masks
 
@@ -197,7 +204,7 @@ Per-client configuration files are possible later. Multi-tenant hosting is not p
 
 ### 4.10 Logging and privacy
 
-By default the query log stores only: role, chunk IDs, scores, latency, and token count. The question and answer text are stored only when content logging is switched on. It is on while developing and off by default for any client deployment. Log files are excluded from Git, and a retention period is documented in the README. Automatic masking of personal data is a v2 item (section 11).
+By default the query log stores only: role, chunk IDs (found, left out for their size, and cited), scores, latency, and token count. The question and answer text are stored only when content logging is switched on. It is on while developing and off by default for any client deployment. Log files are excluded from Git, and a retention period is documented in the README. Automatic masking of personal data is a v2 item (section 11).
 
 ## 5. Data Model
 
@@ -216,7 +223,7 @@ Every chunk carries:
 
 **Planned:** with embeddings on, each chunk also gets a `vector`, and each document a `vector_version` that shows which model made its vectors. With embeddings off, neither column exists.
 
-**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25); without a file, the demo tables apply. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
+**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25). The demo tables apply only when somebody chooses them with `ACCESS_CONFIG_PATH=demo`. Without that setting nothing starts. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
 
 ## 6. API Design
 

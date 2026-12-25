@@ -1,6 +1,6 @@
 # Search by meaning: design
 
-**Status:** design approved, nothing built. | **Covers:** FR-03, FR-05, NFR-13, NFR-15; roadmap items 23 and 24
+**Status:** design approved; pull requests 1 to 4 of section 9 are built, but no command or setting uses them yet. | **Covers:** FR-03, FR-05, NFR-13, NFR-15; roadmap items 23 and 24
 
 ## 1. Goal and evidence
 
@@ -27,15 +27,16 @@ question -> BM25: score all, hide other departments, first 20 ---+
 
 `HybridIndex` in `src/retrieval/hybrid.py` has the same method as `BM25Index`: `search(question, departments, k) -> [(chunk_id, score)]`, best first, ties by chunk ID, with the same errors. `QuestionService` can take either, so the API and the commands stay the same. Each list gives `max(20, k)` results, and the RRF constant is 60, as in the trial.
 
-Three effects of switching it on:
+Four effects of switching it on:
 
 - **"Not found":** the vector search always returns something, so a question that shares no word with any page now reaches the model. The model's own refusal and the citation check still apply. A similarity limit needs more questions first, and it must never read the RRF score (design rule 6).
 - **Privacy:** such a question is therefore also sent to the model provider, together with the closest pages the person may read. Today it never leaves the server. Customers must know this before switching embeddings on.
+- **A question without words,** such as "?!", finds nothing today. It then gets the closest pages, like any other question.
 - **Query log:** the logged score becomes the RRF score, at most 0.033, and cannot be compared with BM25 scores.
 
 ## 3. Access
 
-Both searches apply the department filter before ranking. BM25 keeps today's order: score, hide, then cut. The vector search removes other departments' rows before it compares anything. In the trial, 496 vector results were the same as with a store that never held the hidden pages.
+Both searches apply the department filter before ranking. BM25 keeps today's order: score, hide, then cut. The vector search keeps each department's rows apart and reads only the permitted ones, so hidden rows are never compared. In the trial, 496 vector results were the same as with a store that never held the hidden pages.
 
 Tests that prove it, in `tests/test_hybrid_access.py`:
 
@@ -46,7 +47,7 @@ Tests that prove it, in `tests/test_hybrid_access.py`:
 - `test_a_blocked_and_a_missing_page_take_the_same_path`: through the API, questions about a hidden page and about a page that does not exist both reach the model, with permitted pages only. If it finds no answer, status and body are identical (design rule 4).
 - `test_a_relabelled_page_leaves_both_searches_while_serving` and `test_unknown_department_is_an_error`
 
-The search and department tests in `tests/test_bm25.py` also run against `HybridIndex`, and the access check in `eval/run_evaluation.py` runs with embeddings on.
+`tests/test_hybrid.py` compares the search with a slow and simple method, for random pages, departments and questions. The access check in `eval/run_evaluation.py` runs with embeddings on.
 
 ## 4. Storage and updates
 
@@ -58,12 +59,12 @@ The search and department tests in `tests/test_bm25.py` also run against `Hybrid
 
 We would look again for several servers or far more than 40,000 chunks.
 
-`chunks` gets a `vector` column and `documents` gets `vector_version`. Both are added only when embeddings are on. `vector_version` joins the model's SHA-256 with our own number, which we raise when the text given to the model or its length limit changes.
+`chunks` gets a `vector` column and `documents` gets `vector_version`. Both are added only when embeddings are on. `vector_version` joins the model's SHA-256 with our own number, which we raise when the text given to the model or its length limit changes. That text is the page's title and the chunk's own words, the same as for BM25.
 
 `ingest` works in two steps:
 
 1. **Text, as today.** Changed pages are replaced and removed pages deleted. Replacing a page also removes its vectors, so a withdrawn text never waits for the model.
-2. **Vectors.** Every page whose `vector_version` is missing or different gets new vectors, saved in groups so the service does not reload after each page. An interrupted run continues where it stopped.
+2. **Vectors.** Every page whose `vector_version` is missing or different gets new vectors, saved in groups of 20 pages so the service does not reload after each page. An interrupted run loses at most the work on one group, and the next run does the rest. The database is not locked while the model works. If another program changes a page in that time, the run stops with the page's name instead of saving wrong vectors.
 
 One edited page renews only its own vectors. A new `CHUNKING_VERSION` renews all chunks and vectors. A new model or text rule renews all vectors and keeps the chunks.
 
@@ -124,7 +125,7 @@ An update takes this much longer (medians of two runs): 0.4–1.2 s for 1 change
 
 ## 9. Pull requests, in order
 
-PR 5 needs `QuestionService` to be merged first. Tests use a small fake model, so CI never downloads the real one. The few that need the real files are skipped without them.
+PR 5 needs `QuestionService` to be merged first. Tests use a small fake model, so CI never downloads the real one. The few that need the real files are skipped without them. The Linux job installs the packages of section 7, so the access tests run there. The Windows job does not, which shows that the program works without them.
 
 | PR | Content | Its tests |
 | --- | --- | --- |

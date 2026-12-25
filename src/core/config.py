@@ -10,6 +10,8 @@ from types import MappingProxyType
 from src.core.look_alikes import look_alike_key, looks_like, starts_like
 
 ACCESS_CONFIG_VARIABLE = "ACCESS_CONFIG_PATH"
+# The one value that is not a path. A file with this name is still reachable as "./demo".
+DEMO = "demo"
 
 # Lowercase only, so two names can never differ in a way a reader would miss.
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -261,10 +263,16 @@ def _read_path_rules(
 
 
 def _configured_access() -> AccessConfig | None:
+    """Return the customer's access rules, or None if somebody chose the demo."""
     setting = os.environ.get(ACCESS_CONFIG_VARIABLE)
-    # Only a setting that is absent means the demo. An empty one is a mistake, and falling
-    # back would give the customer's roles access that nobody decided on.
+    # Absent does not mean the demo. A customer who forgets or misspells the setting would run
+    # with roles that nobody there decided on, and nothing would say so.
     if setting is None:
+        raise AccessConfigError(
+            f'set it to the path of your access file, or to "{DEMO}" for the demo rules'
+        )
+    # Only this exact word. Guessing at "Demo" or "true" would open the demo rules by mistake.
+    if setting == DEMO:
         return None
     if not setting.strip():
         raise AccessConfigError("the setting is empty")

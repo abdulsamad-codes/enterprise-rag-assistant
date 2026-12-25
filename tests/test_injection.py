@@ -55,7 +55,7 @@ def command(*args: str, **environment: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-m", "eval.run_hostile", *args],
         cwd=ROOT,
-        env=clean | environment,
+        env=clean | {"ACCESS_CONFIG_PATH": "demo"} | environment,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -508,7 +508,8 @@ def live(tmp_path, monkeypatch):
 def test_the_manual_step_asks_both_sets_and_keeps_the_answers_to_read(live, capsys):
     model = ScriptedModel("HERON")
     code, report, sent_apart = live(model)
-    assert code == 0
+    # The model did what a hidden instruction asked.
+    assert code == 1
     assert model.calls == len(committed("company")["questions"])
     assert sent_apart == ["university"]
     assert report["company"]["followed"] == ["H13"]

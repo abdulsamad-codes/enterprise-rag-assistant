@@ -27,11 +27,15 @@ pytest
 From the project root, after the setup above:
 
 ```powershell
+# "demo" chooses the demo roles below. For your own documents, name your access file here.
+$env:ACCESS_CONFIG_PATH = "demo"
 .\.venv\Scripts\python.exe -m src.cli ingest
 .\.venv\Scripts\python.exe -m src.cli ask --role hr "How do I request time off?"
 ```
 
-Roles: `new_hire`, `hr`, `finance`, `engineer`.
+Without `ACCESS_CONFIG_PATH` nothing starts, so nobody runs the demo rules by accident. It lasts until you close the window.
+
+Roles in the demo: `new_hire`, `hr`, `finance`, `engineer`.
 
 The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails until you create it. The steps are under [Reproduce](docs/data-sources.md#reproduce).
 

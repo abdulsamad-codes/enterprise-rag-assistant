@@ -39,7 +39,7 @@ import httpx
 from src.api.limits import Limits, UsageLimiter
 from src.api.passwords import hash_password
 from src.core.chunk_store import ChunkStore
-from src.core.config import ACCESS_CONFIG, ACCESS_CONFIG_VARIABLE
+from src.core.config import ACCESS_CONFIG, ACCESS_CONFIG_VARIABLE, DEMO
 from src.generation.answer import Completion
 from src.generation.prompt import DOCUMENTS_START
 from src.ingestion.chunking import chunk_document
@@ -220,7 +220,7 @@ def prepare(folder: Path, users: int, pages: int) -> Corpus:
     """Make the database and the accounts. Password hashes are slow on purpose, so they
     are made here and not while the service is measured."""
     if ACCESS_CONFIG is not None:
-        raise LoadTestError(f"the load test uses the demo roles: unset {ACCESS_CONFIG_VARIABLE}")
+        raise LoadTestError(f"the load test uses the demo roles: set {ACCESS_CONFIG_VARIABLE} to {DEMO}")
     rng = random.Random(0)
     database = folder / "invented.db"
     store = ChunkStore(str(database))
@@ -375,6 +375,7 @@ def server_environment(folder: Path, at_once: int | None) -> dict[str, str]:
     environment = {
         name: value for name, value in os.environ.items() if not name.upper().startswith(OWN_SETTINGS)
     }
+    environment[ACCESS_CONFIG_VARIABLE] = DEMO
     environment["QUERY_LOG_PATH"] = str(Path(folder) / "queries.jsonl")
     if at_once is not None:
         environment["LIMIT_QUESTIONS_AT_ONCE"] = str(at_once)

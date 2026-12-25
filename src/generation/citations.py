@@ -2,6 +2,8 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from src.generation.safe_text import can_be_seen, safe_answer
+
 # One reply for every refusal, so a blocked document and a missing one look identical
 # to the user (design 4.4, FR-12).
 NOT_FOUND = "not found"
@@ -22,6 +24,9 @@ class Answer:
     # None means no count is known, which a refusal built without any call also means.
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    # Passages that search found but that were too large to send, for the query log. The
+    # model never saw them, so they cannot be cited.
+    left_out: tuple[str, ...] = ()
 
 
 def _not_found(dropped: tuple[str, ...] = ()) -> Answer:
@@ -117,7 +122,9 @@ def check_reply(reply: str, supplied_ids: Iterable[str]) -> Answer:
 
     # The citations survived; the answer itself still has to say something. An empty
     # answer would print a blank line under a citation (roadmap item 9).
-    if not answer.strip() or not _can_be_sent(answer):
+    # The text is made safe first, because a text of hidden characters says nothing either.
+    answer = safe_answer(answer)
+    if not can_be_seen(answer) or not _can_be_sent(answer):
         return _not_found(tuple(dropped))
 
     # The model says in this field whether the documents answered the question, so no
