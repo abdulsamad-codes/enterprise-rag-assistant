@@ -1,5 +1,6 @@
 """The address that answers questions."""
 
+import logging
 from collections.abc import Callable
 from time import perf_counter
 
@@ -13,6 +14,9 @@ from src.api.records import Asker, Records
 from src.generation.citations import NOT_FOUND
 from src.generation.provider import UnfinishedReply
 from src.generation.question_service import QuestionService
+
+# The server's own output, not the audit log.
+_output = logging.getLogger(__name__)
 
 # Characters, about 300 words. Search time grows with the length of the question.
 MAX_QUESTION_LENGTH = 2000
@@ -50,6 +54,15 @@ class AskResponse(BaseModel):
     found: bool
 
 
+def _report_failed_search(error: Exception) -> None:
+    """Tell the administrator what kind of error it was. The person asking sees only a 503."""
+    if isinstance(error, HTTPException):
+        # Made by get_index for the caller. The error it replaced says more.
+        error = error.__context__ or error
+    # Only the type: a message can quote the question, a page or a path.
+    _output.error("A search failed: %s", type(error).__name__)
+
+
 def question_router(
     questions: QuestionService, limiter: UsageLimiter, records: Records, verified_user: Callable
 ) -> APIRouter:
@@ -82,11 +95,13 @@ def question_router(
     def answer(question: str, asker: Asker, usage, started: float) -> AskResponse:
         try:
             found = questions.search(question, asker.role)
-        except HTTPException:
+        except HTTPException as error:
+            _report_failed_search(error)
             records.query(asker, question, [], None, "unavailable", started)
             raise
-        except Exception:
+        except Exception as error:
             # The embedding model can fail. Answering from keyword search alone would hide that.
+            _report_failed_search(error)
             records.query(asker, question, [], None, "unavailable", started)
             raise unavailable() from None
         if not found.matches:
