@@ -20,6 +20,17 @@ from src.retrieval.hybrid import HybridIndex
 # The server's own output, not the audit log. Python prints warnings even if nobody sets it up.
 _output = logging.getLogger(__name__)
 
+# What the administrator is told when one of these numbers changes. They never say which pages:
+# page names can be confidential.
+WRONG_LABELS = (
+    "%d stored document(s) with an outdated department label. Such a document is hidden from "
+    "everyone until the ingest command has finished."
+)
+NO_VECTORS = (
+    "%d stored document(s) without current vectors. Such a document is found only by its words "
+    "until the ingest command has finished."
+)
+
 # Seconds a loaded copy may answer after it was last known to match the store. FR-15 allows
 # 60 from the change to the last answer using old content; the rest is for that answer,
 # which is limited to 10 seconds (NFR-01).
@@ -117,8 +128,7 @@ class LiveIndex:
         self._confirmed = float("-inf")
         self._finished = float("-inf")
         self._failed = float("-inf")
-        self._mislabelled = 0
-        self._without_vectors = 0
+        self._counts = {WRONG_LABELS: 0, NO_VECTORS: 0}
         # Held for a whole load, so there is only ever one at a time.
         self._refreshing = Lock()
 
@@ -148,28 +158,27 @@ class LiveIndex:
     def mislabelled(self) -> int:
         """How many documents the last load hid because their label is out of date."""
         with self._state:
-            return self._mislabelled
+            return self._counts[WRONG_LABELS]
 
     @property
     def without_vectors(self) -> int:
         """How many documents the last copy finds only by their words. 0 without a model."""
         with self._state:
-            return self._without_vectors
+            return self._counts[NO_VECTORS]
 
-    def _report_without_vectors(self, count: int) -> None:
+    def _report(self, message: str, count: int) -> None:
         """Keep the count, and tell the administrator when it changes while serving."""
         with self._state:
-            # Before the first copy the service is still starting, and refuses to if any is
-            # missing. A repeated number is not news.
-            changed = self._snapshot is not None and count != self._without_vectors
-            self._without_vectors = count
+            # Before the first copy the service is still starting, and any number but 0 stops
+            # it with an error of its own. A repeated number is not news.
+            changed = self._snapshot is not None and count != self._counts[message]
         if changed:
-            # How many, and never which: page names can be confidential.
-            _output.warning(
-                "%d stored document(s) without current vectors. Such a document is found only "
-                "by its words until the ingest command has finished.",
-                count,
-            )
+            # Outside the lock, because writing can be slow and requests need the lock. Before
+            # the number is kept, so whoever reads the new number finds the line already there.
+            # Only one load runs at a time, so nothing else changes the number in between.
+            _output.warning(message, count)
+        with self._state:
+            self._counts[message] = count
 
     def _fingerprint(self) -> tuple:
         # Only file details, never the contents: on Linux, opening and closing the file here
@@ -234,13 +243,13 @@ class LiveIndex:
             finally:
                 store.close()
             corpus, mislabelled = without_wrong_labels(stored)
-            with self._state:
-                self._mislabelled = mislabelled
+            # Before the check below: if every page has a wrong label, this is the only reason given.
+            self._report(WRONG_LABELS, mislabelled)
             if not corpus:
                 raise ValueError("Index is empty")
             # Every role shares one index, so scores do not depend on who is asking.
             index, without = build_index(corpus, vectors, model)
-            self._report_without_vectors(without)
+            self._report(NO_VECTORS, without)
             snapshot = _Snapshot(
                 index,
                 {chunk.chunk_id: chunk for chunk in corpus},
