@@ -20,6 +20,8 @@ import uvicorn
 
 from src.api.app import create_app
 from src.api.limits import Limits
+from src.core import query_log
+from src.core.query_log import QueryLogger, verify_log
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from tests.replies import model_reply
@@ -147,6 +149,190 @@ def test_one_kind_of_flood_does_not_hide_another(app, log):
         refused_by_provider(client)
     assert len(lines(log, "invalid_ticket")) <= MOST_LINES
     assert len(lines(log, "invalid_cookie")) == len(lines(log, "refused_by_provider")) == 1
+
+
+# --- failures without a line of their own are counted in "not_logged" ---
+
+
+def total(log, reason):
+    """How many failures the log tells of: one for each line, and those it only counts."""
+    found = lines(log, reason)
+    return len(found) + sum(event.get("not_logged", 0) for event in found)
+
+
+def wait_for(check):
+    end = time.monotonic() + 8
+    while not check():
+        assert time.monotonic() < end, "it did not happen in time"
+        time.sleep(0.05)
+
+
+def counted(log, reason):
+    return [event["not_logged"] for event in lines(log, reason) if "not_logged" in event]
+
+
+@pytest.mark.parametrize("send, reason", FLOODS)
+@pytest.mark.parametrize("failures", [1, MOST_LINES - 1, MOST_LINES, MOST_LINES + 1, FLOOD])
+def test_the_log_tells_the_exact_number_of_failures(app, log, send, reason, failures):
+    with browser(app) as client:
+        for _ in range(failures):
+            send(client)
+    assert total(log, reason) == failures
+    # A failure that has a line of its own is not counted a second time.
+    assert counted(log, reason) == ([failures - MOST_LINES] if failures > MOST_LINES else [])
+
+
+@pytest.mark.parametrize("send, reason", FLOODS)
+def test_the_number_is_exact_when_many_threads_send_for_minutes(app, log, later, send, reason):
+    with browser(app) as client:
+        threads = [
+            threading.Thread(target=lambda: [send(client) for _ in range(25)]) for _ in range(8)
+        ]
+        for thread in threads:
+            thread.start()
+        # New minutes begin while the failures arrive.
+        for _ in range(4):
+            time.sleep(0.05)
+            later(61)
+        for thread in threads:
+            thread.join()
+    assert total(log, reason) == 200
+
+
+def test_the_next_line_of_the_same_kind_carries_the_number(app, log, later, monkeypatch):
+    # Without the regular check, so only the next failure can bring the number.
+    monkeypatch.setattr("src.api.app.FLOOD_CHECK_SECONDS", 1000)
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            bad_ticket(client)
+        later(61)
+        bad_callback(client)
+        last = bad_ticket(client)
+    assert counted(log, "invalid_ticket") == [FLOOD - MOST_LINES + 1]
+    carrier = lines(log, "invalid_ticket")[-1]
+    assert carrier["request_id"] == last.headers["X-Request-ID"]
+    assert counted(log, "invalid_cookie") == []
+    assert total(log, "invalid_ticket") == FLOOD + 1
+
+
+def test_the_number_is_written_when_a_flood_ends(app, log, later):
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            bad_ticket(client)
+        # Longer than the time between two checks: the minute is not over yet.
+        time.sleep(1.5)
+        assert counted(log, "invalid_ticket") == []
+        later(61)
+        wait_for(lambda: counted(log, "invalid_ticket"))
+        assert total(log, "invalid_ticket") == FLOOD
+        last = lines(log, "invalid_ticket")[-1]
+        # It belongs to no single request.
+        assert (last["request_id"], last["user"], last["status"]) == (None, None, "failed")
+    assert total(log, "invalid_ticket") == FLOOD
+
+
+def test_the_number_is_written_once_when_the_service_stops(app, log):
+    for _ in range(3):
+        with browser(app) as client:
+            if not log.exists() or not events(log):
+                for _ in range(FLOOD):
+                    bad_ticket(client)
+                    bad_callback(client)
+    for reason in ("invalid_ticket", "invalid_cookie"):
+        assert counted(log, reason) == [FLOOD - MOST_LINES]
+        assert total(log, reason) == FLOOD
+
+
+def refuse_final_lines(monkeypatch):
+    """Let the log refuse each line that belongs to no request. Returns the refusals."""
+    real, refused = QueryLogger.record_sign_in, []
+
+    def record(self, **event):
+        if event["request_id"] is None:
+            refused.append(event)
+            raise RuntimeError("Query log unavailable")
+        real(self, **event)
+
+    monkeypatch.setattr(QueryLogger, "record_sign_in", record)
+    return refused
+
+
+def test_a_number_the_log_refuses_is_kept_for_the_next_line(app, log, later, monkeypatch):
+    refused = refuse_final_lines(monkeypatch)
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            bad_ticket(client)
+        later(61)
+        # Tried more than once, and the service goes on.
+        wait_for(lambda: len(refused) >= 2)
+        assert bad_ticket(client).status_code == 401
+    assert total(log, "invalid_ticket") == FLOOD + 1
+
+
+def test_a_number_refused_at_the_stop_is_kept_and_the_service_stops(app, log, monkeypatch):
+    with monkeypatch.context() as patch:
+        refused = refuse_final_lines(patch)
+        with browser(app) as client:
+            for _ in range(FLOOD):
+                bad_ticket(client)
+            started = time.monotonic()
+        assert time.monotonic() - started < 7
+        assert len(refused) == 1
+    with browser(app):
+        pass
+    assert total(log, "invalid_ticket") == FLOOD
+
+
+def test_failures_while_the_disk_is_full_are_counted_too(app, log, monkeypatch):
+    handler = query_log._QueryFileHandler
+    with browser(app) as client:
+        with monkeypatch.context() as patch:
+            def full(_self, _record):
+                raise OSError("no space")
+
+            patch.setattr(handler, "emit", full)
+            replies = [bad_ticket(client).status_code for _ in range(FLOOD)]
+            wait_for(lambda: client.get("/health/ready").status_code == 503)
+        assert set(replies) <= {401, 503}
+        wait_for(lambda: client.get("/health/ready").status_code == 200)
+    assert total(log, "invalid_ticket") == FLOOD
+
+
+def test_the_service_stops_in_time_while_the_disk_is_full(app, monkeypatch):
+    def full(_self, _record):
+        raise OSError("no space")
+
+    monkeypatch.setattr(query_log._QueryFileHandler, "emit", full)
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            bad_ticket(client)
+        started = time.monotonic()
+    assert time.monotonic() - started < 7
+
+
+def test_verify_log_accepts_the_lines_with_a_number(app, log, later):
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            bad_ticket(client)
+        later(61)
+        wait_for(lambda: counted(log, "invalid_ticket"))
+        for _ in range(FLOOD):
+            bad_ticket(client)
+    assert len(counted(log, "invalid_ticket")) == 2
+    assert verify_log([log]) == (len(events(log)), None)
+
+
+def test_other_sign_ins_carry_no_number(app, provider, log):
+    provider.claims = {"groups": []}
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            bad_ticket(client)
+        come_back(client, provider)
+        provider.claims = {}
+        redeem(client, ticket_of(come_back(client, provider)))
+    others = [event for event in events(log) if event["user"] is not None]
+    assert {event["status"] for event in others} == {"failed", "success"}
+    assert all("not_logged" not in event for event in others)
 
 
 # --- SEC-LIM-004: a request body that never ends ---
