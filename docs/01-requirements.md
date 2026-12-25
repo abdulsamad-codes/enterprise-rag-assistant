@@ -1,4 +1,4 @@
-# Requirements Document: Enterprise RAG Assistant
+# Requirements Document: Thalven
 
 **Author:** Abdul Samad | **Version:** 0.4 (draft for review) | **Status:** Rewritten for a product sold to enterprises. Version 0.3 (tag `v0.3-requirements`) applies until this one is merged.
 
@@ -201,7 +201,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | NFR-03 | Same as FR-05, plus `eval/run_evaluation.py` | Same as FR-05, plus `tests/test_api.py::test_restricted_and_missing_documents_have_identical_responses`, `tests/test_evaluation.py::test_removing_the_access_filter_is_reported_as_a_leak` | Partly met. On 24 December 2026 the 30 questions, each asked as all four roles without a model, gave 0 leaks in 120. That run needs the handbook pages, which are not in the repository, so CI does not repeat it. |
 | NFR-04 | `src/core/query_log.py`, `src/generation/answer.py` (token counts recorded, including for a refused answer) | `tests/test_answer.py`, `tests/test_query_log.py` | Partly met. Token counts, the input to a cost figure, are recorded and tested. No price table and no cost assertion exist, so the USD 0.02 target is unverified. |
 | NFR-05 | Same as FR-01. | Same as FR-01. | Met. Markdown and PDF files that contain text. Scanned PDFs, the stretch goal, are not read: they are skipped and reported (`tests/test_ingest_pdfs.py::test_a_pdf_that_cannot_be_used_is_skipped_with_its_reason`). |
-| NFR-06 | Nothing. | Nothing. | Not met. There is no `Dockerfile`, and no clean setup has been timed. Roadmap item 28. |
+| NFR-06 | `README.md`, `docs/settings.md` | `tests/test_settings_docs.py` | Not met. The README describes the setup, and a test keeps the list of settings complete. There is no `Dockerfile`, and no clean setup has been timed. Roadmap item 28. |
 | NFR-07 | `.github/workflows/secrets.yml` (Gitleaks, failing the build on a detection, on every pull request and branch push) | The workflow itself; a deliberately planted synthetic secret was shown to fail the build before the test commit was removed from history. Roadmap item 29, merged as `ea80a90`. | Met for committed secrets. It scans git history, not the working tree, so git-ignored paths are never examined, and a real leak is remedied by rotating the key, never by rewriting history. |
 | FR-14 | `src/ingestion/ingest.py`, `src/core/chunk_store.py` (`document_ids`, `delete_document`), `src/cli.py` (`--max-removed-share`) | `tests/test_ingest_removal.py`, `tests/test_withdrawn_access.py` | Met. |
 | FR-15 | `src/retrieval/live_index.py`, `src/api/app.py` | `tests/test_live_index.py`, `tests/test_api.py::test_a_deleted_document_stops_being_served_without_a_restart` | Met. |

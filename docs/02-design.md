@@ -1,4 +1,4 @@
-# Design Document: Enterprise RAG Assistant
+# Design Document: Thalven
 
 **Author:** Abdul Samad | **Version:** 0.5 (draft) | **Depends on:** `01-requirements.md` v0.3
 
