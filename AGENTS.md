@@ -1,4 +1,4 @@
-# AGENTS.md: Enterprise RAG Assistant
+# AGENTS.md: Thalven
 
 Read this whole file before doing anything. It is the briefing for any AI coding agent working in this repository.
 
@@ -29,6 +29,8 @@ Read this whole file before doing anything. It is the briefing for any AI coding
 - Each requirement (FR-xx / NFR-xx) should end up covered by a test.
 
 ## 3. What the project is
+
+The product is called **Thalven**. Its first name was Enterprise RAG Assistant. The repository, the folders and the names inside the sign-in tokens still use the old one: leave them until Abdul decides otherwise.
 
 A production-style RAG assistant that answers employee questions from company documents, with citations and role-based access control (RBAC).
 
