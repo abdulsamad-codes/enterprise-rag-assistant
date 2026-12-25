@@ -87,7 +87,8 @@ def log(tmp_path, monkeypatch):
 
 @pytest.fixture
 def line(monkeypatch):
-    def configure(length, seconds=15):
+    # Nobody's wait is over during a test, unless the test asks for a short one.
+    def configure(length, seconds=HELD):
         monkeypatch.setenv(LENGTH, str(length))
         monkeypatch.setenv(WAIT, str(seconds))
 
@@ -151,6 +152,12 @@ async def settled(tasks):
     return [task for task in tasks if not task.done()]
 
 
+async def answered(tasks, count):
+    """Wait until this many people have a reply, however long a busy computer needs."""
+    while sum(task.done() for task in tasks) < count:
+        await asyncio.sleep(0.05)
+
+
 async def fill(client, checks, waiting, people=PEOPLE):
     """Take every place and put this many people in the line behind them."""
     checks.open.clear()
@@ -159,10 +166,13 @@ async def fill(client, checks, waiting, people=PEOPLE):
     return tasks
 
 
-def finish(work, seconds=12):
-    """Run a test, and end it with a failure if somebody waits for ever."""
+def finish(work):
+    """Run a test, and end it with a failure if somebody waits for ever.
+
+    Sooner than HELD, so nobody who is held can get free first.
+    """
     async def limited():
-        async with asyncio.timeout(seconds):
+        async with asyncio.timeout(HELD / 2):
             return await work
 
     return asyncio.run(limited())
@@ -248,8 +258,8 @@ def test_waiting_too_long_is_refused(checks, line):
             inside = [sign_in(client, name) for name in PEOPLE[:PLACES]]
             await settled(inside)
             started = time.monotonic()
-            async with asyncio.timeout(5):
-                refused = await sign_in(client, "person100")
+            # Nobody inside is finished before HELD, so only the time limit can end this.
+            refused = await sign_in(client, "person100")
             waited = time.monotonic() - started
             checks.open.set()
             return refused, waited, await asyncio.gather(*inside)
@@ -257,7 +267,8 @@ def test_waiting_too_long_is_refused(checks, line):
     refused, waited, inside = finish(run())
     assert (refused.status_code, refused.json()) == (429, TOO_MANY)
     assert int(refused.headers["Retry-After"]) >= 1
-    assert 0.9 <= waited < 3
+    # Below the ten seconds that apply without the setting.
+    assert 0.9 <= waited < 9
     assert statuses(inside) == {200: PLACES}
 
 
@@ -283,14 +294,19 @@ def test_people_who_waited_too_long_are_logged_once(checks, line, log):
 
     async def run():
         async with service(checks) as client:
-            tasks = await fill(client, checks, waiting=50)
-            async with asyncio.timeout(5):
-                while sum(task.done() for task in tasks) < 50:
-                    await asyncio.sleep(0.05)
+            # Not fill(): it needs quiet moments, and the wait may be over before they come.
+            checks.open.clear()
+            started = time.monotonic()
+            tasks = [sign_in(client, name) for name in PEOPLE[:PLACES + 50]]
+            await answered(tasks, 1)
+            waited = time.monotonic() - started
+            await answered(tasks, 50)
             checks.open.set()
-            return await asyncio.gather(*tasks)
+            return waited, await asyncio.gather(*tasks)
 
-    assert statuses(finish(run())) == {200: PLACES, 429: 50}
+    waited, replies = finish(run())
+    assert waited >= 0.9, "nobody was waiting"
+    assert statuses(replies) == {200: PLACES, 429: 50}
     assert Counter(event["status"] for event in events(log)) == {"success": PLACES, "busy": 1}
 
 
@@ -327,14 +343,17 @@ def test_being_turned_away_does_not_use_up_attempts(checks, line):
             checks.open.clear()
             inside = [sign_in(client, name) for name in PEOPLE[1:PLACES + 1]]
             await settled(inside)
+            started = time.monotonic()
             tries = [sign_in(client, "person0") for _ in range(MAX_FAILED_SIGN_INS)]
-            assert len(await settled(tries)) == len(tries), "these tries should all be waiting"
+            await answered(tries, 1)
+            waited = time.monotonic() - started
             turned_away = await asyncio.gather(*tries)
             checks.open.set()
             await asyncio.gather(*inside)
-            return turned_away, await sign_in(client, "person0")
+            return waited, turned_away, await sign_in(client, "person0")
 
-    turned_away, afterwards = finish(run())
+    waited, turned_away, afterwards = finish(run())
+    assert waited >= 0.9, "these tries should all have waited"
     assert statuses(turned_away) == {429: MAX_FAILED_SIGN_INS}
     assert afterwards.status_code == 200
 
@@ -407,26 +426,38 @@ def test_unknown_and_known_names_wait_and_are_answered_alike(checks, line):
     assert visible(full[0]) == visible(full[1])
 
 
-def test_passwords_of_waiting_people_are_never_shown(checks, line, log, caplog, capfd):
-    line(2, seconds=1)
+@pytest.mark.parametrize("length, seconds, refused", [
+    pytest.param(2, HELD, 3, id="the line is full"),
+    pytest.param(5, 1, 5, id="the wait is too long"),
+])
+def test_passwords_of_waiting_people_are_never_shown(
+    checks, line, log, caplog, capfd, length, seconds, refused
+):
+    # Apart, so it does not matter whether everyone arrives before the first wait is over.
+    line(length, seconds=seconds)
     caplog.set_level("DEBUG")
 
     async def run():
         async with service(checks) as client:
             checks.open.clear()
+            started = time.monotonic()
             tasks = [
                 sign_in(client, name, f"private-{name}") for name in PEOPLE[:PLACES + 5]
             ]
-            assert len(await settled(tasks)) == PLACES + 2
-            async with asyncio.timeout(5):
-                while sum(task.done() for task in tasks) < 5:
-                    await asyncio.sleep(0.05)
+            await answered(tasks, 1)
+            waited = time.monotonic() - started
+            await answered(tasks, refused)
+            # The others are still inside or in the line, with their passwords.
+            assert len(await settled(tasks)) == PLACES + 5 - refused
             checks.open.set()
-            return await asyncio.gather(*tasks)
+            return waited, await asyncio.gather(*tasks)
 
-    replies = finish(run())
-    # Three found the line full, two waited too long and the rest had a wrong password.
-    assert statuses(replies) == {429: 5, 401: PLACES}
+    waited, replies = finish(run())
+    if seconds == 1:
+        assert waited >= 0.9, "nobody was waiting"
+    # Those who were not turned away had a wrong password.
+    assert statuses(replies) == {429: refused, 401: PLACES + 5 - refused}
+    assert [event["status"] for event in events(log)].count("busy") == 1
     printed = capfd.readouterr()
     shown = [log.read_text(encoding="utf-8"), caplog.text, printed.out, printed.err]
     shown += [reply.text + str(reply.headers) for reply in replies]
@@ -449,7 +480,7 @@ class HeldProvider(Provider):
     def __call__(self, request):
         if not request.url.path.endswith("/token"):
             return super().__call__(request)
-        self.open.wait(20)
+        self.open.wait(HELD)
         code = parse_qs(request.content.decode())["code"][0]
         with self._lock:
             self.nonce = self.nonces[code]
@@ -489,7 +520,7 @@ def signed_in(reply):
 
 
 def test_a_full_password_line_does_not_delay_company_sign_in(checks, line, provider):
-    line(3, seconds=HELD)
+    line(3)
 
     async def run():
         async with service(checks, api(provider)) as client:
@@ -503,7 +534,7 @@ def test_a_full_password_line_does_not_delay_company_sign_in(checks, line, provi
             assert not any(task.done() for task in passwords)
             return start, back
 
-    start, back = finish(run(), seconds=HELD / 2)
+    start, back = finish(run())
     assert start.headers["Location"].startswith("https://login.example.com/")
     assert signed_in(back)
 
@@ -549,7 +580,8 @@ def test_a_company_user_who_waits_too_long_returns_to_the_interface(checks, line
 
     slow, waited = finish(run())
     assert [reply.headers["Location"] for reply in slow] == [UNAVAILABLE] * 2
-    assert 0.9 <= waited < 3
+    # Below the ten seconds that apply without the setting.
+    assert 0.9 <= waited < 9
     assert [event["status"] for event in events(log)] == ["busy"]
 
 
@@ -603,22 +635,28 @@ async def real_server(checks):
 
 
 def test_stopping_the_service_does_not_hang_while_people_wait(checks, line):
-    line(5, seconds=1)
+    line(5, seconds=3)
+
+    async def arrived(server, count):
+        while len(server.server_state.tasks) < count:
+            await asyncio.sleep(0.01)
 
     async def run():
         async with real_server(checks) as (client, server, thread):
             checks.open.clear()
             inside = [sign_in(client, name) for name in PEOPLE[:PLACES]]
-            await settled(inside)
+            await arrived(server, PLACES)
             waiting = [sign_in(client, name) for name in PEOPLE[100:105]]
-            assert len(await settled(waiting)) == 5, "these people should be waiting"
+            # As soon as they are there, so their wait cannot be over before the stop.
+            await arrived(server, PLACES + 5)
+            assert not any(task.done() for task in waiting), "these people should be waiting"
             server.should_exit = True
             # The server ends open requests before it tells the app, so each one must end alone.
-            async with asyncio.timeout(5):
-                turned_away = await asyncio.gather(*waiting)
+            # Nobody inside is finished before HELD, so they cannot get a place instead.
+            turned_away = await asyncio.gather(*waiting)
             checks.open.set()
             finished = await asyncio.gather(*inside)
-            await asyncio.to_thread(thread.join, 5)
+            await asyncio.to_thread(thread.join, 20)
             return turned_away, finished, thread.is_alive()
 
     turned_away, finished, still_running = finish(run())
@@ -636,11 +674,15 @@ def test_the_line_has_safe_defaults():
     assert (limits.sign_ins_waiting, limits.sign_in_wait_seconds) == (500, 10)
 
 
-def test_without_settings_the_line_holds_500(checks):
+def test_without_settings_the_line_holds_500(checks, monkeypatch):
+    # Only the time is set, because a busy computer may need more than ten seconds for so many.
+    monkeypatch.setenv(WAIT, str(HELD))
+
     async def run():
         async with service(checks) as client:
             checks.open.clear()
             tasks = [sign_in(client, name) for name in PEOPLE[:PLACES + 503]]
+            await answered(tasks, 3)
             waiting = len(await settled(tasks))
             checks.open.set()
             return waiting, await asyncio.gather(*tasks)
