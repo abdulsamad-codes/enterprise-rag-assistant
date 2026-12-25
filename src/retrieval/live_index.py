@@ -45,6 +45,20 @@ def _label_is_current(document_id: str, department: str) -> bool:
         return False  # The rules no longer cover this page, or now exclude it.
 
 
+def without_wrong_labels(stored: list[Chunk]) -> tuple[list[Chunk], int]:
+    """Leave out each document with an outdated label, and return how many there were.
+
+    Everything that searches the store must go through this, or it would show pages that the
+    service hides.
+    """
+    # Checked per label and not per chunk: a document has many chunks.
+    labels = {(chunk.document_id, chunk.department) for chunk in stored}
+    wrong = {label for label in labels if not _label_is_current(*label)}
+    # Hidden from every role. Which of the two labels is newer cannot be known here.
+    kept = [chunk for chunk in stored if (chunk.document_id, chunk.department) not in wrong]
+    return kept, len({document_id for document_id, _ in wrong})
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     # Replaced as a whole and never edited, so a request cannot see half of an update.
@@ -106,8 +120,14 @@ class LiveIndex:
     def _fingerprint(self) -> tuple:
         # Only file details, never the contents: on Linux, opening and closing the file here
         # would silently drop the locks SQLite holds on it elsewhere in this process.
-        details = os.stat(self._database)
-        return details.st_ino, details.st_size, details.st_mtime_ns, details.st_ctime_ns
+        files = [os.stat(self._database)]
+        try:
+            # In WAL mode, SQLite writes changes here and can leave the database file untouched.
+            # We never choose that mode, but a backup program can, and the file remembers it.
+            files.append(os.stat(f"{self._database}-wal"))
+        except FileNotFoundError:
+            pass
+        return tuple((f.st_ino, f.st_size, f.st_mtime_ns, f.st_ctime_ns) for f in files)
 
     def _load_now(self, asked: float) -> _Snapshot:
         if not self._refreshing.acquire(timeout=WAIT_LIMIT):
@@ -150,19 +170,17 @@ class LiveIndex:
         try:
             # Taken before reading, so a write during the load shows up as a change next time.
             fingerprint = self._fingerprint()
-            settled = abs(time.time() - fingerprint[2] / 1e9) > SETTLE
+            settled = all(
+                abs(time.time() - changed / 1e9) > SETTLE for _, _, changed, _ in fingerprint
+            )
             store = ChunkStore(str(self._database), must_exist=True)
             try:
                 stored = store.get_chunks(KNOWN_DEPARTMENTS)
             finally:
                 store.close()
-            # Checked per label and not per chunk: a document has many chunks.
-            labels = {(chunk.document_id, chunk.department) for chunk in stored}
-            wrong = {label for label in labels if not _label_is_current(*label)}
-            # Hidden from every role. Which of the two labels is newer cannot be known here.
-            corpus = [c for c in stored if (c.document_id, c.department) not in wrong]
+            corpus, mislabelled = without_wrong_labels(stored)
             with self._state:
-                self._mislabelled = len({document_id for document_id, _ in wrong})
+                self._mislabelled = mislabelled
             if not corpus:
                 raise ValueError("Index is empty")
             # Every role shares one index, so scores do not depend on who is asking.

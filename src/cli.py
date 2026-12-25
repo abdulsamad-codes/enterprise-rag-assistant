@@ -18,6 +18,7 @@ from src.generation.question_service import Found, QuestionService
 from src.generation.shared_client import SharedClient
 from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
 from src.retrieval.bm25 import BM25Index
+from src.retrieval.live_index import without_wrong_labels
 from src.retrieval.settings import TOP_K
 
 # Paths are relative to the repo root, where these commands are run from.
@@ -209,6 +210,15 @@ def _ask(args: argparse.Namespace) -> int:
         return _database_failure(args.db, error)
     finally:
         store.close()
+    # The same rule as in the service, so a page it hides is not shown here either.
+    chunks, hidden = without_wrong_labels(chunks)
+    if hidden:
+        # On stderr and without names: whoever asks may not be allowed to know them.
+        print(
+            f"warning: {_count(hidden, 'document')} left out, because the path rules changed; "
+            "run the ingest command again",
+            file=sys.stderr,
+        )
     corpus = BM25Index(chunks), {chunk.chunk_id: chunk for chunk in chunks}
     model = SharedClient(args.client_factory)
     questions = QuestionService(lambda: corpus, model.get)

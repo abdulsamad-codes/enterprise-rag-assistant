@@ -31,14 +31,14 @@ def db(tmp_path):
         tmp_path / "chunks.db",
         [
             _chunk(
-                "people/leave.md",
+                "people-group/leave.md",
                 "people",
                 "Leave",
                 "## Asking\n\nAsk your manager for leave.\n" + "filler " * 60 + "TAIL-END",
             ),
             # The strongest match for "expense reimbursement", and only finance may see it.
             _chunk("finance/expenses.md", "finance", "Expense Policy", FINANCE_TEXT),
-            _chunk("general/support.md", "general", "Support", "Report a broken laptop."),
+            _chunk("company/support.md", "general", "Support", "Report a broken laptop."),
         ],
     )
 
@@ -53,7 +53,7 @@ def test_ask_prints_title_chunk_id_and_a_one_line_snippet(db, capsys):
     lines = capsys.readouterr().out.splitlines()
     # Exactly two lines per hit: the heading line and one snippet line.
     assert len(lines) == 2
-    assert lines[0] == "Leave — people/leave.md#000"
+    assert lines[0] == "Leave — people-group/leave.md#000"
     assert lines[1].strip().startswith("## Asking Ask your manager for leave.")
     # A long chunk is cut short rather than dumped in full.
     assert "TAIL-END" not in lines[1]
@@ -65,7 +65,7 @@ def test_ask_as_hr_never_shows_a_finance_chunk(db, capsys):
 
     captured = capsys.readouterr()
     everything = captured.out + captured.err
-    assert "general/support.md#000" in captured.out
+    assert "company/support.md#000" in captured.out
     for hidden in ("finance/expenses.md", "Expense Policy", "SECRET-LEDGER"):
         assert hidden not in everything
 
@@ -140,7 +140,7 @@ def test_ask_does_not_crash_on_a_console_that_cannot_print_a_character(
 ):
     db = _make_db(
         tmp_path / "chunks.db",
-        [_chunk("people/flow.md", "people", "Flow", "Leave request → manager ✅")],
+        [_chunk("people-group/flow.md", "people", "Flow", "Leave request → manager ✅")],
     )
     # A Windows console or redirect using cp1252 has no arrow or check mark.
     raw = io.BytesIO()
@@ -150,7 +150,7 @@ def test_ask_does_not_crash_on_a_console_that_cannot_print_a_character(
     assert _ask(db, "hr", "leave") == 0
 
     console.flush()
-    assert b"people/flow.md#000" in raw.getvalue()
+    assert b"people-group/flow.md#000" in raw.getvalue()
 
 
 def test_ingest_command_loads_the_manifest_into_the_database(tmp_path, monkeypatch, capsys):
