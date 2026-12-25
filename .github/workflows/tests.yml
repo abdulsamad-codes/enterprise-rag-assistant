@@ -27,4 +27,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --require-hashes -r requirements.txt
-      - run: python -m pytest -q
+      # Search by meaning is optional. Linux tests it, including who may see what. Windows goes
+      # without its packages, which proves that the program does not need them.
+      - if: runner.os == 'Linux'
+        run: python -m pip install --no-deps --require-hashes -r requirements-embeddings.txt
+      # -rs names every skipped test and the reason, so a missing package is easy to see.
+      - run: python -m pytest -q -rs
