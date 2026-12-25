@@ -1,8 +1,10 @@
 """Keep the in-memory search index in step with the chunk store while serving (FR-15)."""
 
+import logging
 import os
 import sqlite3
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock, Thread
@@ -12,6 +14,11 @@ from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import Chunk
 from src.ingestion.departments import department_for
 from src.retrieval.bm25 import BM25Index
+from src.retrieval.embeddings import EmbeddingModel
+from src.retrieval.hybrid import HybridIndex
+
+# The server's own output, not the audit log. Python prints warnings even if nobody sets it up.
+_output = logging.getLogger(__name__)
 
 # Seconds a loaded copy may answer after it was last known to match the store. FR-15 allows
 # 60 from the change to the last answer using old content; the rest is for that answer,
@@ -59,10 +66,27 @@ def without_wrong_labels(stored: list[Chunk]) -> tuple[list[Chunk], int]:
     return kept, len({document_id for document_id, _ in wrong})
 
 
+def read_store(store: ChunkStore, model: EmbeddingModel | None) -> tuple[list[Chunk], dict]:
+    """Return all chunks, and with a model also their current vectors by chunk ID."""
+    if model is None:
+        return store.get_chunks(KNOWN_DEPARTMENTS), {}
+    return store.get_chunks_and_vectors(KNOWN_DEPARTMENTS, model.version)
+
+
+def build_index(
+    chunks: list[Chunk], vectors: dict, model: EmbeddingModel | None
+) -> tuple[BM25Index | HybridIndex, int]:
+    """Return the index, and how many documents cannot be found by meaning."""
+    if model is None:
+        return BM25Index(chunks), 0
+    without = {chunk.document_id for chunk in chunks if chunk.chunk_id not in vectors}
+    return HybridIndex(chunks, vectors, model), len(without)
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     # Replaced as a whole and never edited, so a request cannot see half of an update.
-    index: BM25Index
+    index: BM25Index | HybridIndex
     by_id: dict[str, Chunk]
     fingerprint: tuple
     settled: bool
@@ -76,8 +100,16 @@ class LiveIndex:
     an old copy may contain a page that has since been withdrawn.
     """
 
-    def __init__(self, database, *, clock=time.monotonic) -> None:
+    def __init__(
+        self,
+        database,
+        *,
+        clock=time.monotonic,
+        model: Callable[[], EmbeddingModel | None] = lambda: None,
+    ) -> None:
         self._database = Path(database)
+        # Called for each load, so it must return the same model every time.
+        self._model = model
         self._clock = clock
         # Guards the fields below. Held only for moments, never during a load.
         self._state = Lock()
@@ -86,10 +118,11 @@ class LiveIndex:
         self._finished = float("-inf")
         self._failed = float("-inf")
         self._mislabelled = 0
+        self._without_vectors = 0
         # Held for a whole load, so there is only ever one at a time.
         self._refreshing = Lock()
 
-    def get(self) -> tuple[BM25Index, dict[str, Chunk]]:
+    def get(self) -> tuple[BM25Index | HybridIndex, dict[str, Chunk]]:
         """Return the index and its chunks by ID, or raise IndexUnavailable."""
         # Read the clock before the file, so the copy is never dated later than it was seen.
         now = self._clock()
@@ -116,6 +149,27 @@ class LiveIndex:
         """How many documents the last load hid because their label is out of date."""
         with self._state:
             return self._mislabelled
+
+    @property
+    def without_vectors(self) -> int:
+        """How many documents the last copy finds only by their words. 0 without a model."""
+        with self._state:
+            return self._without_vectors
+
+    def _report_without_vectors(self, count: int) -> None:
+        """Keep the count, and tell the administrator when it changes while serving."""
+        with self._state:
+            # Before the first copy the service is still starting, and refuses to if any is
+            # missing. A repeated number is not news.
+            changed = self._snapshot is not None and count != self._without_vectors
+            self._without_vectors = count
+        if changed:
+            # How many, and never which: page names can be confidential.
+            _output.warning(
+                "%d stored document(s) without current vectors. Such a document is found only "
+                "by its words until the ingest command has finished.",
+                count,
+            )
 
     def _fingerprint(self) -> tuple:
         # Only file details, never the contents: on Linux, opening and closing the file here
@@ -173,9 +227,10 @@ class LiveIndex:
             settled = all(
                 abs(time.time() - changed / 1e9) > SETTLE for _, _, changed, _ in fingerprint
             )
+            model = self._model()
             store = ChunkStore(str(self._database), must_exist=True)
             try:
-                stored = store.get_chunks(KNOWN_DEPARTMENTS)
+                stored, vectors = read_store(store, model)
             finally:
                 store.close()
             corpus, mislabelled = without_wrong_labels(stored)
@@ -184,8 +239,10 @@ class LiveIndex:
             if not corpus:
                 raise ValueError("Index is empty")
             # Every role shares one index, so scores do not depend on who is asking.
+            index, without = build_index(corpus, vectors, model)
+            self._report_without_vectors(without)
             snapshot = _Snapshot(
-                BM25Index(corpus),
+                index,
                 {chunk.chunk_id: chunk for chunk in corpus},
                 fingerprint,
                 settled,

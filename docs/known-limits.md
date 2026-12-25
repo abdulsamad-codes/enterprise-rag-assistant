@@ -47,7 +47,7 @@ Search finds pages in any language. This says nothing about how well the model a
 - A question of one letter in those scripts finds that letter only where it stands alone, not inside longer text.
 - Simplified and traditional Chinese characters do not match each other.
 
-Search by meaning (`docs/09-embeddings-design.md`) is built, but no setting switches it on yet. Once it is on, it leaves this limit.
+Search by meaning (`docs/09-embeddings-design.md`) does not have this limit. It is off unless `EMBEDDINGS_ENABLED` is `1`.
 
 - It always finds something. Even a question without words, such as "?!", gets the closest pages the person may read, and both go to the model provider. Today such a question finds nothing and never leaves the server.
 
@@ -112,10 +112,12 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 Found by review; no test records it.
 
-- CI never runs the real embedding model, because it does not download it. The Linux job installs the model's packages and tests the search with a small stand-in, including who may see what. The Windows job goes without the packages. The tests that need the real model are skipped in both. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet: `ingest` can store vectors, but no command or setting switches that on.
+- CI never runs the real embedding model, because it does not download it. The Linux job installs the model's packages and tests the search with a small stand-in, including who may see what. The Windows job goes without the packages. The tests that need the real model are skipped in both. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`.
 - The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage
 
 - A document can contain chunks with conflicting department labels. Replacement should reject mixed labels and preserve the old chunks. Recorded by `tests/test_known_gaps_storage.py::test_document_cannot_mix_department_labels`.
-- `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. This matters only once search by meaning is switched on.
+- `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. Until then the service does not start, or stops answering if it was running. This matters only with search by meaning switched on.
+- A wrong `EMBEDDINGS_ENABLED` or `EMBEDDINGS_MODEL_DIR`, or a missing or damaged model file, stops `ingest` before it changes anything. Pages that left the manifest are then still served, and the error says so. Correct the setting and run `ingest` again. To remove a withdrawn page at once, stop the service.
+- With search by meaning on, a page without current vectors is found only by its words until `ingest` has finished. Run `ingest` with the same settings as the service: without them it makes no vectors for changed pages, and the service then refuses its next start. The service writes how many there are to its own output, not to the audit log, and only when the number changes. It names no pages. `/health` does not show it, because anyone can read that address.

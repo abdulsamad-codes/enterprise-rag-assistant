@@ -24,8 +24,8 @@ from src.generation.groq_client import GroqClient
 from src.generation.question_service import Found, QuestionService, as_source
 from src.generation.shared_client import SharedClient
 from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
-from src.retrieval.bm25 import BM25Index
-from src.retrieval.live_index import without_wrong_labels
+from src.retrieval.embeddings import EmbeddingModel, EmbeddingModelError, embedding_model
+from src.retrieval.live_index import build_index, read_store, without_wrong_labels
 from src.retrieval.settings import TOP_K
 
 # Paths are relative to the repo root, where these commands are run from.
@@ -102,7 +102,26 @@ def _delete_if_empty(db: str, side_files: list[Path]) -> None:
         return
 
 
+def _read_model() -> tuple[EmbeddingModel | None, str | None]:
+    """Return the embedding model, or None if it is off, and what is wrong, if anything."""
+    try:
+        return embedding_model(), None
+    except EmbeddingModelError as error:
+        return None, str(error)  # Ours: it names a setting and never its value.
+    except Exception as error:
+        return None, f"the embedding model could not be loaded: {type(error).__name__}"
+
+
 def _ingest(args: argparse.Namespace) -> int:
+    # First of all, because the store is opened differently with a model.
+    args.model, problem = _read_model()
+    if problem:
+        # Whoever withdrew a page expects this command to take it away.
+        return _fail(
+            f"{problem}; nothing was changed, so withdrawn pages are still served until you "
+            "correct this and run ingest again",
+            1,
+        )
     # Checked before the store is opened, so a run that was always going to fail does not
     # touch a database at all.
     if not MANIFEST_PATH.is_file():
@@ -138,13 +157,18 @@ def _count(number: int, noun: str) -> str:
 
 def _load(args: argparse.Namespace) -> int:
     try:
-        store = ChunkStore(args.db)
+        # Without a model the store is opened as before, so it gets no columns for vectors.
+        store = ChunkStore(args.db, vectors=True) if args.model else ChunkStore(args.db)
     except sqlite3.Error as error:
         return _database_failure(args.db, error)
 
     try:
         report = ingest(
-            MANIFEST_PATH, DATA_ROOT, store, max_removed_share=args.max_removed_share
+            MANIFEST_PATH,
+            DATA_ROOT,
+            store,
+            max_removed_share=args.max_removed_share,
+            model=args.model,
         )
         total = store.count()
     except sqlite3.Error as error:
@@ -171,6 +195,16 @@ def _load(args: argparse.Namespace) -> int:
         # rather than skip the page silently; the exception's message is a filesystem path
         # assembled from manifest content, so ours names the two folders instead.
         return _fail(f"a page listed in {MANIFEST_PATH} is missing from {DATA_ROOT}", 1)
+    except Exception as error:
+        if args.model is None:
+            raise
+        # The model works last, after all pages were loaded and removed. Only the type is
+        # shown: the message comes from a library.
+        return _fail(
+            f"making the vectors failed: {type(error).__name__}. The pages are up to date; "
+            "run ingest again to make the missing vectors",
+            1,
+        )
     finally:
         store.close()
 
@@ -183,6 +217,8 @@ def _load(args: argparse.Namespace) -> int:
     )
     if report.removed:
         print(f"removed {_count(report.removed, 'document')}")
+    if args.model is not None:
+        print(f"vectors made for {_count(report.embedded, 'document')}")
     # The total, so a run with nothing to do does not look like an empty database.
     print(f"{args.db} holds {_count(total, 'chunk')}")
     return 0
@@ -196,6 +232,9 @@ def _ask(args: argparse.Namespace) -> int:
         return _fail(str(error), 2)
     if args.k < 1:
         return _fail(f"--k must be at least 1, got {args.k}", 2)
+    model, problem = _read_model()
+    if problem:
+        return _fail(problem, 2)
     # SQLite would create an empty database here and every question would look unanswered.
     if not Path(args.db).is_file():
         return _fail(f"no database at {args.db}; run the ingest command first", 1)
@@ -212,9 +251,16 @@ def _ask(args: argparse.Namespace) -> int:
         # Every chunk goes into the index so the statistics cover the whole corpus
         # (design rule 5); the search is what hides other departments.
         # Rebuilt on each run: fine for 190 pages. The API will build it once at startup.
-        chunks = store.get_chunks(KNOWN_DEPARTMENTS)
+        chunks, vectors = read_store(store, model)
     except sqlite3.Error as error:
         return _database_failure(args.db, error)
+    except ValueError:
+        if model is None:
+            raise
+        # The store's message names the page, which this role may not be allowed to know.
+        return _fail(
+            f"a stored vector is damaged: delete {args.db} and run the ingest command", 1
+        )
     finally:
         store.close()
     # The same rule as in the service, so a page it hides is not shown here either.
@@ -226,10 +272,23 @@ def _ask(args: argparse.Namespace) -> int:
             "run the ingest command again",
             file=sys.stderr,
         )
-    corpus = BM25Index(chunks), {chunk.chunk_id: chunk for chunk in chunks}
-    model = SharedClient(args.client_factory)
-    questions = QuestionService(lambda: corpus, model.get)
-    found = questions.search(args.question, args.role, k=args.k)
+    index, without = build_index(chunks, vectors, model)
+    if without:
+        # The service would not start either. Half a search could look like a missing page.
+        return _fail(
+            f"{_count(without, 'document')} without current vectors: run the ingest command "
+            "with EMBEDDINGS_ENABLED=1",
+            1,
+        )
+    corpus = index, {chunk.chunk_id: chunk for chunk in chunks}
+    client = SharedClient(args.client_factory)
+    questions = QuestionService(lambda: corpus, client.get)
+    try:
+        found = questions.search(args.question, args.role, k=args.k)
+    except Exception as error:
+        if model is None:
+            raise
+        return _fail(f"the search failed: {type(error).__name__}", 1)
 
     # A console that cannot show a handbook character prints "?" instead of crashing.
     sys.stdout.reconfigure(errors="replace")
@@ -240,7 +299,7 @@ def _ask(args: argparse.Namespace) -> int:
         return 0
 
     if args.answer:
-        return _print_answer(questions, model, found)
+        return _print_answer(questions, client, found)
 
     for chunk in found.chunks:
         print(_source_line(as_source(chunk)))

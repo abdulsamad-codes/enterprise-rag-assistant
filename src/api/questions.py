@@ -85,6 +85,10 @@ def question_router(
         except HTTPException:
             records.query(asker, question, [], None, "unavailable", started)
             raise
+        except Exception:
+            # The embedding model can fail. Answering from keyword search alone would hide that.
+            records.query(asker, question, [], None, "unavailable", started)
+            raise unavailable() from None
         if not found.matches:
             records.query(asker, question, [], None, "not_found", started)
             return AskResponse(answer=NOT_FOUND, citations=[], sources=[], found=False)
