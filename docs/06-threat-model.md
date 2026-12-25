@@ -98,6 +98,8 @@ Test names are files in `tests/`, followed by the test.
 - A page is loaded only if its contents match the fingerprint in the list of documents.
 - A page reached through a link inside the document folder is refused, because the link could show a restricted file in an open folder.
 - The prompt holds each page as one line of encoded data, so a page cannot end the document block or pretend to be another page.
+- Characters that a reader of the page cannot see, but a model can read, are removed before the model is called.
+- A page that is too large for the model is left out and named in the log. It cannot stop the questions that find it.
 - An answer is shown only if it cites a page that was really given to the model.
 - A withdrawn page stops being used within 60 seconds of loading the change.
 - A PDF is read in a separate process with limits on size, pages, time, memory and text. That process receives no model key and no signing secret. It returns only the text of the pages; scripts and attachments in the file are not used.
@@ -109,6 +111,8 @@ Test names are files in `tests/`, followed by the test.
 - `test_stored_labels.py::test_a_document_with_a_wrong_label_is_never_served`
 - `test_withdrawn_access.py::test_a_restricted_page_is_withdrawn_even_if_an_earlier_page_fails`
 - `test_prompt_structure.py::test_hostile_text_adds_no_line_and_no_marker`
+- `test_safe_text.py::test_hidden_characters_do_not_reach_the_model`
+- `test_prompt_size.py::test_a_passage_that_is_too_big_is_left_out_and_the_rest_is_used`
 - `test_citations.py::test_an_id_that_was_never_supplied_is_removed`
 - `test_live_index.py::test_a_quiet_service_never_answers_from_an_old_copy`
 - `test_pdf_reader.py::test_the_reader_process_gets_no_secrets_and_no_path`, `::test_a_file_that_takes_too_long_is_stopped`, `::test_a_file_that_needs_too_much_memory_is_stopped`, `::test_only_page_text_is_read`
@@ -158,14 +162,16 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 - After company sign-in, the browser is sent only to the address in the settings. The link carries a ticket that works once, for 60 seconds, and is not a token.
 - A sign-in that was started in one browser cannot be finished in another.
+- An answer, a title and a section name hold no active link, picture or HTML tag when they leave the service. Hidden characters and terminal codes are removed.
 
 **Proof**
 
 - `test_company_sign_in.py::test_a_ticket_works_once`, `::test_a_ticket_lasts_one_minute`, `::test_a_ticket_is_not_a_token`, `::test_a_callback_from_another_browser_is_refused`
+- `test_safe_text.py::test_nothing_in_an_answer_is_a_link_a_picture_or_a_tag`, `::test_the_names_of_a_source_are_as_safe_as_the_answer`
 
 **Still open**
 
-- A hostile page could put a harmful link into an answer. The service returns answers as text. Showing them without active links is the interface's job, and the interface is not built.
+- A hostile page could put a harmful web address into an answer. It arrives as plain text, but some programs turn an address into a link or load a preview of it. The interface must show answers as plain text (FR-21), and it is not built.
 - Someone can send a colleague a ticket link that signs them in as the sender. See [service](known-limits.md#service).
 
 ### The model provider

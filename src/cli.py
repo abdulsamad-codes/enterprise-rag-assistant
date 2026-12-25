@@ -21,7 +21,7 @@ from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
 from src.core.query_log import count_repairs, log_files, log_period, verify_log
 from src.generation.citations import NOT_FOUND
 from src.generation.groq_client import GroqClient
-from src.generation.question_service import Found, QuestionService
+from src.generation.question_service import Found, QuestionService, as_source
 from src.generation.shared_client import SharedClient
 from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
 from src.retrieval.bm25 import BM25Index
@@ -243,7 +243,7 @@ def _ask(args: argparse.Namespace) -> int:
         return _print_answer(questions, model, found)
 
     for chunk in found.chunks:
-        print(_source_line(chunk))
+        print(_source_line(as_source(chunk)))
         # Collapse all whitespace so the snippet is always a single line.
         print("    " + " ".join(chunk.text.split())[:SNIPPET_CHARS])
     return 0
@@ -282,6 +282,12 @@ def _print_answer(questions: QuestionService, model: SharedClient, found: Found)
         # Design rule 9 requires any logged value to be sanitized.
         return _fail(f"the model provider failed: {type(error).__name__}", 1)
 
+    if reply.answer.left_out:
+        # On the error stream, so a program that reads the answer does not take it for one.
+        print(
+            f"left out, too large for the model: {', '.join(reply.answer.left_out)}",
+            file=sys.stderr,
+        )
     print(reply.answer.text)
     for chunk in reply.sources:
         print(_source_line(chunk))

@@ -336,9 +336,9 @@ class QueryLogger:
         latency_ms: float, status: str, prompt_tokens: int | None = None,
         completion_tokens: int | None = None, question: str | None = None,
         answer: str | None = None, user: str | None = None, request_id: str | None = None,
-        removed: tuple[str, ...] = (),
+        removed: tuple[str, ...] = (), left_out: tuple[str, ...] = (),
     ) -> None:
-        """Record one question."""
+        """Record one question. left_out names the retrieved chunks that were too large to send."""
         shown = [item for item in removed if _may_be_logged(item)][:_MAX_REMOVED]
         event = {
             "event": "question",
@@ -346,6 +346,7 @@ class QueryLogger:
             "user": self._safe(user),
             "role": self._safe(role),
             "retrieved": [{"chunk_id": chunk_id, "score": score} for chunk_id, score in retrieved],
+            "left_out": list(left_out),
             "citations": list(citations),
             "removed_citations": shown,
             "removed_other": len(removed) - len(shown),
