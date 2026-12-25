@@ -1,6 +1,6 @@
 # Search by meaning: design
 
-**Status:** design approved; pull requests 1 to 4 of section 9 are built, but no command or setting uses them yet. | **Covers:** FR-03, FR-05, NFR-13, NFR-15; roadmap items 23 and 24
+**Status:** design approved; pull requests 1 to 5 of section 9 are built. It is off by default. | **Covers:** FR-03, FR-05, NFR-13, NFR-15; roadmap items 23 and 24
 
 ## 1. Goal and evidence
 
@@ -68,11 +68,11 @@ We would look again for several servers or far more than 40,000 chunks.
 
 One edited page renews only its own vectors. A new `CHUNKING_VERSION` renews all chunks and vectors. A new model or text rule renews all vectors and keeps the chunks.
 
-Vectors of two versions are never compared. The service does not start if any page lacks a current vector, and asks for `ingest`. If that happens while it runs, those pages are found by BM25 only until step 2 finishes. `LiveIndex` reads chunks and vectors in one transaction and swaps both in together.
+Vectors of two versions are never compared. The service does not start if any page lacks a current vector, and asks for `ingest`. If that happens while it runs, those pages are found by BM25 only until step 2 finishes, and the service writes their number, without names, to its own output each time it changes. `LiveIndex` reads chunks and vectors in one transaction and swaps both in together.
 
 ## 5. Switching it on
 
-`EMBEDDINGS_ENABLED` is `1` for on, and `0` or unset for off. Any other value stops the program. `EMBEDDINGS_MODEL_DIR` names the folder with the model. The service, the commands and the evaluation read both in one place.
+`EMBEDDINGS_ENABLED` is `1` for on, and `0`, empty or unset for off. Any other value stops the program. `EMBEDDINGS_MODEL_DIR` names the folder with the model. The service, the commands and the evaluation read both in one place.
 
 **Off is the default and works exactly as today:** the same index class, results and database columns. The new packages are not imported and need not be installed.
 
@@ -87,7 +87,7 @@ Vectors of two versions are never compared. The service does not start if any pa
 
 Whoever installs the product downloads or copies both once. The program never downloads them. Both hashes are fixed in our code. Each file is read once, checked, and loaded from the same bytes, so it cannot be swapped in between.
 
-- **Missing or wrong file:** the service and `ingest` stop and name the setting and the file. They never continue with BM25 alone: nobody would notice the weaker search. `ingest` checks first.
+- **Missing or wrong file:** the service and `ingest` stop and name the setting and the file. They never continue with BM25 alone: nobody would notice the weaker search. `ingest` checks first, before it opens the database. Withdrawn pages are then still served, and its message says so.
 - **Failure during a question:** the person gets the existing "service unavailable" reply.
 
 **The model runs on the customer's server, and this step sends no text anywhere.** The answer step still sends the question and the chosen passages to the model provider, now also when no word matches (section 2). ONNX Runtime needs care: its [privacy page](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/Privacy.md) says official builds send usage events to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set before it starts. Our code sets this before the import, which a test checks. We also watch the network once on each system.
@@ -125,7 +125,7 @@ An update takes this much longer (medians of two runs): 0.4–1.2 s for 1 change
 
 ## 9. Pull requests, in order
 
-PR 5 needs `QuestionService` to be merged first. Tests use a small fake model, so CI never downloads the real one. The few that need the real files are skipped without them. The Linux job installs the packages of section 7, so the access tests run there. The Windows job does not, which shows that the program works without them.
+Tests use a small fake model, so CI never downloads the real one. The few that need the real files are skipped without them. The Linux job installs the packages of section 7, so the access tests run there. The Windows job does not, which shows that the program works without them.
 
 | PR | Content | Its tests |
 | --- | --- | --- |

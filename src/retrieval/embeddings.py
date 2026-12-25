@@ -1,7 +1,8 @@
 """Turn a text into a vector, with a model that runs on this computer.
 
 The design is docs/09-embeddings-design.md, sections 5 to 7. Nothing here is used unless search
-by meaning is switched on, and importing this file loads none of the model's packages.
+by meaning is switched on with EMBEDDINGS_ENABLED. Importing this file loads none of the model's
+packages.
 """
 
 import hashlib
@@ -36,6 +37,20 @@ VECTOR_VERSION = f"{MODEL_FILES['onnx/model_quint8_avx2.onnx'][1]}:{TEXT_VERSION
 
 class EmbeddingModelError(RuntimeError):
     """The model cannot be used. The message names the setting or list to correct."""
+
+
+def embedding_model() -> "EmbeddingModel | None":
+    """Return the model if EMBEDDINGS_ENABLED switches it on, or None if it is off."""
+    enabled = os.environ.get("EMBEDDINGS_ENABLED", "")
+    if enabled in ("", "0"):
+        return None
+    # Never a guess: someone who writes "true" would believe that it is on.
+    if enabled != "1":
+        raise EmbeddingModelError("EMBEDDINGS_ENABLED must be 1 or 0")
+    folder = os.environ.get("EMBEDDINGS_MODEL_DIR", "")
+    if not folder.strip():  # An empty path would mean the current folder.
+        raise EmbeddingModelError("EMBEDDINGS_MODEL_DIR must name the folder with the model")
+    return EmbeddingModel(Path(folder))
 
 
 def _checked(folder: Path, name: str) -> bytes:

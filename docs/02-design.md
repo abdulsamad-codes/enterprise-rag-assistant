@@ -48,7 +48,7 @@ Derived from the requirements. Every design decision below serves one of these:
         Ingestion CLI: documents → parse → chunk → tag
 ```
 
-**Planned, not built:** the Streamlit UI and the vector search. The vector search finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
+**Planned, not built:** the Streamlit UI. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
 
 ## 3. Data Flows
 
@@ -69,7 +69,7 @@ The index is **derived** from the chunk store, never edited separately. Updates 
 2. For a changed or deleted document, delete its chunks by `document_id` from the chunk store, then add the new chunks.
 3. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds.
 
-**Planned:** with embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` gets a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
+With embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` has a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
 
 Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API rebuilds the keyword index in the background and swaps it in whole. If it cannot confirm for 50 seconds that its copy is current, `/ask` returns 503, because an old copy may hold a page that has since been withdrawn.
 
@@ -99,13 +99,13 @@ Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settin
 8. Log asynchronously (after the response is sent)
 ```
 
-**Planned, off by default:** in step 3 a vector search over the permitted chunks runs as well. Each search gives its best 20, the two lists are merged by rank (reciprocal rank fusion), and the best 10 go on. The vector search always finds something, so step 4 then almost never stops a question. A reranker and a score threshold may follow later (see 4.3 and section 8).
+**With embeddings on (off by default):** in step 3 a vector search over the permitted chunks runs as well. Each search gives its best 20, the two lists are merged by rank (reciprocal rank fusion), and the best 10 go on. The vector search always finds something, so step 4 then almost never stops a question. A reranker and a score threshold may follow later (see 4.3 and section 8).
 
 ## 4. Key Design Decisions
 
 ### 4.1 Access control happens before the LLM
 
-The department filter is applied **inside the search**, and in both searches once the vector search exists. A chunk the role may not see is never retrieved, so it can never reach the LLM or the user. We do not rely on prompt instructions like "do not reveal Finance data", because prompts can be bypassed.
+The department filter is applied **inside the search**, and in both searches when the vector search is on. A chunk the role may not see is never retrieved, so it can never reach the LLM or the user. We do not rely on prompt instructions like "do not reveal Finance data", because prompts can be bypassed.
 
 ### 4.2 The role comes from the server, not the browser
 
@@ -116,7 +116,7 @@ The UI sends a login request; the backend checks credentials and returns a signe
 1. **No match.** If no permitted chunk shares a word with the question, we stop before calling the LLM.
 2. **LLM safety net.** The LLM says in a field of its own, `answered`, whether the chunks contain the answer. Only a plain `true` counts; `false`, a missing field or any other value is "not found". No sentence is recognised, so a refusal works in every language. This catches the borderline cases without us tuning a harsh number.
 
-**With embeddings on (planned),** the first layer almost never applies, because a vector search always returns *something*, even for an unrelated question. The second layer and the citation check then decide.
+**With embeddings on,** the first layer almost never applies, because a vector search always returns *something*, even for an unrelated question. The second layer and the citation check then decide.
 
 **Later: a score threshold.** It would stop clearly unrelated questions before the LLM is called. It reads the reranker score, or the best vector similarity without a reranker, and never the fused rank score, which only orders the candidates. BM25 scores did not separate answerable from unanswerable questions in our trial, so there is no threshold today. When there is one, it is calibrated on the test set, and we report **both** error rates: false refusals (answerable question refused) and false answers (unanswerable question answered). We do not assume one number fits every question length; the evaluation will show whether it does. If long questions are refused too often, we adjust then, with data.
 
@@ -133,7 +133,7 @@ Search:       search(question, departments, k) → [(chunk_id, score)]
 LLMClient:    generate(prompt) → Completion(text, prompt_tokens, completion_tokens, finished)
 ```
 
-`BM25Index` and Groq are the implementations today. The planned `HybridIndex` has the same `search` method and adds the vectors. Moving to another search or another LLM means writing one new class.
+`BM25Index` and Groq are the implementations today. `HybridIndex` has the same `search` method and adds the vectors. Moving to another search or another LLM means writing one new class.
 
 `Completion` carries what the call cost as well as what it said, because FR-08 logs the token count and NFR-04 reports a cost per query, and neither can be produced from the reply text alone. A count the provider does not report is `None`, never `0`: "nobody measured this" and "this call was free" are different facts, and only one of them may be added up. A provider that reports no usage at all is still a working provider, so a missing count is never an error.
 
@@ -173,7 +173,7 @@ A keyword index scores every chunk. If we took the best 20 of all chunks and the
 score all chunks → hide chunks outside the allowed departments → take the best
 ```
 
-The planned vector search reaches the same result in another order: it removes the rows of other departments first and compares only the rest. That is safe there, because a similarity depends on the question and one chunk, never on the other chunks. The BM25 order is covered by a dedicated test (an Engineer asking a Finance-flavoured question must still get Engineering results, and never Finance ones).
+The vector search reaches the same result in another order: it removes the rows of other departments first and compares only the rest. That is safe there, because a similarity depends on the question and one chunk, never on the other chunks. The BM25 order is covered by a dedicated test (an Engineer asking a Finance-flavoured question must still get Engineering results, and never Finance ones).
 
 This section's heading read "filters BEFORE ranking" until version 0.5, which is the opposite of the three lines above it. Filtering first would change which chunks contribute to the corpus statistics BM25 ranks by, so the same query would score differently for two roles and ranking would depend on who asked. `tests/test_retrieval_score_contracts.py` exists to catch exactly that, so the old heading instructed a reader to write a bug the suite then fails on.
 
@@ -193,7 +193,7 @@ We do not re-prompt the LLM, to keep cost and latency predictable. Whether the r
 
 | Setting | Today | Planned |
 | --- | --- | --- |
-| Search | BM25 | BM25, or BM25 + embeddings, chosen by `EMBEDDINGS_ENABLED` (off by default) |
+| Search | BM25, or BM25 + embeddings, chosen by `EMBEDDINGS_ENABLED` (off by default) | the same |
 | Results given to the LLM | 10 (`TOP_K`) | the same |
 | Reranker | none | later, once it is fast enough (section 8) |
 | "Not found" threshold | none | later, one value **per configuration**, because the kind of score changes with it |
@@ -221,7 +221,7 @@ Every chunk carries:
 | checksum       | `a8f5f1...`               | Detects changed documents             |
 | text           | `...`                     | The content itself                    |
 
-**Planned:** with embeddings on, each chunk also gets a `vector`, and each document a `vector_version` that shows which model made its vectors. With embeddings off, neither column exists.
+With embeddings on, each chunk also gets a `vector`, and each document a `vector_version` that shows which model made its vectors. With embeddings off, neither column exists.
 
 **Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25). The demo tables apply only when somebody chooses them with `ACCESS_CONFIG_PATH=demo`. Without that setting nothing starts. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
 
@@ -346,12 +346,12 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 
 | Component      | Choice                   | Reason                                         | Known risk                                                                                       | Mitigation                                                                                                                                                              |
 | -------------- | ------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vectors (planned) | SQLite chunk store, compared in memory | One database: a page, its department and its vectors change together. Fast enough at 40,000 chunks | Every comparison reads all permitted vectors, so time and memory grow with the number of chunks | Measured in [the embeddings design](09-embeddings-design.md). Look again for several servers or far more than 40,000 chunks |
+| Vectors (off by default) | SQLite chunk store, compared in memory | One database: a page, its department and its vectors change together. Fast enough at 40,000 chunks | Every comparison reads all permitted vectors, so time and memory grow with the number of chunks | Measured in [the embeddings design](09-embeddings-design.md). Look again for several servers or far more than 40,000 chunks |
 | Keyword search | BM25 | Catches exact terms that meaning search misses | A stale index could leak restricted text | Single chunk store, index rebuilt from it, department filter in the search, a copy that cannot be confirmed for 50 seconds is not used |
 | Reranker (postponed) | Small cross-encoder, CPU | Measurable quality gain | Too slow today: 1.3 to 1.9 seconds at p95 for 10 results on a development laptop, where NFR-13 allows 0.25 | Try again on server hardware or with a faster model |
 | LLM            | Groq, free tier          | Free, fast, already used                       | Rate limits can crash evaluation runs                                                            | Concurrency cap, retry with backoff, result caching; LLM behind an interface                                                                                            |
 | UI             | Streamlit                | Fast to build                                  | Re-runs the script on every action; session state is fragile                                     | UI holds only the token; all permission checks are in the backend                                                                                                       |
-| Embeddings (planned) | Local Granite Embedding 97M Multilingual R2 | Free; no data leaves the machine for this step; many languages | A question that matches no word also reaches the LLM provider | Off by default; measured in the embeddings design; replaceable |
+| Embeddings (off by default) | Local Granite Embedding 97M Multilingual R2 | Free; no data leaves the machine for this step; many languages | A question that matches no word also reaches the LLM provider | Off by default; measured in the embeddings design; replaceable |
 
 ## 9. Planned Project Structure
 
@@ -359,7 +359,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 src/
   api/          FastAPI app, auth, routes
   ingestion/    parsing, chunking, tagging, index building
-  retrieval/    tokenizer, BM25, live index; planned: embeddings, merging both searches
+  retrieval/    tokenizer, BM25, embeddings, merging both searches, live index
   generation/   LLM interface, prompt building, citation check
   core/         config (role→department table), logging, models
 tests/

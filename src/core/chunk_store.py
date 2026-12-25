@@ -343,6 +343,25 @@ class ChunkStore:
         )
         return {chunk_id: _unpack(chunk_id, stored) for chunk_id, stored in rows}
 
+    def get_chunks_and_vectors(
+        self, departments: frozenset[str], version: str
+    ) -> tuple[list[Chunk], dict[str, array]]:
+        """Return get_chunks and get_vectors, both as they were at one moment.
+
+        A database from before vectors were switched on has none. That is not an error here:
+        every page still needs them, which the caller sees from the empty result.
+        """
+        # Without the transaction, ingest could replace a page between the two reads. Its old
+        # text would then be found by the meaning of its new one.
+        self._connection.execute("BEGIN")
+        try:
+            chunks = self.get_chunks(departments)
+            if self._missing_columns(_VECTOR_COLUMNS):
+                return chunks, {}
+            return chunks, self.get_vectors(departments, version)
+        finally:
+            self._connection.rollback()  # Nothing was written; this only ends the reading.
+
     def pages_without_vectors(self, version: str) -> list[tuple[str, str | None]]:
         """Return the ID and checksum of each page that has no vectors of this version."""
         _require_version(version)
