@@ -57,7 +57,8 @@ Derived from the requirements. Every design decision below serves one of these:
 ```
 Documents (.md / .pdf)
    ↓ parse text
-   ↓ split into chunks at headings (with size limit)
+   ↓ drop pictures stored as text (Markdown)
+   ↓ split into chunks at headings (with size limits in words and bytes)
    ↓ attach metadata (department, title, section/page, checksum)
    ↓ save every chunk to the CHUNK STORE        ← single source of truth
    ↓ build keyword index (BM25) from the chunk store
@@ -159,9 +160,11 @@ The interface is what this design fixes; which model a provider is asked for is 
 
 Chunks are placed in the prompt inside a clearly marked "documents" section, and the system instruction says to treat them as reference material only. After generation, the system checks that every citation points to a chunk that was actually retrieved (FR-10).
 
-**Hidden characters are removed** from passages, titles and the question before they reach the model (`src/generation/safe_text.py`): the Unicode tag block, controls that reverse text, variation selectors and characters without width. A person who checks a page cannot see them, but a model can read them. The marks that Urdu, Persian and emoji need stay: U+200C, U+200D, U+200E, U+200F and U+061C. A chunk ID is never changed, because citations are compared with it exactly; hidden characters in it are shown to the model as codes.
+**Hidden characters are removed** from passages, titles and the question before they reach the model (`src/core/passage.py`): the Unicode tag block, controls that reverse text, variation selectors and characters without width. A person who checks a page cannot see them, but a model can read them. The marks that Urdu, Persian and emoji need stay: U+200C, U+200D, U+200E, U+200F and U+061C. A chunk ID is never changed, because citations are compared with it exactly; hidden characters in it are shown to the model as codes.
 
-**The size of a prompt is limited**, so one huge page cannot break every question that finds it. One passage with its title may take 12,000 bytes and the whole prompt 36,000. Bytes are counted, because a token is never smaller than a byte in any language. Passages over their own limit are left out first, then the lowest-ranked ones until the prompt fits. A passage is sent whole or not at all. One that was left out cannot be cited, and the query log names it in `left_out`. If nothing fits, the answer is "not found", the model is not called and nothing is charged.
+**The size of a prompt is limited**, so one huge page cannot break every question that finds it. One passage with its ID and title may take 12,000 bytes and the whole prompt 36,000. The first limit is in `src/core/passage.py`, together with the code that writes and measures a passage. `ingest` uses the same code to cut a page, so a passage that is loaded can also be sent. Bytes are counted, because a token is never smaller than a byte in any language. Passages over their own limit are left out first, then the lowest-ranked ones until the prompt fits. A passage is sent whole or not at all. One that was left out cannot be cited, and the query log names it in `left_out`. If nothing fits, the answer is "not found", the model is not called and nothing is charged.
+
+**The answer is asked for in the language of the question.** The rule stands after the question and is the same for every question, because guessing the language would go wrong for Roman Urdu. "Not found" stays one fixed English text, so a blocked and a missing page cannot be told apart. A chat page can translate it by the field `found`, with one sentence for both.
 
 **An answer is made safe to show** before anybody gets it, and so are the titles and section names in `sources`. Hidden and control characters are removed. After that only spaces are added, so that no link, picture or HTML tag is left: `![x](address)` becomes `![x] (address)`. A picture would load without a click, and its address could carry the question to a stranger. Refusing such an answer instead would let one hostile page block every question that finds it, and would lose honest answers that hold a link.
 

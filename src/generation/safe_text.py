@@ -5,19 +5,8 @@ The rules hold for every model provider and for every program that shows an answ
 
 import re
 
-# Characters that a reader does not see but a model reads, or that show text in another order.
-# Written for use inside a [...] pattern:
-#   U+202A-202E, U+2066-2069  text-direction embeddings, overrides and isolates
-#   U+E0000-E0FFF             the tag block and the second block of variation selectors
-#   U+FE00-FE0F               variation selectors, which only change how a character looks
-#   the others                have no width, so a message can be written with them
-# Left out on purpose, because Urdu, Persian and emoji need them: U+200C, U+200D, U+200E,
-# U+200F and U+061C.
-HIDDEN = (
-    "\u00ad\u200b\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\ufff9-\ufffb"
-    "\U000e0000-\U000e0fff"
-)
-_HIDDEN = re.compile(f"[{HIDDEN}]")
+from src.core.passage import without_hidden
+
 _KEPT_BUT_INVISIBLE = "\u200c\u200d\u200e\u200f\u061c"
 
 # Control characters except the tab and the line break. A terminal obeys them.
@@ -28,10 +17,6 @@ _TAG = re.compile(r"<(?=[A-Za-z/!?])")
 # What turns a name in brackets into a link or a picture: "](" right there, or "]:" where its
 # address is given further down.
 _LINK = re.compile(r"\](?=[(:])")
-
-
-def without_hidden(text: str) -> str:
-    return _HIDDEN.sub("", text)
 
 
 def safe_answer(text: str) -> str:
