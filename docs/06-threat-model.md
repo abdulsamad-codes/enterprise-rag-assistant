@@ -202,7 +202,7 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 **What stops an attack**
 
-- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. Bad tickets and failed company sign-ins without a known user get at most five lines a minute for each reason, and the rest are counted, so these floods cannot fill the disk. While the log cannot be written, the service refuses new questions and the readiness check fails.
+- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. Bad tickets, failed company sign-ins without a known user, and attempts while your provider cannot be used get at most five lines a minute for each kind, and the rest are counted, so these floods cannot fill the disk. While the log cannot be written, the service refuses new questions and the readiness check fails.
 - The text of questions and answers is not stored unless you switch that on, with one exception below. Passwords and unknown names are never stored.
 - Each line holds a fingerprint of the line before it, so a later change can be detected.
 - On Linux, only the account that runs the service can read the log files. On Windows, you must restrict their folder.
@@ -213,7 +213,7 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - `test_any_file_name.py::test_text_that_is_not_a_page_of_ours_is_counted_but_not_logged`
 - `test_audit_log.py::test_a_changed_log_is_detected`, `::test_a_failed_sign_in_is_recorded_without_the_password`, `::test_an_unknown_name_is_not_stored`
 - `test_api.py::test_query_log_failure_returns_service_unavailable`
-- `test_anonymous_floods.py::test_a_flood_of_bad_requests_does_not_fill_the_audit_log`, `::test_the_log_tells_the_exact_number_of_failures`
+- `test_anonymous_floods.py::test_a_flood_of_bad_requests_does_not_fill_the_audit_log`, `::test_the_log_tells_the_exact_number_of_failures`, `::test_an_outage_writes_few_lines_and_the_exact_number`
 - `test_log_safety.py::test_the_service_is_not_ready_while_the_log_cannot_be_written`, `test_log_permissions.py::test_a_new_log_and_its_folder_are_private`
 
 **Still open**

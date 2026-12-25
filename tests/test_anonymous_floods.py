@@ -26,7 +26,8 @@ from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from tests.replies import model_reply
 from tests.test_company_sign_in import (  # noqa: F401  (the fixtures are used by name)
-    UI, app, auth, begin, browser, clock, come_back, events, log, provider, redeem, ticket_of,
+    UI, UNAVAILABLE, app, auth, begin, browser, clock, come_back, events, log, provider, redeem,
+    ticket_of,
 )
 
 FLOOD = 100
@@ -333,6 +334,92 @@ def test_other_sign_ins_carry_no_number(app, provider, log):
     others = [event for event in events(log) if event["user"] is not None]
     assert {event["status"] for event in others} == {"failed", "success"}
     assert all("not_logged" not in event for event in others)
+
+
+# --- the company's provider cannot be reached ---
+
+
+def start_in_an_outage(client, provider):
+    provider.down = ("/.well-known/openid-configuration",)
+    return client.get("/auth/oidc/start")
+
+
+def return_in_an_outage(client, provider):
+    provider.down = ("/token",)
+    return come_back(client, provider)
+
+
+OUTAGES = [
+    pytest.param(start_in_an_outage, id="start"),
+    pytest.param(return_in_an_outage, id="callback"),
+]
+
+
+def outages(log):
+    return [event for event in events(log) if event["status"] == "unavailable"]
+
+
+def outage_total(log):
+    return len(outages(log)) + sum(event.get("not_logged", 0) for event in outages(log))
+
+
+@pytest.mark.parametrize("send", OUTAGES)
+@pytest.mark.parametrize("attempts", [1, MOST_LINES, MOST_LINES + 1, FLOOD])
+def test_an_outage_writes_few_lines_and_the_exact_number(app, provider, log, send, attempts):
+    with browser(app) as client:
+        replies = [send(client, provider) for _ in range(attempts)]
+    # The person sees the same message, whether the attempt got a line or not.
+    assert {(reply.status_code, reply.headers["Location"]) for reply in replies} == {
+        (303, UNAVAILABLE)
+    }
+    assert all(reply.headers["Cache-Control"] == "no-store" for reply in replies)
+    assert len(outages(log)) == min(attempts, MOST_LINES)
+    assert outage_total(log) == attempts
+    assert len(events(log)) == len(outages(log))
+    assert {(event["user"], event["method"], event["reason"]) for event in outages(log)} == {
+        (None, "company", None)
+    }
+
+
+def test_both_steps_of_an_outage_share_one_count(app, provider, log):
+    with browser(app) as client:
+        # First, because the service remembers the provider's addresses once it has read them.
+        for _ in range(FLOOD):
+            start_in_an_outage(client, provider)
+        for _ in range(FLOOD):
+            return_in_an_outage(client, provider)
+    assert len(outages(log)) == MOST_LINES
+    assert outage_total(log) == 2 * FLOOD
+
+
+def test_the_number_of_an_outage_is_written_when_its_minute_is_over(app, provider, log, later):
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            start_in_an_outage(client, provider)
+        later(61)
+        wait_for(lambda: any("not_logged" in event for event in outages(log)))
+        last = outages(log)[-1]
+        assert (last["request_id"], last["not_logged"]) == (None, FLOOD - MOST_LINES)
+    assert outage_total(log) == FLOOD
+
+
+def test_an_outage_and_a_flood_of_failures_do_not_hide_each_other(app, provider, log):
+    with browser(app) as client:
+        for _ in range(FLOOD):
+            start_in_an_outage(client, provider)
+        for _ in range(FLOOD + 1):
+            bad_ticket(client)
+    assert len(outages(log)) == len(lines(log, "invalid_ticket")) == MOST_LINES
+    assert (outage_total(log), total(log, "invalid_ticket")) == (FLOOD, FLOOD + 1)
+
+
+def test_an_outage_of_the_log_still_refuses_with_an_error(app, provider, monkeypatch):
+    def refuse(_self, **_event):
+        raise RuntimeError("Query log unavailable")
+
+    with browser(app) as client:
+        monkeypatch.setattr(QueryLogger, "record_sign_in", refuse)
+        assert start_in_an_outage(client, provider).status_code == 503
 
 
 # --- SEC-LIM-004: a request body that never ends ---
