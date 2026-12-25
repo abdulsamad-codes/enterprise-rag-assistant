@@ -3,6 +3,11 @@
 import logging
 from urllib.parse import urlsplit
 
+# The longest reply to ask any provider for, in tokens. At the 500 tokens a second that Groq
+# publishes for the model, it takes 6 of the 8 seconds a call may last. A model that thinks
+# first uses part of it for that. A reply that reaches the limit is an UnfinishedReply.
+MAX_REPLY_TOKENS = 3_000
+
 _THIS_MACHINE = {"localhost", "127.0.0.1", "::1"}
 
 
