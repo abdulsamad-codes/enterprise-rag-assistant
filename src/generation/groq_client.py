@@ -9,6 +9,7 @@ import weakref
 
 from src.generation.answer import Completion
 from src.generation.provider import (
+    MAX_REPLY_TOKENS,
     ProviderError,
     ProviderTimeout,
     checked_address,
@@ -225,6 +226,7 @@ class GroqClient:
             # No sampling, so the same prompt gives the same answer across runs and
             # evaluation measures the system rather than the randomness.
             temperature=0,
+            max_completion_tokens=MAX_REPLY_TOKENS,
         )
         return await reply if inspect.isawaitable(reply) else reply
 

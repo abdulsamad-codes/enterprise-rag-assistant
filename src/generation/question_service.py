@@ -2,12 +2,13 @@
 a chat page. Kept in one place, so a change to the access filter cannot miss one of them."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from src.core.config import allowed_departments
 from src.generation.answer import LLMClient, answer_question
 from src.generation.citations import NOT_FOUND, Answer
+from src.generation.safe_text import safe_name
 from src.ingestion.chunking import Chunk
 from src.retrieval.settings import TOP_K
 
@@ -38,8 +39,13 @@ class Found:
 @dataclass(frozen=True)
 class Reply:
     answer: Answer
-    # The cited chunks, in the order of the citations.
+    # The cited chunks, in the order of the citations, with names that are safe to show.
     sources: tuple[Chunk, ...]
+
+
+def as_source(chunk: Chunk) -> Chunk:
+    """The chunk as a reader may see it named. A page's author writes the title and headings."""
+    return replace(chunk, title=safe_name(chunk.title), section=safe_name(chunk.section))
 
 
 class QuestionService:
@@ -74,4 +80,4 @@ class QuestionService:
         # Looked up among the chunks the model was given. It supplies only IDs, so it cannot
         # name a false title, section or page.
         sent = {chunk.chunk_id: chunk for chunk in found.chunks}
-        return Reply(answer, tuple(sent[chunk_id] for chunk_id in answer.citations))
+        return Reply(answer, tuple(as_source(sent[chunk_id]) for chunk_id in answer.citations))
