@@ -6,7 +6,7 @@ from threading import Lock
 from time import perf_counter
 
 from src.api.errors import unavailable
-from src.core.query_log import QueryLogger
+from src.core.query_log import AuditLogInUse, QueryLogger
 from src.generation.citations import NOT_FOUND
 
 
@@ -26,6 +26,16 @@ class Records:
         self._make_logger = make_logger
         self._logger: QueryLogger | None = None
         self._lock = Lock()
+
+    def problem(self) -> str | None:
+        """Open the log, so a second process stops at startup and not at its first sign-in."""
+        try:
+            self._get()
+        except AuditLogInUse as error:
+            return str(error)  # Ours: it names the setting and never its value.
+        except OSError:
+            return "QUERY_LOG_PATH cannot be opened for writing"
+        return None
 
     def sign_in(self, user, status, request_id, method="local", reason=None) -> None:
         self._write(lambda log: log.record_sign_in(

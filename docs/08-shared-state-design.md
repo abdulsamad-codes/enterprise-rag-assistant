@@ -1,6 +1,6 @@
 # Shared State Design
 
-**Status:** step 1 is built, the rest is proposed. | **Covers:** running more than one server process | Line numbers are from `main` at `39449ba`.
+**Status:** steps 1 and 3 are built, the rest is proposed. | **Covers:** running more than one server process | Line numbers are from `main` at `832c1c3`.
 
 **Recommendation:** put small interfaces around today's in-memory state now, and add a PostgreSQL version when a customer needs a second process. Each process keeps its own audit log file.
 
@@ -14,8 +14,8 @@ A second process is needed when the service must keep running while one server f
 
 | State | Where | What goes wrong with two processes |
 | --- | --- | --- |
-| Signed-in tokens | `src/api/auth.py:66` | Process B refuses a token from A, so people seem signed out at random. Logout fails on the wrong process. |
-| Sign-in tickets | `src/api/auth.py:68` | Company sign-in fails when the ticket reaches the other process. |
+| Signed-in tokens | `src/api/auth.py:71` | Process B refuses a token from A, so people seem signed out at random. Logout fails on the wrong process. |
+| Sign-in tickets | `src/api/auth.py:73` | Company sign-in fails when the ticket reaches the other process. |
 | Failed sign-ins | `src/api/limits.py:169` | Each process allows 10 guesses per name, so two allow 20. |
 | Usage limits | `src/api/limits.py:246-250` | Every limit doubles, including the daily one that caps the cost. |
 | Audit log chain | `src/core/query_log.py:96` and `251` | Both continue from the same line, so `verify-log` reports tampering that never happened. Records can be lost: Python [does not support](https://docs.python.org/3/howto/logging-cookbook.html) several processes writing one log file. |
@@ -51,7 +51,7 @@ The shared versions must also handle what one process gets for free:
 - **Private text:** people sometimes type a password as their name, so names and tickets are stored only as hashes (keyed for names).
 - **Crashes** leave a question's place taken, so a place expires after 30 seconds.
 - **Clocks differ** between servers, so the database's clock decides.
-- **Waiting:** `src/api/app.py:494` checks usage on the event loop, where a database call would hold up every request. It moves to a thread.
+- **Waiting:** `src/api/questions.py:66` checks usage on the event loop, where a database call would hold up every request. It moves to a thread.
 
 **Audit log:** each process writes its own file and chain, and refuses to start if another process is using that file.
 
