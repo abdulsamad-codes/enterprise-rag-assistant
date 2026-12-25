@@ -119,6 +119,17 @@ def ingest(
     for document_id in sorted(removed):
         store.delete_document(document_id)
 
+    # The same for a listed page whose department changed: it is loaded again below, but until
+    # then its old readers must not keep it. Read from the chunks, which decide who may read,
+    # because a damaged database can say something else in the page's own record. A page that
+    # lost all its chunks goes too, or it would look unchanged and never come back.
+    # Not counted against the removal limit, which is there for pages missing from the manifest.
+    labels = store.stored_labels()
+    for row in rows:
+        source_path, department = row["source_path"], row["department"]
+        if source_path in labels and labels[source_path] != {department}:
+            store.delete_document(source_path)
+
     report = IngestReport(removed=len(removed))
     for row in rows:
         source_path, department = row["source_path"], row["department"]

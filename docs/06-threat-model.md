@@ -104,6 +104,7 @@ Test names are files in `tests/`, followed by the test.
 - `test_ingest.py::test_ingest_rejects_a_row_whose_department_contradicts_its_path`, `::test_ingest_rejects_manifest_checksum_mismatch_without_replacing_chunks`
 - `test_linked_pages.py::test_a_page_behind_a_link_is_refused_and_not_stored`
 - `test_stored_labels.py::test_a_document_with_a_wrong_label_is_never_served`
+- `test_withdrawn_access.py::test_a_restricted_page_is_withdrawn_even_if_an_earlier_page_fails`
 - `test_prompt_structure.py::test_hostile_text_adds_no_line_and_no_marker`
 - `test_citations.py::test_an_id_that_was_never_supplied_is_removed`
 - `test_live_index.py::test_a_quiet_service_never_answers_from_an_old_copy`

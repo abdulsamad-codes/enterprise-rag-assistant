@@ -52,7 +52,7 @@ The search and department tests in `tests/test_bm25.py` also run against `Hybrid
 
 **We do not need ChromaDB. The vectors go into the SQLite chunk store.**
 
-- **Speed:** comparing a question with 40,000 vectors in memory took about 10 ms (median). The file grows by about 80 MB.
+- **Speed:** comparing a question with 40,000 vectors in memory took about 10 ms (median). The file grows by about 100 MB.
 - **Safety:** ChromaDB would keep a second copy of the department labels. In one database, a page, its label and its vectors are deleted in one transaction.
 - **Dependencies:** ChromaDB 1.5.9, the newest, needs 28 packages directly. OSV lists four advisories without a fixed version, two of them critical. We did not check which of them affect its embedded mode.
 
@@ -103,7 +103,8 @@ Checked on PyPI and OSV on 24 December 2026. All have files for Python 3.12 on W
 | protobuf 7.37.1 and flatbuffers 26.12.11, for onnxruntime | BSD-3-Clause; Apache-2.0 | 0.5 / 0.4 MB; under 0.1 MB |
 
 - **Linux:** needs glibc 2.28 or newer, so not Alpine.
-- **tokenizers:** we tried 1.0.0. The newer 1.0.1 changes Unicode handling, so PR 2 compares both.
+- **tokenizers:** we use 1.0.0. The newer 1.0.1 split all test texts, including Urdu and Arabic, in the same way and was not clearly faster.
+- **packaging:** ONNX Runtime also needs it. `requirements.txt` already has it.
 - **Left out:** tokenizers also asks for `huggingface-hub`, a download client. The trial ran without it. The five go into `requirements-embeddings.txt`, installed with `--no-deps --require-hashes` and covered by the daily audit. `pip check` will report the missing package, which is accepted.
 
 ## 8. Cost

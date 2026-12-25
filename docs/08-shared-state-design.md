@@ -1,6 +1,6 @@
 # Shared State Design
 
-**Status:** proposed, nothing is built. | **Covers:** running more than one server process | Line numbers are from `main` at `39449ba`.
+**Status:** steps 1 and 3 are built, the rest is proposed. | **Covers:** running more than one server process | Line numbers are from `main` at `832c1c3`.
 
 **Recommendation:** put small interfaces around today's in-memory state now, and add a PostgreSQL version when a customer needs a second process. Each process keeps its own audit log file.
 
@@ -14,8 +14,8 @@ A second process is needed when the service must keep running while one server f
 
 | State | Where | What goes wrong with two processes |
 | --- | --- | --- |
-| Signed-in tokens | `src/api/auth.py:66` | Process B refuses a token from A, so people seem signed out at random. Logout fails on the wrong process. |
-| Sign-in tickets | `src/api/auth.py:68` | Company sign-in fails when the ticket reaches the other process. |
+| Signed-in tokens | `src/api/auth.py:71` | Process B refuses a token from A, so people seem signed out at random. Logout fails on the wrong process. |
+| Sign-in tickets | `src/api/auth.py:73` | Company sign-in fails when the ticket reaches the other process. |
 | Failed sign-ins | `src/api/limits.py:169` | Each process allows 10 guesses per name, so two allow 20. |
 | Usage limits | `src/api/limits.py:246-250` | Every limit doubles, including the daily one that caps the cost. |
 | Audit log chain | `src/core/query_log.py:96` and `251` | Both continue from the same line, so `verify-log` reports tampering that never happened. Records can be lost: Python [does not support](https://docs.python.org/3/howto/logging-cookbook.html) several processes writing one log file. |
@@ -27,11 +27,11 @@ The search index, the identity provider's keys and the limits on password checks
 Today's code becomes the first version of each, so a single server behaves exactly as now.
 
 ```python
-class TokenStore(Protocol):      # Entry: user, role, expiry
+class TokenStore(Protocol):      # also count() -> int; Entry: user, role, expiry
     def add(self, token_id: str, entry: Entry) -> None: ...
     def find(self, token_id: str) -> Entry | None: ...
     def remove(self, token_id: str) -> bool: ...          # True for one caller only
-class TicketStore(Protocol):
+class TicketStore(Protocol):     # also count() -> int
     def add(self, ticket: str, entry: Entry) -> None: ...
     def take(self, ticket: str) -> Entry | None: ...      # finds and removes in one step
 class SignInAttempts(Protocol):
@@ -51,7 +51,7 @@ The shared versions must also handle what one process gets for free:
 - **Private text:** people sometimes type a password as their name, so names and tickets are stored only as hashes (keyed for names).
 - **Crashes** leave a question's place taken, so a place expires after 30 seconds.
 - **Clocks differ** between servers, so the database's clock decides.
-- **Waiting:** `src/api/app.py:494` checks usage on the event loop, where a database call would hold up every request. It moves to a thread.
+- **Waiting:** `src/api/questions.py:66` checks usage on the event loop, where a database call would hold up every request. It moves to a thread.
 
 **Audit log:** each process writes its own file and chain, and refuses to start if another process is using that file.
 
@@ -87,6 +87,8 @@ One set of contract tests runs against both versions of each interface.
 | 4 | PostgreSQL for tokens, tickets and failed sign-ins | With a real PostgreSQL: sign in on A, ask on B, log out on B, refused on A. Changed settings refuse old tokens. No readable name or ticket is stored. |
 | 5 | PostgreSQL for usage | Two processes together never pass a limit. A killed process's place is freed. |
 | 6 | The setting that switches it on, startup and health checks | Every row of section 5. No error shows the address or password. The load test with 500 people. |
+
+**In step 4,** one clock must decide expiry: today the server sets the end time, and its clock can differ from the database's. Tokens also survive a restart there, so that version must itself refuse every token issued before a password or role change. Its keyed hash therefore covers the password hash too.
 
 Steps 1 to 3 add no software. Step 3 is useful now, because it stops a second process started by mistake from breaking the log. Steps 4 to 6 wait for a customer who meets section 1.
 
