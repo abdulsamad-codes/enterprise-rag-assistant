@@ -50,6 +50,14 @@ _PART = re.compile(f"([{UNSPACED}][{UNSPACED}{MARKS}]*)|[{_SPACED}][{_SPACED}{MA
 # Kana and common Chinese characters without marks: nothing in them can change by folding.
 _PLAIN_UNSPACED = re.compile("[\u3041-\u3096\u30a1-\u30fa\u30fc\u4e00-\u9fff]+")
 _HAS_MARK = re.compile(f"[{MARKS}]")
+# Where an Arabic or Urdu letter touches a Latin letter or a digit, in folded text. Urdu often
+# has no space there: "2026" and the hamza after a year, or "HR" and the next word. Latin letters
+# and digits stay together, so a code such as "pkr5000" is still one word.
+_ARABIC = "\u0600-\u06ff\u0750-\u077f\u0870-\u08ff"
+_SCRIPT_EDGE = re.compile(
+    f"(?<=[{_ARABIC}])(?=[a-z0-9])|(?<=[a-z0-9])(?=[{_ARABIC}])"
+)
+_LATIN_OR_DIGIT = re.compile("[a-z0-9]")
 _LETTER_WITH_MARKS = re.compile(f"[{UNSPACED}][{MARKS}]*")
 
 # What a character becomes, so that different ways to write a word match. None removes it.
@@ -87,7 +95,10 @@ _FOLDED.update(
             "\u064a": "\u06cc",  # yeh
             "\u0649": "\u06cc",  # alef maksura, which looks like yeh
             "\u0643": "\u06a9",  # kaf
-            "\u0647": "\u06c1",  # heh. U+06BE is not here: it makes a different Urdu word.
+            "\u0647": "\u06c1",  # heh
+            # The two-eyed heh is a letter of its own in Urdu, but many people type a plain heh
+            # for it. A few different words become one, such as "said" and "eat".
+            "\u06be": "\u06c1",
             "\u06d5": "\u06c1",
             "\u0629": "\u06c1",  # teh marbuta, often typed as heh
             "\u06c3": "\u06c1",
@@ -113,6 +124,9 @@ def tokenize(text: str) -> list[str]:
         for part in _PART.finditer(_fold(run)):
             if part[1]:
                 tokens.extend(_pairs(part[1]))
+            # Most words have nothing to split, and this check is much faster than trying.
+            elif _LATIN_OR_DIGIT.search(part[0]):
+                tokens.extend(_SCRIPT_EDGE.split(part[0]))
             else:
                 tokens.append(part[0])
     return tokens

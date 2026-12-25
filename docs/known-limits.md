@@ -35,7 +35,9 @@ Search compares words by a shortened form, so "policies" finds "policy". The rul
 Search finds pages in any language. This says nothing about how well the model answers in that language. It leaves these limits.
 
 - Accents are ignored, so words that differ only by an accent find each other, such as French "côte" (coast) and "cote" (rating). A German "ü" matches "u", but not "ue".
-- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search.
+- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search. Urdu endings are not matched yet, so "چھٹی" (leave) does not find its plural "چھٹیاں".
+- The Urdu letters "ھ" and "ہ" count as one, because many people type one for both. A few different words therefore find each other, such as "کہا" (said) and "کھا" (eat).
+- Urdu written in Latin letters (Roman Urdu) is not supported. "chutti" finds only pages with that same spelling, not "چھٹی" (leave) or "chhutti". Support is planned after the first production release.
 - A word written with U+200C, as in Persian and Urdu, matches its joined spelling, but not the same word typed with a space.
 - Chinese, Japanese, Korean, Thai, Lao, Burmese and Khmer text is searched by pairs of neighbouring letters, not by real words. A pair can cross two words, so an unrelated page can match weakly.
 - Very long questions in these scripts are slow when many people ask at once. With 40,000 chunks of generated Chinese text on a development laptop, ten users each sending 2,000 characters at the same time had a p95 of 2.3 to 2.5 seconds, over the 1-second target of NFR-13. One such user took at most 0.24 seconds, and ten users asking ordinary questions took 0.47 to 0.57 seconds. No real Chinese pages were measured.
