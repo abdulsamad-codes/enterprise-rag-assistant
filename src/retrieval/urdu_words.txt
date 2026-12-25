@@ -1,0 +1,57 @@
+# Urdu words that the general endings in tokenizer.py would match wrongly or not at all.
+#
+# All words on one line find each other. To add a noun, write a new line with its forms, separated
+# by spaces. A word that must keep its ending stands alone on its line. A word may be on one line
+# only. Someone who reads Urdu must check every new line. Restart the service after a change.
+
+راستہ راستے راستوں
+وقفہ وقفوں
+سودا سودوں
+معاہدہ معاہدے معاہدوں
+دستہ دستوں
+طریقہ طریقے طریقوں
+گوشوارہ گوشوارے گوشواروں
+قرض قرضوں قرضہ قرضے
+کرایہ کرائے کرایوں
+اثاثہ اثاثے اثاثوں
+ادارہ ادارے اداروں
+اشاریہ اشاریے اشاریوں
+اظہاریہ اظہاریے اظہاریوں
+تخمینہ تخمینوں
+تقاضا تقاضے تقاضوں
+جائزہ جائزے جائزوں
+خانہ خانے خانوں
+دعویٰ دعوے دعووں
+روپیہ روپے روپوں
+زمانہ زمانے زمانوں
+سامانخانے سامانخانوں
+سلسلہ سلسلے سلسلوں
+سمجھوتہ سمجھوتے سمجھوتوں
+شعبہ شعبے شعبوں
+علاقہ علاقے علاقوں
+عہدہ عہدے عہدوں
+فاصلہ فاصلے فاصلوں
+فیصلہ فیصلے فیصلوں
+محکمہ محکمے محکموں
+مشارکہ مشارکوں
+مضاربہ مضاربوں
+معاوضہ معاوضے معاوضوں
+منصوبہ منصوبے منصوبوں
+مہینہ مہینے مہینوں
+نمونہ نمونے نمونوں
+والا والے والوں
+وسیلہ وسیلے وسیلوں
+پیپا پیپوں
+کارندہ کارندے کارندوں
+کھاتہ کھاتے کھاتوں
+ہندسہ ہندسے ہندسوں
+
+# "are" typed without the space before it
+
+مقرر مقررہیں
+تک تکہیں
+
+# Not a plural
+
+بہترین
+والدین
