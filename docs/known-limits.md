@@ -15,13 +15,15 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 
 ## Chunking
 
-- **Run `ingest` once after updating to chunking version 5.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. Until it finishes, answers can mix old and new chunks. The service does not start on a database from before page numbers or section names until `ingest` has run once.
+- **Run `ingest` once after updating to chunking version 6.** Pages stored before it keep their old chunks until then. That run chunks every page again, and later runs skip unchanged pages as usual. With embeddings on, it also makes every vector again: about 25 minutes were measured for 22,292 chunks. Until it finishes, answers can mix old and new chunks. The service does not start on a database from before page numbers or section names until `ingest` has run once.
 - A Markdown page without a `title` in its front matter is named after its first main heading, or else its file, so a poor heading or file name gives a poor title. Text above the first heading is cited without a section. A chunk made of several short sections names only the one with most of its words.
 - Chunks are numbered within their document, so chunking it again can move the numbers. A chunk ID in an older log may then point to different text.
 - A chunk can exceed the 300-word limit, but never 1,000 words. A code block or a single line of up to 1,000 words stays whole, and a piece under 20 words joins its neighbour even when that passes 300 words.
 - A code block over 1,000 words is cut between lines into pieces of up to 300 words, so a later piece may not show that it is code. A single line over 1,000 words is cut between words.
 - In scripts without spaces between words, such as Chinese, Japanese and Thai, every two letters count as one word, and so do Korean ones. This is an estimate: a real word can be shorter or longer.
-- A long string without spaces in any other script, such as encoded data, counts as one word and can form a very large chunk.
+- A chunk over 12,000 bytes is cut at a paragraph, a line, a sentence or a space, and inside a word only if there is nothing else. A long string without spaces, such as encoded data, therefore becomes many chunks that nobody can search for. A sentence is recognised by its marks, so an abbreviation such as "No. 5" can be cut in two.
+- **Pictures stored as text are dropped when a Markdown page is loaded.** Only the address goes (`data:...;base64,...`); the description of the picture and all text around it stay. This covers `![map](...)`, definitions such as `[map]: ...`, and `src=` in HTML, in code examples too. A link to a file stored this way loses its address as well. Other ways to write a picture as text, such as `data:image/svg+xml,...` without `base64`, stay. If the end of an HTML picture that goes over several lines is missing, only its first line is dropped.
+- A page title over 200 characters is cut, because every chunk of the page repeats it.
 - A long table is cut between rows, and only the first piece keeps the header row. A later piece may not say what its columns mean.
 
 ## Search
@@ -59,11 +61,12 @@ Text from a page or a question can no longer break out of its place in the promp
 - The citation check proves that a cited chunk was given to the model, not that the chunk supports the answer.
 - There is no minimum search score. A weak match is still sent to the model, which then has to say that the documents do not answer the question.
 - The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
+- The prompt asks for an answer in the language of the question. Whether the model obeys can only be seen with a real model, and that has not been tried, for English, Urdu or Roman Urdu. The reply "not found" is always in English; a chat page can translate it by the field `found`.
 - The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
 - A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
 - A reply may have at most 3,000 tokens. A model that thinks before it answers uses up part of them, so a long answer can be cut off, and the user then gets an error. The number comes from the speed the provider publishes, not from a measurement. It must be checked with the real model.
-- A passage of more than 12,000 bytes, its title included, is never sent to the model, so its content cannot be used in an answer. The command line says so and the query log names it, but the API reply does not. Splitting such a passage when it is loaded would solve this.
-- When the passages found for a question do not fit into 36,000 bytes together, the lowest-ranked ones are left out in the same way.
+- A passage of more than 12,000 bytes, its ID and title included, is never sent to the model. Pages are cut to that size when they are loaded, so this only happens to a page stored before version 6 of the chunking rules, until `ingest` has run.
+- When the passages found for a question do not fit into 36,000 bytes together, the lowest-ranked ones are left out. Three passages of the largest size already fill that space. The command line says so and the query log names them, but the API reply does not.
 - Hidden characters are removed before the model sees a text, so some emoji look plainer, and the flags of England, Scotland and Wales become a black flag. The invisible marks that Urdu, Persian and emoji need are kept, so a message could still be hidden with those.
 - Links, pictures and HTML tags in an answer are made inactive by adding a space. Code can gain a space too: `List<String>` becomes `List< String>`. A plain web address stays as it is, and some programs make it clickable or load a preview of it.
 

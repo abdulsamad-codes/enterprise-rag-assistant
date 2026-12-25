@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 
+from src.core import passage
 from src.core.config import KNOWN_DEPARTMENTS
 from src.retrieval.tokenizer import MARKS, UNSPACED
 
@@ -10,13 +11,15 @@ _HEADING = re.compile(r"#{1,6} ")
 _MIN_CHUNK_WORDS = 20
 # The name is repeated with every source of an answer, so a huge heading is cut.
 _MAX_SECTION_NAME = 200
+# Repeated with every chunk of its page, so a huge title would leave no room for the text.
+_MAX_TITLE = 200
 # A code block or a single line may pass the normal limit, but no chunk passes this one: ten
 # chunks go to the model with every question.
 _HARD_LIMIT_WORDS = 1000
 
 # Stored with every page's checksum, so a new value makes the next ingestion chunk every
 # page again. Change it whenever the same page would give different chunks.
-CHUNKING_VERSION = "5"
+CHUNKING_VERSION = "6"
 
 # A hyphen between a letter and the end of a line, and the first letter of the next line. The
 # two special hyphens are U+00AD, which marks where a word may be cut, and U+2010.
@@ -33,6 +36,29 @@ _WORD = re.compile(
     f"\\s*(?:{_PUNCTUATION}{_UNSPACED_LETTER}(?:{_UNSPACED_LETTER})?{_PUNCTUATION}"
     f"|[^\\s{UNSPACED}]+)\\s*"
 )
+
+# A picture stored as text: its address is the whole picture, written as letters. The letters
+# of the address match only here, right after the marks that start an address, so an ordinary
+# word is never taken for a picture. The "+" after a repeat keeps each pattern fast.
+_DATA = r"data:[^\s,()<>\"']{0,200};base64,"
+_LETTERS = r"[A-Za-z0-9+/=_%-]"
+# Markdown, a reference definition such as "[map]: data:...", and HTML.
+_PICTURE = re.compile(
+    rf"(\]\(\s*+<?|\]:\s*+<?|\bsrc\s*+=\s*+[\"']?){_DATA}{_LETTERS}*+", re.IGNORECASE
+)
+# In HTML the letters may go on over several lines, but only up to the closing quote. Without
+# one, the next line could be ordinary text.
+_PICTURE_ON_LINES = re.compile(
+    rf"(\bsrc\s*+=\s*+([\"'])){_DATA}{_LETTERS}*+(?:[ \t]*+\r?\n[ \t]*+{_LETTERS}++)*+"
+    r"(?=(?:\r?\n[ \t]*+)?\2)",
+    re.IGNORECASE,
+)
+
+
+def _without_pictures(text: str) -> str:
+    """Drop the address of every picture stored as text. Its description and the rest stay."""
+    # Nobody can search for or read these letters, and one picture can fill hundreds of chunks.
+    return _PICTURE.sub(r"\1", _PICTURE_ON_LINES.sub(r"\1", text))
 
 
 def strip_front_matter(text: str) -> str:
@@ -108,18 +134,20 @@ def chunk_document(
     # Read the title before stripping because it lives inside the front matter block.
     title = extract_title(text)
     # Remove metadata from the whole page before headings can separate it into chunks.
-    text = strip_front_matter(text)
+    text = _without_pictures(strip_front_matter(text))
 
     sections = split_into_sections(text)
     # Every page gets a title, because a citation must name its document (FR-04).
-    title = title or _title_from_heading(sections) or _title_from_path(source_path)
+    title = (title or _title_from_heading(sections) or _title_from_path(source_path))[:_MAX_TITLE]
+    room = _room(source_path, title)
 
     # Split at headings first, then pack each section without mixing separate topics.
     pieces = []
     for section in sections:
         # Only the first piece of a long section holds the heading, so every piece keeps the name.
         name = _section_name(section)
-        pieces.extend((piece, name) for piece in split_long_section(section, max_words))
+        for part in split_long_section(section, max_words):
+            pieces.extend((piece, name) for piece in _cut_to_size(part, room))
 
     # Blank lines (for example after front matter) form whitespace-only pieces with nothing
     # to search; drop them before numbering so chunk IDs stay consecutive from #000.
@@ -127,7 +155,7 @@ def chunk_document(
 
     # Merging keeps the order, so the names can be handed out again piece by piece.
     names = iter([name for _piece, name in pieces])
-    groups = _merge_short([piece for piece, _name in pieces], "\n\n")
+    groups = _merge_short([piece for piece, _name in pieces], "\n\n", room)
 
     # Source-based IDs are repeatable for unchanged input and distinguish pages without randomness.
     return [
@@ -157,7 +185,8 @@ def chunk_pdf(
         raise ValueError(f"Unknown department: {department!r}")
 
     # The title stored inside a PDF is often left over from another file.
-    title = re.sub(r"\.pdf$", "", source_path.rsplit("/", 1)[-1], flags=re.IGNORECASE)
+    title = re.sub(r"\.pdf$", "", source_path.rsplit("/", 1)[-1], flags=re.IGNORECASE)[:_MAX_TITLE]
+    room = _room(source_path, title)
 
     # Collected from every page first, because a compound may be cut before it is seen whole.
     compounds = {_pair(found) for text in pages for found in _COMPOUND.finditer(text)}
@@ -169,8 +198,9 @@ def chunk_pdf(
         for line in _join_cut_words(text, compounds).split("\n"):
             lines.extend(_cut_long_line(line, max_words))
         # PDF text rarely has empty lines between paragraphs, so it is packed line by line.
-        pieces = [piece for piece in _pack(lines, "\n", max_words) if piece.strip()]
-        numbered.extend((page, "\n".join(group)) for group in _merge_short(pieces, "\n"))
+        parts = _pack(lines, "\n", max_words)
+        pieces = [piece for part in parts for piece in _cut_to_size(part, room) if piece.strip()]
+        numbered.extend((page, "\n".join(group)) for group in _merge_short(pieces, "\n", room))
 
     return [
         Chunk(
@@ -243,7 +273,7 @@ def _main_section(parts: list[tuple[str, str | None]]) -> str | None:
     return max(words, key=words.get)
 
 
-def _merge_short(pieces: list[str], separator: str) -> list[list[str]]:
+def _merge_short(pieces: list[str], separator: str, room: int) -> list[list[str]]:
     """Group pieces so that none is too short alone. The caller joins each group."""
     def text(group: list[str]) -> str:
         return separator.join(group)
@@ -251,15 +281,18 @@ def _merge_short(pieces: list[str], separator: str) -> list[list[str]]:
     # Fold short pieces into the following piece in document order.
     groups = []
     for piece in pieces:
-        if groups and count_words(text(groups[-1])) < _MIN_CHUNK_WORDS and _fits(text(groups[-1]), piece):
+        last = text(groups[-1]) if groups else ""
+        if groups and count_words(last) < _MIN_CHUNK_WORDS and _fits(last, piece, separator, room):
             groups[-1].append(piece)
         else:
             groups.append([piece])
 
     # A final short group has no successor, so keep it with its predecessor.
-    if len(groups) > 1 and count_words(text(groups[-1])) < _MIN_CHUNK_WORDS and _fits(*map(text, groups[-2:])):
-        last = groups.pop()
-        groups[-1].extend(last)
+    if len(groups) > 1:
+        before, last = map(text, groups[-2:])
+        if count_words(last) < _MIN_CHUNK_WORDS and _fits(before, last, separator, room):
+            short = groups.pop()
+            groups[-1].extend(short)
     return groups
 
 
@@ -270,8 +303,89 @@ def count_words(text: str) -> int:
     return len(_WORD.findall(text))
 
 
-def _fits(first: str, second: str) -> bool:
-    return count_words(first) + count_words(second) <= _HARD_LIMIT_WORDS
+def _fits(first: str, second: str, separator: str, room: int) -> bool:
+    return (
+        count_words(first) + count_words(second) <= _HARD_LIMIT_WORDS
+        and passage.cost(first + separator + second) <= room
+    )
+
+
+def _room(source_path: str, title: str) -> int:
+    # The number of the chunk is not known yet. No page has more than ten digits of them.
+    return passage.room(f"{source_path}#" + "0" * 10, title)
+
+
+# Where a text that is too large is cut, best place first. The match belongs to the part
+# before the cut.
+_PLACES = [
+    re.compile(r"\n{2,}"),
+    re.compile(r"\n"),
+    # A full stop inside a number or an address has no space after it. The others need none.
+    # Each row of marks is read once, from its first mark, and "+" after a repeat means that
+    # nothing is given back. Otherwise a long row would be read again from every mark in it.
+    re.compile(r"(?<![.!?])[.!?]++[\"')\]]*+[ \t]++|[\u06d4\u061f\u0964\u3002\uff01\uff1f]+\s*"),
+    re.compile(r"\s+"),
+]
+# What a reader sees as one character: a pair of flag letters, or a character with its marks,
+# and everything that a joiner ties to it.
+_MARK = f"[{MARKS}\ufe00-\ufe0f\U0001f3fb-\U0001f3ff]"
+_CHARACTER = re.compile(
+    f"[\U0001f1e6-\U0001f1ff]{{2}}|.{_MARK}*(?:\u200d.{_MARK}*)*\u200d?", re.DOTALL
+)
+
+
+def _cut_to_size(text: str, room: int) -> list[str]:
+    """Cut a text so that every piece can be sent. Only line breaks and spaces get lost."""
+    return [text] if passage.cost(text) <= room else _cut_at(0, text, room)
+
+
+def _cut_at(level: int, text: str, room: int) -> list[str]:
+    """Cut a text that is too large at one kind of place, and what is still too large at the next."""
+    if level == len(_PLACES):
+        return _cut_word(text, room)
+
+    parts, start = [], 0
+    for place in _PLACES[level].finditer(text):
+        parts.append(text[start : place.end()])
+        start = place.end()
+    parts.append(text[start:])
+
+    pieces, current, used = [], [], 0
+    for part in parts:
+        needed = passage.cost(part)
+        if current and used + needed > room:
+            pieces.append("".join(current))
+            current, used = [], 0
+        if needed > room:
+            pieces.extend(_cut_at(level + 1, part, room))
+        else:
+            current.append(part)
+            used += needed
+    pieces.append("".join(current))
+    return [piece.strip("\n") for piece in pieces if piece.strip()]
+
+
+def _cut_word(text: str, room: int) -> list[str]:
+    """Cut a text without any better place, between two characters as a reader sees them."""
+    pieces, start = [], 0
+    while start < len(text):
+        # No character costs less than a byte, except hidden ones, which cost nothing.
+        piece = text[start : start + max(room, 1)]
+        while len(piece) > 1 and (needed := passage.cost(piece)) > room:
+            piece = piece[: max(1, min(len(piece) - 1, len(piece) * room // needed))]
+        if start + len(piece) < len(text):
+            # Read a little further, to see whether the last character goes on.
+            seen = text[start : start + len(piece) + 50]
+            whole = 0
+            for character in _CHARACTER.finditer(seen):
+                if character.end() > len(piece):
+                    break
+                whole = character.end()
+            # One endless character is cut all the same.
+            piece = piece[: whole or len(piece)]
+        pieces.append(piece)
+        start += len(piece)
+    return pieces
 
 
 def _is_fence(line: str) -> bool:
