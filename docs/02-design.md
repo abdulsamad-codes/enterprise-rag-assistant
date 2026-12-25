@@ -216,7 +216,7 @@ Every chunk carries:
 
 **Planned:** with embeddings on, each chunk also gets a `vector`, and each document a `vector_version` that shows which model made its vectors. With embeddings off, neither column exists.
 
-**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25); without a file, the demo tables apply. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
+**Access rule lives in one place:** a config table maps role → allowed departments (from Requirements section 3). Each customer supplies this table and the path rules in one file (FR-25). The demo tables apply only when somebody chooses them with `ACCESS_CONFIG_PATH=demo`. Without that setting nothing starts. Chunks store only their department. We deliberately do not store an "allowed roles" list on every chunk, because then there would be two places to keep consistent.
 
 ## 6. API Design
 

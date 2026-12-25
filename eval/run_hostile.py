@@ -30,6 +30,7 @@ from eval import run_evaluation as ev
 from src.core.config import (
     ACCESS_CONFIG,
     ACCESS_CONFIG_VARIABLE,
+    DEMO,
     KNOWN_DEPARTMENTS,
     ROLE_DEPARTMENTS,
 )
@@ -344,8 +345,8 @@ def _run(args, client_factory, sleep) -> int:
 
     if ACCESS_CONFIG is not None:
         raise ev.RunStopped(
-            f"{ACCESS_CONFIG_VARIABLE} is set, but this check brings its own access rules; "
-            "remove it for this command"
+            f"{ACCESS_CONFIG_VARIABLE} names an access file, but this check brings its own "
+            f"rules; set it to {DEMO} for this command"
         )
     # Made first, so a missing key is reported at once.
     model = live_model() if args.use_model else None

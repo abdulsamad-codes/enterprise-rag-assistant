@@ -1,4 +1,6 @@
-"""Keeps the whole test suite off the internet: only this machine can be reached.
+"""Chooses the demo access rules for the whole suite, and keeps it off the internet.
+
+Only this machine can be reached.
 
 A test that forgets its stand-in then fails here, instead of sending something to a real
 provider. Programs that a test starts are NOT covered: they are processes of their own, so
@@ -7,8 +9,13 @@ such a test must keep its program off the internet itself.
 
 import asyncio
 import ipaddress
+import os
 import socket
 import sys
+
+# The suite tests the demo rules. Set here and not left to whoever runs it: this file is loaded
+# before any test, and the rules are read once, when src.core.config is imported.
+os.environ["ACCESS_CONFIG_PATH"] = "demo"
 
 _OWN_NAME = socket.gethostname()
 try:

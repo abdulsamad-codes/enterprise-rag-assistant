@@ -55,7 +55,7 @@ def command(*args: str, **environment: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-m", "eval.run_hostile", *args],
         cwd=ROOT,
-        env=clean | environment,
+        env=clean | {"ACCESS_CONFIG_PATH": "demo"} | environment,
         capture_output=True,
         text=True,
         encoding="utf-8",
