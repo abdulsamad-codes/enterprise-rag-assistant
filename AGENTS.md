@@ -39,9 +39,9 @@ A production-style RAG assistant that answers employee questions from company do
 
 ### Planned stack
 
-Python 3.12, FastAPI, ChromaDB behind a `VectorStore` interface, BM25 keyword search, small cross-encoder reranker, Groq behind an `LLMClient` interface, Streamlit UI, SQLite chunk store, Docker later.
+Python 3.12, FastAPI, SQLite chunk store, BM25 keyword search, local embeddings (Granite 97M) with vectors in the chunk store, Groq behind an `LLMClient` interface, Streamlit UI, Docker later. A reranker may follow.
 
-Built so far: FastAPI, BM25, Groq and the SQLite chunk store. ChromaDB, the reranker, Streamlit and Docker are not built.
+Built so far: FastAPI, BM25, Groq and the SQLite chunk store. Embeddings (design: `docs/09-embeddings-design.md`), the reranker, Streamlit and Docker are not built.
 
 The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/groq_client.py`. This plan originally said Llama 3.3 70B, but Groq serves no Llama model to this project's API key, checked against the provider's own model list on 19 Dec 2026. The model id is configuration, not design: the interface is what the design fixes, so changing it is one line and no new class.
 
@@ -60,7 +60,7 @@ The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/gr
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished. Phase 3 (implementation) is in progress: ingestion, keyword search, generation, the API with sign-in, and the evaluation are merged. This section describes `main` at `a20f4e3` (PR #97). For the history, use `git log --first-parent`; for what each requirement still lacks, `docs/01-requirements.md` section 8.
+Phases 1 and 2 (requirements, design) are finished. Phase 3 (implementation) is in progress: ingestion, keyword search, generation, the API with sign-in, and the evaluation are merged. This section describes `main` at `3bd171f` (PR #105). For the history, use `git log --first-parent`; for what each requirement still lacks, `docs/01-requirements.md` section 8.
 
 **`docs/04-handover.md` governed the pause when Claude Code was unavailable; that pause ended on 23 Dec 2026.** Claude Code writes the code again and Codex verifies it. The handover's clone assignments and its two-agent rotation no longer apply: each session works only in its own clone, and `F:\Project\enterprise-rag-assistant` is the main session's folder. The handover's one rule that still binds is the reason it was written: no agent reports a figure it has not measured, and stopping on a baseline mismatch is always correct.
 
@@ -70,7 +70,7 @@ Test counts depend on the presence of `data/` and symlink privileges. Measured o
 | --- | --- | --- | --- | --- |
 | Windows, `data/` present, symlinks refused | `a20f4e3` | 2,206 | 1 | 10 |
 | Windows, no `data/`, symlinks refused | `a20f4e3` | 2,205 | 2 | 10 |
-| CI, Linux and Windows alike: no `data/`, symlinks permitted | `a20f4e3` | 2,206 | 1 | 10 |
+| CI, Linux and Windows alike: no `data/`, symlinks permitted | `3bd171f` | 2,342 | 1 | 10 |
 
 Measure the figure; never infer it from the last one plus the tests you added.
 
@@ -108,7 +108,7 @@ From chunking the 190 manifest pages. Words are whitespace-separated.
 column and the reason each item matters. Read it before starting anything and
 update it as items land. The summary below is the headline only.
 
-- ChromaDB, hybrid search, reranker and the "not found" threshold (items 23 to 25).
+- Embeddings and hybrid search (items 23 and 24, design in `docs/09-embeddings-design.md`), then the reranker and the "not found" threshold (item 25).
 - The evaluation with a real model (item 26). It needs Abdul's approval.
 - Streamlit chat interface and Docker (items 27 and 28).
 

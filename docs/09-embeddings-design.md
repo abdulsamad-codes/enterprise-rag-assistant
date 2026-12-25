@@ -52,7 +52,7 @@ The search and department tests in `tests/test_bm25.py` also run against `Hybrid
 
 **We do not need ChromaDB. The vectors go into the SQLite chunk store.**
 
-- **Speed:** comparing a question with 40,000 vectors in memory took about 10 ms (median). The file grows by about 80 MB.
+- **Speed:** comparing a question with 40,000 vectors in memory took about 10 ms (median). The file grows by about 100 MB.
 - **Safety:** ChromaDB would keep a second copy of the department labels. In one database, a page, its label and its vectors are deleted in one transaction.
 - **Dependencies:** ChromaDB 1.5.9, the newest, needs 28 packages directly. OSV lists four advisories without a fixed version, two of them critical. We did not check which of them affect its embedded mode.
 

@@ -55,7 +55,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - `config.ROLE_DEPARTMENTS` is the only access table. `KNOWN_DEPARTMENTS` is derived from it, and both `chunk_document` and `ChunkStore` reject any department outside it.
 - `departments.DEPARTMENT_MAPPINGS` (path to department) must agree with `docs/data-sources.md` and with the role table; tests guard this agreement. Change the table, the doc and the tests together.
 - A chunk stores only its department, never a list of allowed roles (design section 5).
-- Planned retrieval (design 3.2): vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> reranker top 5 -> threshold on the reranker score -> LLM returns chunk IDs -> citation check. Built so far: BM25 (top 10), the LLM step and the citation check.
+- Planned retrieval (`docs/09-embeddings-design.md`), off by default: vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> top 10 -> LLM returns chunk IDs -> citation check. A reranker and a threshold may follow. Built so far: BM25 (top 10), the LLM step and the citation check.
 
 ## Claude-specific rules (these override any default Claude Code behaviour)
 
