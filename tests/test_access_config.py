@@ -310,8 +310,11 @@ print(json.dumps({
 """
 
 
-def test_without_the_setting_the_demo_tables_are_used():
-    shown = json.loads(_run(SHOW).stdout)
+def test_the_demo_tables_are_used_only_when_they_are_chosen():
+    # tests/test_access_choice.py checks what happens without a choice.
+    assert _run(SHOW).returncode != 0
+
+    shown = json.loads(_run(SHOW, "demo").stdout)
 
     assert shown["known"] == ["engineering", "finance", "general", "onboarding", "people"]
     assert shown["roles"] == ["engineer", "finance", "hr", "new_hire"]

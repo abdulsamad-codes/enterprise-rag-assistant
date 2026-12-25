@@ -35,7 +35,7 @@ A production-style RAG assistant that answers employee questions from company do
 - Demo data: the public GitLab Handbook (CC BY-SA 4.0, attribution is in the README).
 - Pinned handbook commit: `2c77a1f5b8c8a80cb7b5151ff11cfad84f98bfbb`.
 - Roles: `new_hire`, `hr`, `finance`, `engineer`. Departments: `onboarding`, `general`, `people`, `finance`, `engineering`.
-- Role to departments (one table in `src/core/config.py`, replaced completely by a customer's own file when `ACCESS_CONFIG_PATH` is set): new_hire = onboarding + general; hr = people + onboarding + general; finance = finance + onboarding + general; engineer = engineering + onboarding + general.
+- Role to departments (one table in `src/core/config.py`, replaced completely by a customer's own file when `ACCESS_CONFIG_PATH` names one; set it to `demo` for this table, because nothing starts without a choice): new_hire = onboarding + general; hr = people + onboarding + general; finance = finance + onboarding + general; engineer = engineering + onboarding + general.
 
 ### Planned stack
 
