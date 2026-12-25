@@ -304,8 +304,9 @@ def test_a_half_written_last_line_does_not_damage_the_next_one(tmp_path):
 
     rows = log.read_text(encoding="utf-8").splitlines()
     assert json.loads(rows[-1])["user"] == "user0"
-    # The damage itself is reported rather than hidden.
-    assert verify_log([log])[1] is not None
+    # A crash is not a change by somebody. The piece is removed, and a record says so.
+    assert json.loads(rows[-2])["event"] == "log_repaired"
+    assert verify_log([log]) == (4, None)
 
 
 def test_a_log_from_before_this_change_can_be_continued(tmp_path):
