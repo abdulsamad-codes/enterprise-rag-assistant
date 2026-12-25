@@ -166,10 +166,9 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
 
         The person sees one message for every refusal; the log has the reason.
         """
-        async def back(error: str, status: str, reason=None, user=None) -> RedirectResponse:
-            await in_own_thread(
-                records.sign_in, user, status, http.state.request_id, "company", reason
-            )
+        request_id = http.state.request_id
+
+        def back(error: str) -> RedirectResponse:
             return RedirectResponse(
                 f"{ways.ui_url}?{urlencode({'error': error})}", 303, headers=PRIVATE
             )
@@ -182,21 +181,23 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
             return nobody_there()
         except LineFull as refused:
             if refused.first:
-                return await back("sign_in_unavailable", "busy")
-            return RedirectResponse(
-                f"{ways.ui_url}?error=sign_in_unavailable", 303, headers=PRIVATE
-            )
+                await in_own_thread(records.sign_in, None, "busy", request_id, "company")
+            return back("sign_in_unavailable")
         except ProviderUnavailable:
-            return await back("sign_in_unavailable", "unavailable")
+            await in_own_thread(records.anonymous_failure, request_id, "unavailable")
+            return back("sign_in_unavailable")
         except SignInRefused as refused:
-            if refused.user is not None:
+            if refused.user is None:
+                await in_own_thread(
+                    records.anonymous_failure, request_id, "failed", refused.reason
+                )
+            else:
                 # The provider confirmed who this is, so nobody can cause these without end.
                 user = COMPANY_PREFIX + refused.user
-                return await back("sign_in_failed", "failed", refused.reason, user)
-            await in_own_thread(
-                records.anonymous_failure, http.state.request_id, refused.reason
-            )
-            return RedirectResponse(f"{ways.ui_url}?error=sign_in_failed", 303, headers=PRIVATE)
+                await in_own_thread(
+                    records.sign_in, user, "failed", request_id, "company", refused.reason
+                )
+            return back("sign_in_failed")
 
     @router.get(OIDC_PATH + "/start")
     async def company_start(http: Request):
@@ -240,7 +241,7 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
             user, role = checker.redeem(request.ticket)
         except ValueError:
             # No limit on bad tickets: it would also refuse people with a good one.
-            records.anonymous_failure(request_id, "invalid_ticket")
+            records.anonymous_failure(request_id, "failed", "invalid_ticket")
             return JSONResponse(
                 status_code=401, content={"detail": "invalid or expired ticket"}, headers=PRIVATE
             )
