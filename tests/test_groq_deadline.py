@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import traceback
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -101,7 +102,10 @@ def server(monkeypatch):
         running.prompts = []
         running.closed = threading.Event()
         threading.Thread(target=running.serve_forever, args=(0.05,), daemon=True).start()
-        monkeypatch.setenv("GROQ_BASE_URL", f"http://127.0.0.1:{running.server_address[1]}")
+        # Makes a client that talks to this server.
+        running.client = partial(
+            GroqClient, api_key=KEY, base_url=f"http://127.0.0.1:{running.server_address[1]}"
+        )
         # A proxy configured on the machine must not receive these requests.
         monkeypatch.setenv("NO_PROXY", "*")
         yield running
@@ -159,7 +163,7 @@ def _abandon_only_after(monkeypatch, happened):
 def test_every_slow_provider_ends_within_the_real_budget(server):
     # The one test at the full 8 seconds. The cases share a client and run together, so
     # it also shows that one stuck call does not hold up another.
-    client = GroqClient(api_key=KEY)
+    client = server.client()
     slow = ["retry-after:9", "stall", "trickle-headers", "trickle-body"]
 
     results = _run_together([lambda p=p: client.generate(p) for p in [*slow, "quick"]])
@@ -175,7 +179,7 @@ def test_every_slow_provider_ends_within_the_real_budget(server):
 
 def test_overriding_timeout_and_retries_cannot_extend_the_budget(server, monkeypatch):
     monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
-    client = GroqClient(api_key=KEY, timeout=60, max_retries=10)
+    client = server.client(timeout=60, max_retries=10)
 
     [(outcome, seconds)] = _run_together([lambda: client.generate("stall")])
 
@@ -187,7 +191,7 @@ def test_overriding_timeout_and_retries_cannot_extend_the_budget(server, monkeyp
 def test_an_abandoned_call_closes_its_connection(server, monkeypatch):
     _abandon_only_after(monkeypatch, lambda: server.prompts)
 
-    client = GroqClient(api_key=KEY)
+    client = server.client()
     with pytest.raises(ProviderTimeout):
         client.generate("trickle-body")
 
@@ -199,7 +203,7 @@ def test_an_abandoned_call_sends_nothing_more(server, monkeypatch):
     # A retry after the caller has gone would be paid for and read by nobody.
     _abandon_only_after(monkeypatch, lambda: server.prompts)
 
-    client = GroqClient(api_key=KEY)
+    client = server.client()
     with pytest.raises(ProviderTimeout):
         client.generate("retry-after:60")
 
@@ -210,14 +214,14 @@ def test_an_abandoned_call_sends_nothing_more(server, monkeypatch):
 
 def test_abandoned_calls_leave_no_threads_behind(server, monkeypatch):
     # A client for each call, as the command line makes them, so no client hides a thread.
-    GroqClient(api_key=KEY).generate("warm up")
+    server.client().generate("warm up")
     ours = lambda: [t for t in threading.enumerate() if t.name.startswith("provider-")]
     before = len(ours())
     _abandon_only_after(monkeypatch, lambda: server.prompts.count("stall") == 20)
 
     # A long SDK timeout, so the first call is still waiting when the last one arrives.
     results = _run_together(
-        [lambda: GroqClient(api_key=KEY, timeout=60).generate("stall")] * 20
+        [lambda: server.client(timeout=60).generate("stall")] * 20
     )
 
     assert all(isinstance(outcome, ProviderTimeout) for outcome, _ in results)
@@ -236,11 +240,10 @@ def test_stuck_name_lookups_are_limited_and_still_end_on_time(monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: release.wait(60) and [])
     monkeypatch.setattr(groq_client, "_lookup_slots", Slots(3))
-    monkeypatch.setenv("GROQ_BASE_URL", "http://stuck.invalid")
     monkeypatch.setenv("NO_PROXY", "*")
     _abandon_only_after(monkeypatch, lambda: len(attempts) == 8)
     # No retries, so eight attempts are eight calls. The SDK's own timeout is a long one.
-    client = GroqClient(api_key=KEY, timeout=600, max_retries=0)
+    client = GroqClient(api_key=KEY, timeout=600, max_retries=0, base_url="http://localhost:9")
     stuck = lambda: [t for t in threading.enumerate() if t.name == "provider-lookup"]
 
     try:
@@ -279,7 +282,9 @@ asyncio.run_coroutine_threadsafe = begin_and_wait_for_the_lookup
 groq_client.LATENCY_BUDGET = 1.0
 try:
     # A long SDK timeout, so only our own limit can end the call.
-    groq_client.GroqClient(api_key='k', timeout=600).generate('p')
+    groq_client.GroqClient(
+        api_key='k', timeout=600, base_url='http://localhost:9'
+    ).generate('p')
 except groq_client.ProviderTimeout:
     early = time.monotonic() - begun[0] < 0.5
     stuck = [thread.name for thread in threading.enumerate()].count('provider-lookup')
@@ -292,7 +297,7 @@ def test_a_stuck_call_does_not_hold_up_shutdown():
     # lookup. On a busy computer that can use up the whole limit, so the program waits for the
     # lookup to start, however long it takes. The lookup never ends: without our limit, or if
     # the exit waited for it, the program would run until the timeout below.
-    environment = {**os.environ, "GROQ_BASE_URL": "http://stuck.invalid", "NO_PROXY": "*"}
+    environment = {**os.environ, "NO_PROXY": "*"}
 
     done = subprocess.run([sys.executable, "-c", STUCK_PROGRAM], cwd=ROOT, env=environment,
                           capture_output=True, text=True, timeout=120)
@@ -303,7 +308,7 @@ def test_a_stuck_call_does_not_hold_up_shutdown():
 
 
 def test_a_short_failure_is_still_retried(server):
-    result = GroqClient(api_key=KEY).generate("fail-once")
+    result = server.client().generate("fail-once")
 
     assert result.text == "reply to fail-once"
     assert (result.prompt_tokens, result.completion_tokens) == (7, 3)
@@ -311,7 +316,7 @@ def test_a_short_failure_is_still_retried(server):
 
 
 def test_threads_sharing_one_client_each_get_their_own_reply(server):
-    client = GroqClient(api_key=KEY)
+    client = server.client()
     prompts = [f"question {number}" for number in range(20)]
 
     results = _run_together([lambda p=p: client.generate(p).text for p in prompts])
@@ -321,7 +326,7 @@ def test_threads_sharing_one_client_each_get_their_own_reply(server):
 
 def test_a_client_that_is_no_longer_used_closes_its_connection(server):
     # A caller may drop a client without closing it. That must not leave a socket open.
-    client = GroqClient(api_key=KEY)
+    client = server.client()
     client.generate("hello")
     assert not server.closed.is_set()
 
@@ -335,7 +340,7 @@ def test_a_client_that_is_no_longer_used_closes_its_connection(server):
 def test_no_part_of_an_error_contains_the_key(server, key):
     # The first key is quoted back by the provider. The others cannot be sent as a
     # header, and the HTTP library quotes the header in its own error.
-    client = GroqClient(api_key=key, max_retries=0)
+    client = server.client(api_key=key, max_retries=0)
 
     with pytest.raises(ProviderError) as caught:
         client.generate("reject")
@@ -350,12 +355,12 @@ def test_no_part_of_an_error_contains_the_key(server, key):
 
 def test_an_error_says_what_kind_of_failure_it_was(server):
     with pytest.raises(ProviderError, match=r"AuthenticationError \(HTTP 401\)"):
-        GroqClient(api_key=KEY).generate("reject")
+        server.client().generate("reject")
 
 
 def test_an_error_carries_the_http_status_as_a_number(server, monkeypatch):
     # The evaluation runner must wait after a rate limit but stop at a wrong key.
-    client = GroqClient(api_key=KEY, max_retries=0)
+    client = server.client(max_retries=0)
 
     with pytest.raises(ProviderError) as rejected:
         client.generate("reject")
@@ -369,14 +374,14 @@ def test_an_error_carries_the_http_status_as_a_number(server, monkeypatch):
 
 
 def test_an_error_without_a_response_has_no_status(server, monkeypatch):
-    unsendable = GroqClient(api_key=f"{KEY}-é", max_retries=0)
+    unsendable = server.client(api_key=f"{KEY}-é", max_retries=0)
     with pytest.raises(ProviderError) as failed:
         unsendable.generate("p")
     assert failed.value.status_code is None
 
     monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
     with pytest.raises(ProviderTimeout) as stopped:
-        GroqClient(api_key=KEY).generate("stall")
+        server.client().generate("stall")
     assert stopped.value.status_code is None
 
 

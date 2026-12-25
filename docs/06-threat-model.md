@@ -46,6 +46,7 @@ Test names are files in `tests/`, followed by the test.
 
 - Company sign-in with OpenID Connect. The provider's signature, issuer, audience and one-time values are checked. Someone in no listed group is refused.
 - Local accounts are off by default. Their passwords are stored only as Argon2id hashes, and ten attempts in 15 minutes block a name until the oldest one expires.
+- When many people sign in at the same moment, they wait in a line that is limited in length and time. Password sign-in and company sign-in have separate places and lines, so a flood of false passwords does not keep company users out.
 - The role is fixed on the server and signed into a token that lasts 30 minutes. Signing out ends the token at once.
 
 **Proof**
@@ -54,6 +55,7 @@ Test names are files in `tests/`, followed by the test.
 - `test_company_sign_in.py::test_local_accounts_are_off_by_default`
 - `test_passwords.py::test_a_plain_password_in_the_settings_is_refused`
 - `test_audit_log.py::test_password_guessing_is_stopped`
+- `test_sign_in_line.py::test_a_full_password_line_does_not_delay_company_sign_in`, `::test_many_guesses_at_once_cannot_fill_the_line_with_one_name`, `::test_passwords_of_waiting_people_are_never_shown`
 - `test_api_auth.py::test_a_signed_token_cannot_claim_a_different_role`
 - `test_token_revocation.py::test_after_logout_the_token_cannot_ask`
 
@@ -61,6 +63,7 @@ Test names are files in `tests/`, followed by the test.
 
 - Company sign-in has been tested only against a simulated provider, never a real one.
 - Someone removed from a company group keeps the old role until their token ends, up to 30 minutes.
+- The line does not stop a flood. Someone who sends many false sign-ins with different names can fill it, and real users of the same way to sign in are then refused. Starting a company sign-in needs no account, so that line can be filled too.
 - A second sign-in step for local accounts is not built. With company sign-in, your provider can require one.
 - Encrypted connections (TLS) are not built into the service. It needs a proxy in front that provides them and limits requests per address.
 - The pages `/docs`, `/redoc` and `/openapi.json`, and the helper page `/docs/oauth2-redirect`, are off: they give the same 404 as any wrong address. `API_DOCS=1` switches them on. Then anyone who can reach the service sees them without signing in. They show no documents, but `/docs` and `/redoc` load scripts from other companies' servers.
@@ -104,6 +107,7 @@ Test names are files in `tests/`, followed by the test.
 - `test_ingest.py::test_ingest_rejects_a_row_whose_department_contradicts_its_path`, `::test_ingest_rejects_manifest_checksum_mismatch_without_replacing_chunks`
 - `test_linked_pages.py::test_a_page_behind_a_link_is_refused_and_not_stored`
 - `test_stored_labels.py::test_a_document_with_a_wrong_label_is_never_served`
+- `test_withdrawn_access.py::test_a_restricted_page_is_withdrawn_even_if_an_earlier_page_fails`
 - `test_prompt_structure.py::test_hostile_text_adds_no_line_and_no_marker`
 - `test_citations.py::test_an_id_that_was_never_supplied_is_removed`
 - `test_live_index.py::test_a_quiet_service_never_answers_from_an_old_copy`
@@ -170,7 +174,8 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 - The provider, Groq today, receives the question and at most ten passages that the person may read, with their titles and file paths. It does not receive the person's name or role.
 - Its key is read from the environment and never appears in our error messages.
-- A call ends after 8 seconds at most. A failure is reported as a failure, not as "not found".
+- A call ends after 8 seconds at most. A failure or an unfinished reply is reported as a failure, not as "not found".
+- The provider's address is fixed in the code, so `GROQ_BASE_URL` cannot send the key and the passages elsewhere. `GROQ_LOG=debug` cannot write the prompt to a log. Proxy and certificate settings (`HTTPS_PROXY`, `SSL_CERT_FILE`) still apply, because company networks need them. Whoever can change the server's environment can use them.
 
 **Proof**
 
@@ -188,9 +193,10 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 **What stops an attack**
 
-- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. While the log cannot be written, the service refuses new questions.
+- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. While the log cannot be written, the service refuses new questions and the readiness check fails.
 - The text of questions and answers is not stored unless you switch that on, with one exception below. Passwords and unknown names are never stored.
 - Each line holds a fingerprint of the line before it, so a later change can be detected.
+- On Linux, only the account that runs the service can read the log files. On Windows, you must restrict their folder.
 
 **Proof**
 
@@ -198,6 +204,7 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - `test_any_file_name.py::test_text_that_is_not_a_page_of_ours_is_counted_but_not_logged`
 - `test_audit_log.py::test_a_changed_log_is_detected`, `::test_a_failed_sign_in_is_recorded_without_the_password`, `::test_an_unknown_name_is_not_stored`
 - `test_api.py::test_query_log_failure_returns_service_unavailable`
+- `test_log_safety.py::test_the_service_is_not_ready_while_the_log_cannot_be_written`, `test_log_permissions.py::test_a_new_log_and_its_folder_are_private`
 
 **Still open**
 

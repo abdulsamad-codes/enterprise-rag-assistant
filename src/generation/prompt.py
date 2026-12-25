@@ -21,19 +21,14 @@ _HEADER = (
     "\\n is a line break and codes such as \\u003c stand for one character."
 )
 
-# The exact words the model is told to use when the documents do not answer the
-# question. Exported so the citation check can recognise the same string the prompt
-# asks for: a second copy over there could be reworded out of step with this one,
-# and the check would go on looking for words the model is no longer told to say.
-REFUSAL = "insufficient context"
-
+# check_reply in citations.py reads this format. Change the two together.
 _TASK = (
     "Answer the question using only the documents above.\n"
-    'Reply with one JSON object and nothing else: {"answer": "your answer", '
-    '"citations": ["chunk id", "chunk id"]}\n'
+    'Reply with one JSON object and nothing else: {"answered": true, '
+    '"answer": "your answer", "citations": ["chunk id", "chunk id"]}\n'
     "Every id in citations must be the id of a document above that supports your "
     "answer. If the documents do not contain the answer, reply with "
-    f'{{"answer": "{REFUSAL}", "citations": []}}.'
+    '{"answered": false, "answer": "", "citations": []}.'
 )
 
 

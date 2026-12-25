@@ -9,13 +9,17 @@ the customer's own monitoring system, which can read these files as they are.
 import hashlib
 import json
 import logging
+import os
 import re
+import stat
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Lock, Thread
 from datetime import datetime, timezone
+from typing import Protocol, runtime_checkable
 
+from src.core.file_lock import FileInUse, FileLock, owner_only
 from src.ingestion.departments import department_for
 
 
@@ -37,7 +41,9 @@ def _hash(line: bytes) -> str:
 def log_files(path: str | Path) -> list[Path]:
     """Return the log's files, oldest first: the dated older ones, then the current one."""
     path = Path(path)
-    older = sorted(path.parent.glob(path.name + ".*"))
+    # Only the names that the daily change gives. A copy such as "queries.jsonl.bak" is not ours.
+    dated = re.compile(re.escape(path.name) + r"\.[0-9]{4}-[0-9]{2}-[0-9]{2}")
+    older = sorted(file for file in path.parent.glob("*") if dated.fullmatch(file.name))
     return older + ([path] if path.is_file() else [])
 
 
@@ -54,7 +60,7 @@ def verify_log(paths: list[Path]) -> tuple[int, str | None]:
             place = f"{Path(path).name}, line {number}"
             try:
                 record = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # The second one for a line nested very deeply.
                 return count, f"{place} is not a valid record"
             if not isinstance(record, dict):
                 return count, f"{place} is not a valid record"
@@ -63,6 +69,27 @@ def verify_log(paths: list[Path]) -> tuple[int, str | None]:
             previous = _hash(line)
             count += 1
     return count, None
+
+
+def log_period(paths: list[Path]) -> tuple[str, str]:
+    """Return the time of the first and the last record over these files, oldest first.
+
+    Records removed at the end break nothing in the chain, but the last time is then too old.
+    """
+    rows = [row for path in paths for row in Path(path).read_bytes().splitlines()]
+    return _time_of(rows[0]), _time_of(rows[-1])
+
+
+def _time_of(line: bytes) -> str:
+    # Written again by us and never copied: whoever can write the file chooses this text, and a
+    # terminal obeys some characters.
+    try:
+        moment = datetime.fromisoformat(json.loads(line)["timestamp"])
+        if moment.tzinfo is None:
+            return "unknown"
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S UTC")
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return "unknown"
 
 
 def _may_be_logged(citation: str) -> bool:
@@ -80,7 +107,41 @@ def _may_be_logged(citation: str) -> bool:
     return True
 
 
+class AuditLogInUse(RuntimeError):
+    """Another process, or another part of this one, is writing this log."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "QUERY_LOG_PATH is in use by another process: stop that one, or give each process "
+            "a file of its own"
+        )
+
+
+@runtime_checkable
+class AuditLog(Protocol):
+    """Where sign-ins and questions are recorded. QueryLogger is the version in use.
+
+    Every method that records raises RuntimeError when the record cannot be accepted.
+    """
+
+    def record(self, **event) -> None: ...
+
+    def record_sign_in(self, **event) -> None: ...
+
+    def record_sign_out(self, **event) -> None: ...
+
+    def is_working(self) -> bool:
+        """Whether a record would be accepted now. Writes nothing."""
+        ...
+
+    def close(self) -> None: ...
+
+
 class _QueryFileHandler(TimedRotatingFileHandler):
+    def _open(self):
+        # Also called for the new file of each day.
+        return open(self.baseFilename, self.mode, encoding=self.encoding, opener=owner_only)
+
     def handleError(self, _record):
         # The default handler can print the log record, including opted-in content.
         raise RuntimeError("Query log write failed") from None
@@ -91,7 +152,38 @@ class QueryLogger:
         self, path: str | Path, content_logging: bool = False, retry_delay: float = 0.5
     ) -> None:
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        # Only a folder made here is closed to others. One that exists may be shared.
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Taken before anything is read or repaired, because another writer may be in the
+        # middle of a line. On a file of its own: the daily change renames the log, and on
+        # Windows a locked file cannot be renamed or read. The dot in front keeps it out of
+        # log_files, which verify-log reads.
+        try:
+            self._file_lock = FileLock(path.with_name(f".{path.name}.lock"))
+        except FileInUse:
+            raise AuditLogInUse() from None
+        try:
+            self._open(path)
+        except BaseException:
+            self._file_lock.release()
+            raise
+        self._content_logging = content_logging
+        # Bound memory use if the disk cannot keep up with requests.
+        self._queue: Queue[str | None] = Queue(maxsize=1024)
+        self._lock = Lock()
+        self._closed = False
+        self._failed = False
+        # How long the writer waits before trying a failed event again. Only ever reached
+        # while a write is failing, so it costs nothing on the healthy path.
+        self._retry_delay = retry_delay
+        # The event a failed write is holding on to. At most one, because record() refuses
+        # while _failed is set, so nothing new can arrive behind it.
+        self._pending: str | None = None
+        self._worker = Thread(target=self._run, name="query-log", daemon=True)
+        self._worker.start()
+
+    def _open(self, path: Path) -> None:
+        self._close_to_others(log_files(path))
         # Read before the file is opened for writing, so a restart continues the chain.
         self._previous, torn = self._last_line(path)
         self._handler = _QueryFileHandler(
@@ -102,20 +194,15 @@ class QueryLogger:
             # A crash cut the last line short. Start a new one instead of adding to it.
             self._handler.stream.write("\n")
             self._handler.flush()
-        self._content_logging = content_logging
-        # Bound memory use if the disk cannot keep up with requests.
-        self._queue: Queue[dict | None] = Queue(maxsize=1024)
-        self._lock = Lock()
-        self._closed = False
-        self._failed = False
-        # How long the writer waits before trying a failed event again. Only ever reached
-        # while a write is failing, so it costs nothing on the healthy path.
-        self._retry_delay = retry_delay
-        # The event a failed write is holding on to. At most one, because record() refuses
-        # while _failed is set, so nothing new can arrive behind it.
-        self._pending: dict | None = None
-        self._worker = Thread(target=self._write, name="query-log", daemon=True)
-        self._worker.start()
+
+    @staticmethod
+    def _close_to_others(files: list[Path]) -> None:
+        """Repair the files of earlier versions, which everyone on the computer could read."""
+        if os.name == "nt":
+            return  # No such rights there: the administrator restricts the folder.
+        for file in files:
+            if stat.S_IMODE(file.stat().st_mode) != 0o600:
+                file.chmod(0o600)
 
     @staticmethod
     def _last_line(path: Path) -> tuple[str | None, bool]:
@@ -191,14 +278,39 @@ class QueryLogger:
         self._add(event)
 
     def _add(self, event: dict) -> None:
-        event = {"timestamp": datetime.now(timezone.utc).isoformat(), **event}
+        try:
+            # Turned into text here and not by the writer. A record that cannot be written then
+            # stops only its own request. The writer would take it for a broken disk, keep trying
+            # and refuse everybody.
+            text = json.dumps(
+                {"timestamp": datetime.now(timezone.utc).isoformat(), **event},
+                ensure_ascii=True, allow_nan=False,
+            )
+        except Exception:
+            # The message could quote the record, which may hold opted-in content.
+            raise RuntimeError("Query log record cannot be written") from None
         with self._lock:
             if self._closed or self._failed:
                 raise RuntimeError("Query log unavailable")
             try:
-                self._queue.put_nowait(event)
+                self._queue.put_nowait(text)
             except Full:
                 raise RuntimeError("Query log unavailable") from None
+
+    def is_working(self) -> bool:
+        """Whether a record would be accepted now. A full disk shows after the first failed write."""
+        with self._lock:
+            return not (self._closed or self._failed)
+
+    def _run(self) -> None:
+        try:
+            self._write()
+        finally:
+            # By the writer itself, so the file is never free while it can still write.
+            try:
+                self._handler.close()
+            finally:
+                self._file_lock.release()
 
     def _write(self) -> None:
         while True:
@@ -235,12 +347,11 @@ class QueryLogger:
                     self._pending = event
                     self._failed = True
 
-    def _emit(self, event: dict) -> bool:
+    def _emit(self, event: str) -> bool:
         """Write one event, reporting success rather than raising: the caller is a thread."""
         try:
-            message = json.dumps(
-                {**event, "previous": self._previous}, ensure_ascii=True, allow_nan=False
-            )
+            # Added at the last moment, because only now is the line before this one known.
+            message = f'{event[:-1]}, "previous": {json.dumps(self._previous)}}}'
             record = logging.LogRecord("query", logging.INFO, "", 0, message, (), None)
             self._handler.handle(record)
         except Exception:
@@ -262,8 +373,5 @@ class QueryLogger:
         # back. The worker is a daemon thread, so one left running cannot hold the process
         # open; waiting on it forever can. Events still queued at that point are lost,
         # which they were in any case: the disk that would have taken them is broken.
+        # The writer closes the file and gives up the lock when it stops.
         self._worker.join(timeout)
-        if not self._worker.is_alive():
-            # Only safe once the writer has stopped. Closing the handler under a live
-            # writer would race its next emit.
-            self._handler.close()

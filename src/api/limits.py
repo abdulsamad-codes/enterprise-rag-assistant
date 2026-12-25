@@ -4,15 +4,18 @@ Usage is counted in this process's memory. The service runs as a single worker, 
 counts are complete, but a restart sets them back to zero.
 """
 
+import asyncio
 import math
 import os
 import time
-from collections import defaultdict, deque
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections import Counter, defaultdict, deque
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from threading import Lock
 from uuid import uuid4
+
+from fastapi import Request
 
 # FR-19 fixes this at 64 KB. A question and its JSON wrapping need far less.
 MAX_BODY_BYTES = 64 * 1024
@@ -124,6 +127,10 @@ class Limits:
     at_once: int = 20
     tokens_per_day_per_user: int = 200_000
     tokens_per_day: int = 5_000_000
+    # For each way to sign in: how many people may wait for a place, and for how long. The
+    # time also bounds how long people who wait can hold up a shutdown.
+    sign_ins_waiting: int = 500
+    sign_in_wait_seconds: int = 10
 
     @classmethod
     def from_env(cls) -> "Limits":
@@ -134,6 +141,8 @@ class Limits:
             "at_once": "LIMIT_QUESTIONS_AT_ONCE",
             "tokens_per_day_per_user": "LIMIT_TOKENS_PER_DAY_PER_USER",
             "tokens_per_day": "LIMIT_TOKENS_PER_DAY",
+            "sign_ins_waiting": "LIMIT_SIGN_INS_WAITING",
+            "sign_in_wait_seconds": "LIMIT_SIGN_IN_WAIT_SECONDS",
         }
         values = {}
         for field, name in settings.items():
@@ -156,7 +165,15 @@ class LimitExceeded(Exception):
         self.first = first
 
 
-# A password check is slow, and waiting sign-ins hold threads that questions need too.
+class LineFull(LimitExceeded):
+    """Too many people are signing in. It says nothing about the person who was refused."""
+
+
+class GaveUp(Exception):
+    """The person closed the connection while waiting."""
+
+
+# For each way to sign in. A password check is slow, and so is a company's provider.
 MAX_SIGN_INS_AT_ONCE = 16
 
 
@@ -169,25 +186,6 @@ class SignInLimiter:
         self._attempts: dict[str, deque[float]] = {}
         self._last_logged: dict[str, float] = {}
         self._swept = float("-inf")
-        self._inside = 0
-        self._busy_logged = float("-inf")
-
-    @contextmanager
-    def place(self):
-        """Hold one of the places for a sign-in, or raise LimitExceeded when all are taken."""
-        with self._lock:
-            if self._inside >= MAX_SIGN_INS_AT_ONCE:
-                now = self._clock()
-                first = now - self._busy_logged >= _MINUTE
-                if first:
-                    self._busy_logged = now
-                raise LimitExceeded(1, first)
-            self._inside += 1
-        try:
-            yield
-        finally:
-            with self._lock:
-                self._inside -= 1
 
     def attempt(self, name: str) -> None:
         """Count an attempt before the password is checked, or raise LimitExceeded.
@@ -197,15 +195,29 @@ class SignInLimiter:
         with self._lock:
             now = self._clock()
             self._sweep(now)
-            attempts = self._attempts.setdefault(name, deque())
-            while attempts and now - attempts[0] >= SIGN_IN_WINDOW:
-                attempts.popleft()
-            if len(attempts) >= MAX_FAILED_SIGN_INS:
-                first = now - self._last_logged.get(name, float("-inf")) >= _MINUTE
-                if first:
-                    self._last_logged[name] = now
-                raise LimitExceeded(SIGN_IN_WINDOW - (now - attempts[0]), first)
-            attempts.append(now)
+            self._require_attempt(name, now)
+            self._attempts.setdefault(name, deque()).append(now)
+
+    def check(self, name: str, waiting: int) -> None:
+        """Raise LimitExceeded if this name has no attempt left. Counts nothing.
+
+        Its tries that still wait in the line will each need an attempt, so they count here.
+        """
+        with self._lock:
+            self._require_attempt(name, self._clock(), waiting)
+
+    def _require_attempt(self, name: str, now: float, waiting: int = 0) -> None:
+        attempts = self._attempts.get(name, deque())
+        while attempts and now - attempts[0] >= SIGN_IN_WINDOW:
+            attempts.popleft()
+        if len(attempts) + waiting < MAX_FAILED_SIGN_INS:
+            return
+        first = now - self._last_logged.get(name, float("-inf")) >= _MINUTE
+        if first:
+            self._last_logged[name] = now
+        # Tries that only wait may still succeed, so then it makes sense to ask again soon.
+        used_up = len(attempts) >= MAX_FAILED_SIGN_INS
+        raise LimitExceeded(SIGN_IN_WINDOW - (now - attempts[0]) if used_up else 1, first)
 
     def succeeded(self, name: str) -> None:
         with self._lock:
@@ -217,11 +229,106 @@ class SignInLimiter:
             return
         self._swept = now
         for name, attempts in list(self._attempts.items()):
-            if now - attempts[-1] >= SIGN_IN_WINDOW:
+            if not attempts or now - attempts[-1] >= SIGN_IN_WINDOW:
                 del self._attempts[name]
         for name, logged in list(self._last_logged.items()):
             if now - logged >= _MINUTE:
                 del self._last_logged[name]
+
+
+class SignInLine:
+    """The places for one way to sign in, and the line of people waiting for one.
+
+    Used on the event loop only. So it needs no lock, and a person who waits holds no thread.
+    """
+
+    def __init__(
+        self, limits: Limits, attempts: SignInLimiter | None = None, *, clock=time.time
+    ) -> None:
+        self._limits = limits
+        self._attempts = attempts
+        self._clock = clock
+        self._inside = 0
+        self._line: deque[asyncio.Future] = deque()
+        # How many tries of each name are in the line.
+        self._waiting: Counter[str] = Counter()
+        self._logged = float("-inf")
+
+    @asynccontextmanager
+    async def place(self, request: Request, name: str | None = None) -> AsyncIterator[None]:
+        """Wait for a place and hold it. With a name, use up one of its attempts.
+
+        Raises LineFull when the line is full or the wait too long, LimitExceeded when the
+        name has no attempt left, and GaveUp when the person has gone.
+        """
+        if name is None:
+            await self._enter(request)
+        else:
+            # Before joining, so one guesser cannot fill the line with one name.
+            self._attempts.check(name, self._waiting[name])
+            self._waiting[name] += 1
+            try:
+                await self._enter(request)
+            finally:
+                self._waiting[name] -= 1
+                if not self._waiting[name]:
+                    del self._waiting[name]
+        try:
+            if name is not None:
+                # Only now, so being turned away does not use up one of the ten attempts.
+                self._attempts.attempt(name)
+            yield
+        finally:
+            self._leave()
+
+    async def _enter(self, request: Request) -> None:
+        if self._inside < MAX_SIGN_INS_AT_ONCE and not self._line:
+            self._inside += 1
+            return
+        if len(self._line) >= self._limits.sign_ins_waiting:
+            raise self._full()
+        turn = asyncio.get_running_loop().create_future()
+        self._line.append(turn)
+        gone = asyncio.ensure_future(_closed(request))
+        entered = False
+        try:
+            await asyncio.wait(
+                {turn, gone}, timeout=self._limits.sign_in_wait_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if gone.done():
+                raise GaveUp
+            if not turn.done():
+                raise self._full()
+            entered = True
+        finally:
+            gone.cancel()
+            if not entered:
+                # The turn can come at the very moment that the person leaves.
+                if turn.done():
+                    self._leave()
+                else:
+                    self._line.remove(turn)
+
+    def _leave(self) -> None:
+        """Hand the place to the first person in the line, or free it."""
+        if self._line:
+            self._line.popleft().set_result(None)
+        else:
+            self._inside -= 1
+
+    def _full(self) -> LineFull:
+        now = self._clock()
+        first = now - self._logged >= _MINUTE
+        if first:
+            self._logged = now
+        return LineFull(1, first)
+
+
+async def _closed(request: Request) -> None:
+    """Return when the other side has closed the connection."""
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
 
 
 class _Usage:

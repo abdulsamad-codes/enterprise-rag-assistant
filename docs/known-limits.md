@@ -7,7 +7,8 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - A missing page, or a listed PDF that can no longer be read, stops `ingest` partway. Pages processed before it are already
   stored. Re-running after the page is added or repaired completes the load.
 - Only PDFs that contain text are loaded. Scanned, password-protected and damaged PDFs are left out, and the manifest report gives the reason. A PDF in which only some letters come out wrong can still be accepted, and search then misses the broken words.
-- A run that stops on a missing page or a checksum mismatch has already removed the pages that left the manifest. This is deliberate, so that withdrawn access never waits for an unrelated repair, but the command does not report those removals when it fails. Pinned by `tests/test_ingest_removal.py::test_a_page_is_removed_even_when_another_page_cannot_be_loaded`.
+- A run that stops on a missing page or a checksum mismatch has already removed the pages that left the manifest or changed department. A page with a new department stays hidden from everyone until it can be loaded. This is deliberate, so that withdrawn access never waits for an unrelated repair, but the command does not report those removals when it fails. Pinned by `tests/test_ingest_removal.py::test_a_page_is_removed_even_when_another_page_cannot_be_loaded`.
+- `ingest` repairs a stored page that has a wrong department label or has lost all its text. It does not notice a page that lost only some of its chunks, which can only happen if something else edits or damages the database. No test records this. Delete the database file and run `ingest` again to repair it.
 - Ingestion accepts duplicate manifest paths. It should reject them before storing chunks. Recorded by `tests/test_known_gaps.py::test_duplicate_manifest_paths_are_rejected_before_storage`.
 - A file name that contains the zero-width non-joiner (U+200C), as some Urdu and Persian names do, is refused like every other invisible character. The page is left out, and the manifest report lists it. Rename the file to include it. Pinned by `tests/test_any_file_name.py::test_an_unsafe_name_is_refused_in_documents_and_in_rules`.
 - Look-alike letters are recognised in the Latin, Greek and Cyrillic alphabets, chosen from Unicode's confusables list, version 18.0.0. A folder name that only looks like a stricter path rule or an excluded path is refused. Other alphabets, such as Armenian, Cherokee, Coptic and Hebrew, are not covered, apart from a few Arabic and Urdu letters. A folder name that uses their letters to imitate a strict rule still gets the wider one. Ordinary letters and digits stay different from each other, so `Pay1` and `Payl` are two names, as are names with `rn` and `m`. A name with a visible accent, such as `Páy`, is also a different name from `Pay`, so it gets the wider rule. Covered letters are pinned by `tests/test_any_file_name.py::test_every_common_look_alike_letter_makes_a_repeat`; the missing alphabets are not recorded by a test.
@@ -34,7 +35,9 @@ Search compares words by a shortened form, so "policies" finds "policy". The rul
 Search finds pages in any language. This says nothing about how well the model answers in that language. It leaves these limits.
 
 - Accents are ignored, so words that differ only by an accent find each other, such as French "côte" (coast) and "cote" (rating). A German "ü" matches "u", but not "ue".
-- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search.
+- Word endings are matched for English only. In other languages, a different form of a word is usually a different word to search. Urdu endings are not matched yet, so "چھٹی" (leave) does not find its plural "چھٹیاں".
+- The Urdu letters "ھ" and "ہ" count as one, because many people type one for both. A few different words therefore find each other, such as "کہا" (said) and "کھا" (eat).
+- Urdu written in Latin letters (Roman Urdu) is not supported. "chutti" finds only pages with that same spelling, not "چھٹی" (leave) or "chhutti". Support is planned after the first production release.
 - A word written with U+200C, as in Persian and Urdu, matches its joined spelling, but not the same word typed with a space.
 - Chinese, Japanese, Korean, Thai, Lao, Burmese and Khmer text is searched by pairs of neighbouring letters, not by real words. A pair can cross two words, so an unrelated page can match weakly.
 - Very long questions in these scripts are slow when many people ask at once. With 40,000 chunks of generated Chinese text on a development laptop, ten users each sending 2,000 characters at the same time had a p95 of 2.3 to 2.5 seconds, over the 1-second target of NFR-13. One such user took at most 0.24 seconds, and ten users asking ordinary questions took 0.47 to 0.57 seconds. No real Chinese pages were measured.
@@ -48,9 +51,9 @@ Text from a page or a question can no longer break out of its place in the promp
 - The model can still follow an instruction written inside a page. This cannot open a page the user may not read, because access is decided before the model is called, but it can make the answer wrong.
 - The citation check proves that a cited chunk was given to the model, not that the chunk supports the answer.
 - There is no minimum search score. A weak match is still sent to the model, which then has to say that the documents do not answer the question.
-- A refusal is recognised only when it is the exact phrase the prompt asks for. A model that refuses in other words, or in another language, and still cites a page is shown as an answer.
+- The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
 - The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
-- A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer.
+- A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
 
 ## Markdown
 
@@ -75,15 +78,22 @@ These are not recorded by any test. They were found by review, so there is no ru
 - A ticket from company sign-in is not tied to the browser that receives it. Someone could send a colleague a link with their own fresh ticket, and the colleague would then be signed in as the sender. It gives no access to the colleague's documents, and works once within 60 seconds. The interface should show who is signed in.
 - Live tokens are remembered in memory, so a restart signs everyone out, and a second API worker would refuse tokens issued by the first. Version 1 runs one worker.
 - Failed sign-ins are limited per name, not in total. A flood of attempts with random names is logged line by line, so the proxy in front of the service must limit requests per address.
+- The sign-in line does not stop a flood either. False sign-ins with many names can fill it, and real users of the same way to sign in are then refused until the flood ends. Password sign-in and company sign-in have a line each, so one does not block the other. By default 500 people can wait in each, up to 1,000 in total, for at most 10 seconds.
+- A company user may wait in the line twice: once before going to the provider and once when coming back. If the line is full at the second step, they have to start again.
 - The query log can store a sentence that is shaped like one of our pages. A removed citation is logged when it ends in `.md` or `.pdf` plus a chunk number and a path rule covers it, so `finance/The CEO earns 5 million.md#000` is stored although no such page exists. Other text is only counted.
-- `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
-- Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.
+- One audit log file belongs to one process. During an update, stop the old service before starting the new one, or the new one refuses to start.
+- The lock on the audit log has not been tested on a network folder. Keep `QUERY_LOG_PATH` on a disk of the server itself.
+- `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the beginning or the very end. It says so, and shows the times of the first and last record to compare.
+- On Windows, the audit log gets the access rights of its folder, so every account that can open the folder can read it. Restrict the folder of `QUERY_LOG_PATH` to the account that runs the service. On Linux the service restricts the files itself, but not a folder that already exists.
+- `/health/ready` reports a log that cannot be written only after the first write has failed, so a full disk is not noticed before somebody signs in or asks.
+- Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. A model call that brings no reply is not counted.
 - A concurrent writer can make `/health/ready` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. Traffic may pause for a moment. A supervisor must use `/health/live` to decide on restarts, which this does not affect.
 
 ## Build and supply chain
 
 Found by review; no test records it.
 
+- CI never runs the real embedding model, because it installs neither the model nor its packages. The tests that need them are skipped there. Run them by hand after a change to the model, its packages or `src/retrieval/embeddings.py`. Search by meaning is not part of the service yet.
 - The Gitleaks action downloads the Gitleaks program (8.24.3) when it runs and does not check its hash, read in the action's source at v3.0.0. Pinning the action to a commit does not cover the download, so a swapped file would run in the secret-scan job. That job's token can only read the code and pull requests. The fix is to download a fixed version ourselves and compare its SHA-256 hash first.
 
 ## Storage

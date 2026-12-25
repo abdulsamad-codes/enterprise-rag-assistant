@@ -10,12 +10,17 @@ from src.core.chunk_store import ChunkStore
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 
 
+# The folder that the path rules give each department.
+FOLDERS = {"general": "company", "finance": "finance"}
+
+
 def page(number, department, text):
-    name = f"{department}/{number:02}.md"
+    name = f"{FOLDERS[department]}/{number:02}.md"
     return Chunk(f"{name}#000", name, department, text, name)
 
 
@@ -32,7 +37,7 @@ def test_the_service_sends_the_ten_best_permitted_results_to_the_model(tmp_path,
     class Provider:
         def generate(self, prompt):
             prompts.append(prompt)
-            return Completion('{"answer": "Yes.", "citations": ["general/00.md#000"]}')
+            return Completion(model_reply("company/00.md#000", answer="Yes."))
 
     auth = TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")})
     app = create_app(chunks=CHUNKS, client_factory=Provider, auth=auth)
@@ -48,7 +53,7 @@ def test_the_service_sends_the_ten_best_permitted_results_to_the_model(tmp_path,
     prompt, = prompts
     sent = [chunk.chunk_id for chunk in CHUNKS if chunk.chunk_id in prompt]
     assert len(sent) == 10
-    assert all(chunk_id.startswith("general/") for chunk_id in sent)
+    assert all(chunk_id.startswith("company/") for chunk_id in sent)
 
 
 @pytest.mark.parametrize(("extra", "expected"), [((), 10), (("--k", "3"), 3)])

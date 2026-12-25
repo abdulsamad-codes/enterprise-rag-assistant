@@ -7,6 +7,7 @@ from src.core.chunk_store import ChunkStore
 from src.generation.answer import Completion
 from src.generation.citations import NOT_FOUND
 from src.ingestion.chunking import Chunk
+from tests.replies import model_reply
 
 # Only finance may see this, so finding it in a prompt proves a leak.
 SECRET = "SECRET-LEDGER"
@@ -17,7 +18,7 @@ class FakeClient:
 
     def __init__(
         self,
-        reply='{"answer": "Ask your manager.", "citations": ["people/leave.md#000"]}',
+        reply=model_reply("people-group/leave.md#000", answer="Ask your manager."),
         error=None,
         prompt_tokens=None,
         completion_tokens=None,
@@ -43,7 +44,7 @@ class FakeClient:
 def db(tmp_path):
     store = ChunkStore(str(tmp_path / "chunks.db"))
     for source_path, department, title, text in [
-        ("people/leave.md", "people", "Leave", "Ask your manager for leave."),
+        ("people-group/leave.md", "people", "Leave", "Ask your manager for leave."),
         (
             "finance/expenses.md",
             "finance",
@@ -74,7 +75,7 @@ def test_the_answer_is_printed_with_its_citations(db, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "Ask your manager."
     # The citation carries the title as well as the id, so a reader can find the page.
-    assert "Leave — people/leave.md#000" in lines
+    assert "Leave — people-group/leave.md#000" in lines
 
 
 def test_a_blocked_chunk_never_reaches_the_model(db, capsys):
@@ -96,7 +97,7 @@ def test_nothing_retrieved_means_not_found_and_no_call(db, capsys):
 
 
 def test_an_invented_citation_leaves_only_not_found(db, capsys):
-    client = FakeClient('{"answer": "Anything.", "citations": ["made-up.md#000"]}')
+    client = FakeClient(model_reply("made-up.md#000"))
 
     assert _ask(db, "hr", "manager leave", client) == 0
 
@@ -142,7 +143,7 @@ def test_without_the_flag_the_model_is_never_called(db, capsys):
     assert code == 0
     assert client.prompts == []
     # The default output is still the chunk listing.
-    assert "Leave — people/leave.md#000" in capsys.readouterr().out
+    assert "Leave — people-group/leave.md#000" in capsys.readouterr().out
 
 
 def test_nothing_retrieved_needs_no_provider_at_all(db, capsys):

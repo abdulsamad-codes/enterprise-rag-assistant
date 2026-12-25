@@ -75,7 +75,7 @@ Ingestion may run while the API is serving (FR-15). The API checks the database 
 
 The service starts only when it is ready. Before it accepts traffic it checks the sign-in settings and the model key, and builds the index once. If a setting is wrong, or the database is missing, damaged or empty, it stops and names the setting, never its value.
 
-Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. To change the path rules, follow the order in [Data Sources](data-sources.md#change-the-access-rules-later): stop the service, change the file, rebuild the manifest, ingest, start.
+Each stored chunk keeps the department it was ingested with, so a changed path rule makes old labels wrong. If any stored label disagrees with the current rules, the service does not start until the documents are ingested again. If a wrong label arrives while it is running, that document is hidden from every role and the others stay available. The `ask` command hides it too. `ingest` first deletes every stored page whose label differs from the manifest, so its old readers lose it even if the run then fails. To change the path rules, follow the order in [Data Sources](data-sources.md#change-the-access-rules-later): stop the service, change the file, rebuild the manifest, ingest, start.
 
 Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settings.py`).
 
@@ -92,8 +92,8 @@ Each answer uses the ten best permitted chunks (`TOP_K` in `src/retrieval/settin
       NO  → return "not found" (the LLM is never called)
       YES → continue
 5. LLM gets: instructions + those chunks (each with an ID) + the question.
-   It may also reply "insufficient context" (second safety net, see 4.3)
-6. LLM returns the answer + the chunk IDs it used
+   It may also say that they do not answer it (second safety net, see 4.3)
+6. LLM returns whether it could answer + the answer + the chunk IDs it used
 7. Citation check (see 4.8): invalid IDs removed; if no valid citation
    remains → "not found"
 8. Log asynchronously (after the response is sent)
@@ -114,7 +114,7 @@ The UI sends a login request; the backend checks credentials and returns a signe
 ### 4.3 "Not found" is decided in two layers
 
 1. **No match.** If no permitted chunk shares a word with the question, we stop before calling the LLM.
-2. **LLM safety net.** The prompt tells the LLM to reply "insufficient context" when the chunks do not contain the answer. This catches the borderline cases without us tuning a harsh number.
+2. **LLM safety net.** The LLM says in a field of its own, `answered`, whether the chunks contain the answer. Only a plain `true` counts; `false`, a missing field or any other value is "not found". No sentence is recognised, so a refusal works in every language. This catches the borderline cases without us tuning a harsh number.
 
 **With embeddings on (planned),** the first layer almost never applies, because a vector search always returns *something*, even for an unrelated question. The second layer and the citation check then decide.
 
@@ -130,12 +130,27 @@ The search and the LLM sit behind small interfaces:
 
 ```
 Search:       search(question, departments, k) → [(chunk_id, score)]
-LLMClient:    generate(prompt) → Completion(text, prompt_tokens, completion_tokens)
+LLMClient:    generate(prompt) → Completion(text, prompt_tokens, completion_tokens, finished)
 ```
 
 `BM25Index` and Groq are the implementations today. The planned `HybridIndex` has the same `search` method and adds the vectors. Moving to another search or another LLM means writing one new class.
 
 `Completion` carries what the call cost as well as what it said, because FR-08 logs the token count and NFR-04 reports a cost per query, and neither can be produced from the reply text alone. A count the provider does not report is `None`, never `0`: "nobody measured this" and "this call was free" are different facts, and only one of them may be added up. A provider that reports no usage at all is still a working provider, so a missing count is never an error.
+
+The model replies with one JSON object, and `check_reply` reads it:
+
+```
+{"answered": true, "answer": "...", "citations": ["chunk id"]}
+{"answered": false, "answer": "", "citations": []}
+```
+
+Some rules hold for every provider, so they are outside the provider's own class, in `src/generation/provider.py` and in `Completion`:
+
+- **An unfinished reply is a failure.** A reply that was cut off, filtered or empty raises `UnfinishedReply`. It is never "not found", because nobody learned anything about the documents. It was paid for, so its tokens are logged and counted. A provider's class must pass `finished=False` when the provider says so.
+- **The address is fixed in code.** It must use `https`, except on this machine. Settings that a provider's library reads by itself, such as `GROQ_BASE_URL`, are ignored: one wrong setting would send the key and the documents to another server.
+- **No debug messages from the library.** They hold the whole prompt, so `GROQ_LOG=debug` has no effect (4.10).
+
+One call ends after 8 seconds, retries included, and one attempt may use all of it. A provider sends nothing until the answer is complete, so a shorter limit would cut off answers that still fit. Only a call that fails quickly is tried a second time.
 
 The interface is what this design fixes; which model a provider is asked for is configuration. `src/generation/groq_client.py` holds it in `DEFAULT_MODEL`, so a model that is withdrawn or renamed is a one-line change. A wrong model id cannot be caught by the test suite, because the suite makes no network calls: the provider answers `NotFoundError` only on a live request, so a model change needs one real call to confirm.
 
@@ -214,7 +229,7 @@ Every chunk carries:
 | `POST /auth/ticket` | Exchange a one-time ticket for a token (6.3)              | Ticket         |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, sources, found flag | Token required |
 | `GET /health/live` | Whether the process is running. Reads nothing, so use it to decide on a restart | None |
-| `GET /health/ready` | Whether questions can be answered: the index and the database are both usable. Use it to decide whether to send traffic | None |
+| `GET /health/ready` | Whether questions can be answered: the index, the database and the audit log are all usable. Use it to decide whether to send traffic | None |
 | `GET /health` | The same as `/health/ready` | None |
 
 Ingestion and evaluation are command-line scripts, not API endpoints, so there is no remote way to change documents.
@@ -238,7 +253,16 @@ Token counts are **not** in the response either. They exist for the query log (F
 
 `POST /auth/login` returns `{"token": "..."}`. `POST /auth/logout` returns 204 with no body. The health checks return a status only.
 
-A question waits seconds for the model, so each one runs in a thread of its own. `LIMIT_QUESTIONS_AT_ONCE` bounds how many run together. Sign-in and the readiness check use the shared threads, which questions cannot fill (NFR-14).
+A question waits seconds for the model, so each one runs in a thread of its own. `LIMIT_QUESTIONS_AT_ONCE` bounds how many run together. The readiness check uses the shared threads, which questions and sign-ins cannot fill (NFR-14).
+
+**Signing in waits in a line.** Sixteen password sign-ins and sixteen steps of company sign-ins can be in progress at the same time. Anyone after that waits for a place, and nobody who waits holds a thread.
+
+- **Two lines.** Password sign-in and company sign-in each have their own places, line and threads, so a flood of false passwords does not keep company users out, or the reverse.
+- **Two settings, applied to each line separately.** `LIMIT_SIGN_INS_WAITING` (500) is how many people may wait, and `LIMIT_SIGN_IN_WAIT_SECONDS` (10) is for how long. So up to 1,000 people can wait in total. After that, a person is refused as in section 6.2.
+- **A company user may wait twice:** once before going to the provider, and once when coming back.
+- **Attempts are counted when a person gets a place,** so being turned away uses up none of the ten. A name with no attempts left is refused before it joins the line, and its waiting tries count too, so one guesser cannot fill the line with one name.
+- **Someone who closes the connection leaves the line,** and their password is not checked.
+- **The line does not stop a flood.** Someone who sends false sign-ins with many names can fill a line, and real users of that line are then refused. The proxy in front of the service must limit requests per address.
 
 ### 6.2 Status codes, and what each one may not reveal
 
@@ -256,9 +280,10 @@ A question waits seconds for the model, so each one runs in a thread of its own.
 | Ticket unknown, used or older than 60 seconds | 401 | one generic message |
 | Company sign-in is not configured | 404 | `"company sign-in is not configured"` |
 | Ten failed sign-ins for one name in 15 minutes | 429 | the same for a real and an unknown name |
-| Sixteen sign-ins already in progress | 429 | identical to the row above, with `Retry-After: 1` |
+| Password sign-in: the line is full, or the wait was too long | 429 | the same body as the row above, with `Retry-After: 1` |
+| Company sign-in: the line is full, or the wait was too long | 303 | back to the UI with `?error=sign_in_unavailable` |
 | Usage limit reached (questions per minute, questions at once, or tokens per day) | 429 | one message for all of them, and a `Retry-After` header |
-| Provider failed, timed out, or exhausted its retries | 503 | `"service unavailable"` |
+| Provider failed, timed out, exhausted its retries, or sent an unfinished reply | 503 | `"service unavailable"` |
 | Chunk store lost while running | 503 | identical to the row above |
 
 Three of these rows are the design, not formatting, and each exists because the obvious alternative leaks something.
@@ -303,7 +328,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
-- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. This shows tampering but does not prevent it. The full protection is a copy in the customer's monitoring system.
+- **Audit log** (FR-18): the same file also records every sign-in attempt, and each record carries the user ID, a request ID and the outcome. The request ID is returned in the `X-Request-ID` header. Each record holds a hash of the one before it, so `python -m src.cli verify-log` detects a changed or missing line. It also reports an empty log or a missing newest file, and shows the time of the first and last record. This shows tampering but does not prevent it. On Linux, only the account that runs the service can read the files. The full protection is a copy in the customer's monitoring system.
 - **Passwords** (NFR-08): When local accounts are switched on, `API_USERS_JSON` maps each username to a `password_hash` and a `role`. `python -m src.cli hash-password` asks for a password and prints its Argon2id hash. Each check uses 19 MiB on purpose, so at most four run at once.
 - **What the audit log leaves out:** a name that is not configured, because it may be a password typed into the wrong field, and removed citations that are not shaped like a chunk ID, because the model could put document text there. Both are still counted.
 - **Evaluation runner** (FR-09): reads `eval/questions.csv`, calls the system as each test role, and scores the results. Because LLM-based scoring makes many calls, the runner limits how many run at once and retries with increasing delays when the provider returns a rate-limit error. Results are cached so a crashed run can resume.

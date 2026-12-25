@@ -3,12 +3,17 @@ from typing import Protocol
 
 from src.generation.citations import Answer, check_reply, _not_found
 from src.generation.prompt import build_prompt
+from src.generation.provider import UnfinishedReply
 from src.ingestion.chunking import Chunk
 
 
 @dataclass(frozen=True)
 class Completion:
-    """One reply from a provider: what it said, and what it cost to say it."""
+    """One finished reply from a provider: what it said, and what it cost to say it.
+
+    Making one from an unfinished or empty reply raises UnfinishedReply. The rule is here,
+    so it holds for every provider and no caller can mistake half a reply for a whole one.
+    """
 
     text: str
     # None means the provider did not report the count. That is not the same fact as a
@@ -16,6 +21,12 @@ class Completion:
     # distinction is kept rather than flattened to 0.
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    # A client must pass False when its provider says that the reply was cut off or filtered.
+    finished: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.finished or not self.text.strip():
+            raise UnfinishedReply(self.prompt_tokens, self.completion_tokens)
 
 
 class LLMClient(Protocol):

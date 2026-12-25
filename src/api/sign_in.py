@@ -1,0 +1,252 @@
+"""Signing in and out: local accounts, company sign-in, and checking a token."""
+
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from urllib.parse import urlencode
+
+from anyio import CapacityLimiter, to_thread
+from argon2.exceptions import Argon2Error
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.api.auth import COMPANY_PREFIX, TokenAuth
+from src.api.errors import too_many, unavailable
+from src.api.limits import GaveUp, LimitExceeded, Limits, LineFull, SignInLimiter, SignInLine
+from src.api.oidc import (
+    SIGN_IN_TIME, OidcClient, OidcSettings, ProviderUnavailable, SignInRefused, ui_address_from_env,
+)
+from src.api.passwords import MAX_PASSWORD_LENGTH
+from src.api.records import Records
+
+OIDC_COOKIE = "oidc_sign_in"
+OIDC_PATH = "/auth/oidc"
+# "lax" still sends the cookie when the provider sends the browser back to us; "strict" would not.
+COOKIE_OPTIONS = {"path": OIDC_PATH, "httponly": True, "samesite": "lax", "secure": True}
+# These replies carry a ticket or a token: keep them out of caches and out of the address
+# that a browser reports to the next site.
+PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+bearer = HTTPBearer(auto_error=False)
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Bounded, because every name tried is remembered for a while.
+    username: str = Field(max_length=256)
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
+
+
+class TicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(max_length=128)
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """The ways to sign in that this installation has switched on."""
+
+    auth: TokenAuth
+    # Both None when company sign-in is not configured.
+    company: OidcClient | None
+    ui_url: str | None
+
+
+class SignInWays:
+    """Find out who may sign in and how, and who a token belongs to."""
+
+    def __init__(
+        self, auth: TokenAuth | None = None, company: OidcClient | None = None,
+        ui_url: str | None = None,
+    ) -> None:
+        """Use what is given, or read the settings from the environment when auth is None."""
+        self._supplied = None if auth is None else SignIn(auth, company, ui_url)
+        # Kept after the first success, because the tokens in use live inside it.
+        self.read = lru_cache(maxsize=1)(self._read)
+
+    def _read(self) -> SignIn:
+        """Read the sign-in settings, or raise ValueError naming the one that is wrong."""
+        if self._supplied is not None:
+            return self._supplied
+        # Read together: a mistake in one part lets nobody in, instead of quietly leaving
+        # only the other way to sign in.
+        settings = OidcSettings.from_env()
+        checker = TokenAuth.from_env(company_sign_in=settings is not None)
+        if settings is None:
+            return SignIn(checker, None, None)
+        company = OidcClient(settings, os.environ.get("API_TOKEN_SECRET", ""))
+        return SignIn(checker, company, ui_address_from_env())
+
+    def get(self) -> SignIn:
+        try:
+            return self.read()
+        except ValueError:
+            raise unavailable() from None
+
+    def get_company(self) -> SignIn:
+        ways = self.get()
+        if ways.company is None:
+            raise HTTPException(status_code=404, detail="company sign-in is not configured")
+        return ways
+
+    def verified_user(
+        self, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    ) -> tuple[str, str]:
+        """Return the user ID and role from a valid token."""
+        return with_token(credentials, self.get().auth.identify)
+
+
+def with_token(credentials: HTTPAuthorizationCredentials | None, use):
+    """Pass the token to use(), and refuse a missing or invalid one."""
+    # Invalid and expired tokens share one response to avoid revealing signature state.
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="invalid or expired token")
+    try:
+        return use(credentials.credentials)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="invalid or expired token") from None
+
+
+async def in_own_thread(work, *args):
+    """Run slow work outside the event loop and outside the shared threads.
+
+    A limiter of its own takes a call out of the shared count, so sign-ins cannot use up the
+    threads that health checks need. The places in the line bound the slow ones.
+    """
+    return await to_thread.run_sync(work, *args, limiter=CapacityLimiter(1))
+
+
+def nobody_there() -> Response:
+    # Nobody reads this reply. 499 is what web servers log for a connection the client closed.
+    return Response(status_code=499)
+
+
+def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> APIRouter:
+    """Build the addresses for signing in and out."""
+    router = APIRouter()
+    attempts = SignInLimiter()
+    # Apart, so a flood of false passwords cannot keep company users out, or the reverse.
+    password_line = SignInLine(limits, attempts)
+    company_line = SignInLine(limits)
+
+    @router.post("/auth/login")
+    async def login(request: LoginRequest, http: Request):
+        checker, request_id = sign_in.get().auth, http.state.request_id
+        if not checker.has_local_accounts:
+            # The same for every name, so it says nothing about who exists.
+            raise HTTPException(status_code=403, detail="local accounts are switched off")
+        # An unknown name may be a password typed into the wrong field, so it is not stored.
+        user = request.username if checker.knows(request.username) else None
+        try:
+            async with password_line.place(http, request.username):
+                token = await in_own_thread(checker.login, request.username, request.password)
+        except GaveUp:
+            return nobody_there()
+        except LimitExceeded as refused:
+            if refused.first:
+                status = "busy" if isinstance(refused, LineFull) else "limited"
+                await in_own_thread(records.sign_in, user, status, request_id)
+            raise too_many("too many sign-in attempts, try again later", refused) from None
+        except Argon2Error:
+            # The check could not run, for example for lack of memory.
+            await in_own_thread(records.sign_in, user, "unavailable", request_id)
+            raise unavailable() from None
+        # Recorded before replying, so nobody gets a token that the log does not show.
+        status = "failed" if token is None else "success"
+        await in_own_thread(records.sign_in, user, status, request_id)
+        if token is None:
+            raise HTTPException(status_code=401, detail="invalid credentials")
+        attempts.succeeded(request.username)
+        return {"token": token}
+
+    async def company_step(http: Request, ways: SignIn, step) -> Response:
+        """Run one step of a company sign-in and send the browser where it should go next.
+
+        The person sees one message for every refusal; the log has the reason.
+        """
+        async def back(error: str, status: str, reason=None, user=None) -> RedirectResponse:
+            await in_own_thread(
+                records.sign_in, user, status, http.state.request_id, "company", reason
+            )
+            return RedirectResponse(
+                f"{ways.ui_url}?{urlencode({'error': error})}", 303, headers=PRIVATE
+            )
+
+        try:
+            # Each step may wait for the provider, so each needs a place.
+            async with company_line.place(http):
+                return await in_own_thread(step)
+        except GaveUp:
+            return nobody_there()
+        except LineFull as refused:
+            if refused.first:
+                return await back("sign_in_unavailable", "busy")
+            return RedirectResponse(
+                f"{ways.ui_url}?error=sign_in_unavailable", 303, headers=PRIVATE
+            )
+        except ProviderUnavailable:
+            return await back("sign_in_unavailable", "unavailable")
+        except SignInRefused as refused:
+            user = None if refused.user is None else COMPANY_PREFIX + refused.user
+            return await back("sign_in_failed", "failed", refused.reason, user)
+
+    @router.get(OIDC_PATH + "/start")
+    async def company_start(http: Request):
+        ways = sign_in.get_company()
+
+        def step():
+            address, cookie = ways.company.start()
+            reply = RedirectResponse(address, 303, headers=PRIVATE)
+            reply.set_cookie(
+                OIDC_COOKIE, cookie, max_age=int(SIGN_IN_TIME.total_seconds()), **COOKIE_OPTIONS
+            )
+            return reply
+
+        return await company_step(http, ways, step)
+
+    @router.get(OIDC_PATH + "/callback")
+    async def company_callback(
+        http: Request, state: str | None = None, code: str | None = None, error: str | None = None
+    ):
+        ways = sign_in.get_company()
+
+        def step():
+            if error is not None:
+                # Anyone can write this value into an address, so its text is not recorded.
+                raise SignInRefused("refused_by_provider")
+            user, role = ways.company.finish(http.cookies.get(OIDC_COOKIE), state, code)
+            ticket = ways.auth.issue_ticket(user, role)
+            return RedirectResponse(
+                f"{ways.ui_url}?{urlencode({'ticket': ticket})}", 303, headers=PRIVATE
+            )
+
+        reply = await company_step(http, ways, step)
+        # One attempt for each cookie, whatever the result.
+        reply.delete_cookie(OIDC_COOKIE, **COOKIE_OPTIONS)
+        return reply
+
+    @router.post("/auth/ticket")
+    def exchange_ticket(request: TicketRequest, http: Request):
+        checker, request_id = sign_in.get_company().auth, http.state.request_id
+        try:
+            user, role = checker.redeem(request.ticket)
+        except ValueError:
+            records.sign_in(None, "failed", request_id, "company", "invalid_ticket")
+            return JSONResponse(
+                status_code=401, content={"detail": "invalid or expired ticket"}, headers=PRIVATE
+            )
+        # Recorded before the token exists, so nobody holds one that the log does not show.
+        records.sign_in(COMPANY_PREFIX + user, "success", request_id, "company")
+        return JSONResponse({"token": checker.issue(user, role)}, headers=PRIVATE)
+
+    @router.post("/auth/logout", status_code=204)
+    def logout(
+        http: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)
+    ) -> None:
+        # End the token first: if the log then fails, the user is still signed out.
+        user = with_token(credentials, sign_in.get().auth.logout)
+        records.sign_out(user, http.state.request_id)
+
+    return router

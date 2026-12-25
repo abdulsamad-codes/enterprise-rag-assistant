@@ -138,6 +138,6 @@ def test_an_unusual_id_copied_as_shown_is_still_a_valid_citation(chunk_id):
     # Copy the id the way a model would: the raw characters between the quotes.
     shown = line.removeprefix('{"id": ').split(', "title"')[0]
 
-    answer = check_reply(f'{{"answer": "yes", "citations": [{shown}]}}', [chunk_id])
+    answer = check_reply(f'{{"answered": true, "answer": "yes", "citations": [{shown}]}}', [chunk_id])
 
     assert answer.citations == (chunk_id,)

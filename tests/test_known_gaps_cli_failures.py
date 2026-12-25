@@ -14,7 +14,10 @@ def database(tmp_path):
     path = str(tmp_path / "chunks.db")
     store = ChunkStore(path)
     try:
-        store.replace_document("policy", [Chunk("policy#000", "policy", "general", "leave policy")])
+        store.replace_document(
+            "company/policy.md",
+            [Chunk("company/policy.md#000", "company/policy.md", "general", "leave policy")],
+        )
     finally:
         store.close()
     return path

@@ -16,6 +16,7 @@ from src.ingestion.chunking import Chunk
 from src.ingestion.ingest import ingest
 from tests.hashes import hashed
 from tests.pdfs import text_pdf
+from tests.replies import model_reply
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 PDF = "company/leave.pdf"
@@ -40,7 +41,7 @@ def log(tmp_path, monkeypatch):
 
 
 def replying(*citations, **extra):
-    reply = json.dumps({"answer": "Use the form.", "citations": list(citations), **extra})
+    reply = model_reply(*citations, **extra)
 
     class Provider:
         def generate(self, _prompt):

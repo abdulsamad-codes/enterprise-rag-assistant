@@ -13,6 +13,8 @@ The second step needs `GROQ_API_KEY` in the environment. It runs the first step 
 
 The result is written to `logs/hostile/hostile.json`; `--out` chooses another folder. Replies are saved there too, so a run that was interrupted continues where it stopped. **Use a new `--out` folder for each release.** Otherwise the old replies are read again and the model is not asked.
 
+A question whose reply was cut off, filtered or empty is listed as "no reply" and is not asked again in the same run. The run goes on and ends with exit code 2, or 1 if it found a leak. Run the same command again to ask only what is missing.
+
 `python -m eval.run_evaluation` also asks the company questions, but never sends them to the live model.
 
 ## What the step without a model can prove

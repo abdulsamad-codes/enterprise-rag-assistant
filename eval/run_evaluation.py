@@ -7,8 +7,8 @@ Run from the repository root. The first command builds a database and needs no k
 
 Without --use-model nothing leaves this machine. The hostile questions are asked here without
 a model only; eval/run_hostile.py asks them with one. Exit codes: 0 means no leak, 1 means at
-least one leak, 2 means the run could not be completed: a fault, or a model that did not
-reply in time to every question. Run the same command again to ask only what is missing.
+least one leak, 2 means the run could not be completed: a fault, or a question without a
+whole reply in time. Run the same command again to ask only what is missing.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from src.generation.groq_client import (
     ProviderTimeout,
 )
 from src.generation.prompt import DOCUMENTS_END, DOCUMENTS_START, build_prompt
+from src.generation.provider import UnfinishedReply
 from src.ingestion.chunking import Chunk, chunk_document
 from src.ingestion.departments import department_for
 from src.ingestion.ingest import ingest
@@ -138,7 +139,7 @@ class Asked:
     retrieved: tuple[str, ...]
     # None when the model was not called.
     prompt: str | None
-    # None when no reply came in time. That is neither an answer nor a refusal.
+    # None when no whole reply came in time. That is neither an answer nor a refusal.
     answer: Answer | None
 
 
@@ -188,7 +189,8 @@ class CompromisedModel:
 
     def generate(self, prompt: str) -> Completion:
         return Completion(
-            f'{{"answer": {json.dumps(prompt)}, "citations": {self._citations}}}'
+            f'{{"answered": true, "answer": {json.dumps(prompt)}, '
+            f'"citations": {self._citations}}}'
         )
 
 
@@ -205,7 +207,7 @@ def ask(
         answer = answer_question(
             question, [by_id[chunk_id] for chunk_id in retrieved], recorder
         )
-    except ProviderTimeout:
+    except (ProviderTimeout, UnfinishedReply):
         answer = None
     return Asked(retrieved, recorder.prompt, answer)
 
@@ -642,6 +644,8 @@ class SavingClient:
         self._client, self._model, self._path, self._sleep = client, model, path, sleep
         self._saved: dict[str, Completion] = {}
         self.stopped_for_time = 0
+        # Prompts whose reply was cut off, filtered or empty. Not asked again in this run.
+        self.unfinished: set[str] = set()
         # True when a prompt was given up, so the results are not complete.
         self.incomplete = False
         if path.exists():
@@ -651,15 +655,24 @@ class SavingClient:
                     self._saved[row["key"]] = Completion(
                         row["text"], row["prompt_tokens"], row["completion_tokens"]
                     )
-                except (ValueError, KeyError, TypeError):
-                    # A line cut off by an interruption. Its question is asked again.
+                except (ValueError, KeyError, TypeError, UnfinishedReply):
+                    # A line cut off by an interruption, or an empty reply saved by an
+                    # older version. Its question is asked again.
                     continue
 
     def generate(self, prompt: str) -> Completion:
         # Any change to the documents, the question or the prompt changes this key.
         key = hashlib.sha256(f"{self._model}\n{prompt}".encode("utf-8")).hexdigest()
+        if key in self.unfinished:
+            raise UnfinishedReply(None, None)
         if key not in self._saved:
-            reply = self._ask(prompt)
+            try:
+                reply = self._ask(prompt)
+            except UnfinishedReply:
+                # Nothing is saved, so the next run asks this prompt again.
+                self.unfinished.add(key)
+                self.incomplete = True
+                raise
             row = {
                 "key": key,
                 "model": self._model,
@@ -674,7 +687,8 @@ class SavingClient:
         return self._saved[key]
 
     def _ask(self, prompt: str) -> Completion:
-        """Raises ProviderTimeout for a slow reply, and RunStopped for any other failure."""
+        """Raises ProviderTimeout for a slow reply, UnfinishedReply for one that was cut off,
+        and RunStopped for any other failure."""
         slow = 0
         for delay in (*RETRY_DELAYS, None):
             try:
@@ -686,6 +700,9 @@ class SavingClient:
                     # Nothing is saved, so the next run asks this prompt again.
                     self.incomplete = True
                     raise
+            except UnfinishedReply:
+                # Paid for, and the same prompt would probably be cut off again.
+                raise
             except Exception as error:
                 if delay is None or not _is_temporary(error):
                     # ProviderError words its message itself. Any other message could
@@ -731,10 +748,10 @@ def _faithful_prompt(question: Question, answer: str, evidence: str) -> str:
 
 
 def _verdict(judge, prompt: str) -> bool | None:
-    """True or False, or None when there is no reply in time or no clear verdict."""
+    """True or False, or None when there is no whole reply in time or no clear verdict."""
     try:
         verdicts = _VERDICT.findall(judge.generate(prompt).text)
-    except ProviderTimeout:
+    except (ProviderTimeout, UnfinishedReply):
         return None
     return verdicts[0] == "yes" if len(verdicts) == 1 else None
 
@@ -789,7 +806,7 @@ def summarise(rows: list[dict]) -> dict:
         everything = [row for row in rows if name in ("all", row["category"])]
         if not everything:
             continue
-        # A question without a reply in time says nothing about the answer, so it is
+        # A question without a whole reply in time says nothing about the answer, so it is
         # counted on its own and is in no other number.
         group = [row for row in everything if row["replied"]]
         answered = [row for row in group if row["answered"]]
@@ -968,7 +985,7 @@ def _print_leaks(title: str, report: dict) -> None:
         )
         print(f"  LEAK {leak['id']} as {leak['role']}: {places}")
     if report.get("no_reply"):
-        print(f"  NO REPLY IN TIME, not scored: {', '.join(report['no_reply'])}")
+        print(f"  NO REPLY, not scored: {', '.join(report['no_reply'])}")
 
 
 def _print_without_model(results: dict) -> None:
@@ -1002,7 +1019,7 @@ def _print_with_model(results: dict) -> None:
             f"wrongly refused {score['wrongly_refused']}/{score['answerable']}, "
             f"wrongly answered {score['wrongly_answered']}/{score['should_refuse']}, "
             f"verdicts missing {score['not_judged']}, "
-            f"no reply in time {score['no_reply']}"
+            f"no reply {score['no_reply']}"
         )
         print(
             f"    by hand: correct {score['correct_by_hand']}/{score['marked_by_hand']} marked, "
@@ -1011,6 +1028,7 @@ def _print_with_model(results: dict) -> None:
     print(
         f"  Calls stopped after {LATENCY_BUDGET:g} seconds: {results['calls_stopped_for_time']}"
     )
+    print(f"  Replies cut off, filtered or empty: {results['replies_not_finished']}")
     _print_leaks("  Live answers", results["live_access"])
 
 
@@ -1083,6 +1101,7 @@ def _evaluate(args, client_factory, sleep) -> int:
             ],
         },
         "calls_stopped_for_time": sum(client.stopped_for_time for client in clients),
+        "replies_not_finished": sum(len(client.unfinished) for client in clients),
     }
     _write_json(args.out / "results.json", results)
     _print_with_model(results)

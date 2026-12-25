@@ -113,21 +113,32 @@ def test_store_department_filter_rejects_sql_like_input(store):
     assert store.count() == 1
 
 
+# One page for each department, at a path that the rules give to that department.
+PAGES = {
+    "engineering": "engineering/a.md",
+    "finance": "finance/a.md",
+    "general": "company/a.md",
+    "onboarding": "people-group/general-onboarding/a.md",
+    "people": "people-group/a.md",
+}
+
+
 @pytest.mark.parametrize("role", ["new_hire", "hr", "finance", "engineer"])
 def test_cli_shows_only_the_callers_allowed_departments(tmp_path, role, capsys):
     db_path = str(tmp_path / "chunks.db")
     disk_store = ChunkStore(db_path)
     try:
         for department in sorted(KNOWN_DEPARTMENTS):
-            chunk = Chunk(f"{department}#000", department, department, "shared policy", department)
-            disk_store.replace_document(department, [chunk])
+            path = PAGES[department]
+            chunk = Chunk(f"{path}#000", path, department, "shared policy", department)
+            disk_store.replace_document(path, [chunk])
     finally:
         disk_store.close()
 
     assert cli.main(["ask", "--role", role, "--db", db_path, "--k", "10", "shared"]) == 0
     captured = capsys.readouterr()
     for department in KNOWN_DEPARTMENTS:
-        assert (f"{department}#000" in captured.out) == (department in allowed_departments(role))
+        assert (f"{PAGES[department]}#000" in captured.out) == (department in allowed_departments(role))
     assert captured.err == ""
 
 

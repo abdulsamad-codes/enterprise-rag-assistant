@@ -15,6 +15,7 @@ from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from src.retrieval.live_index import LiveIndex
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 SECRET = "test-only-signing-secret-at-least-32-bytes"
 PAGE = Chunk("company/a.md#000", "company/a.md", "general", "holiday form")
@@ -35,7 +36,7 @@ class SlowModel:
         with self._lock:
             self.waiting += 1
         self.release.wait(30)
-        return Completion('{"answer": "Use the form.", "citations": ["company/a.md#000"]}', 4, 2)
+        return Completion(model_reply("company/a.md#000"), 4, 2)
 
 
 @pytest.fixture(autouse=True)
@@ -158,7 +159,7 @@ def test_the_running_check_never_touches_the_documents(stored, monkeypatch):
     client, _database = stored
     touched = []
     monkeypatch.setattr(LiveIndex, "get", lambda _self: touched.append("index"))
-    monkeypatch.setattr("src.api.app.sqlite3.connect", lambda *_a, **_k: touched.append("database"))
+    monkeypatch.setattr("src.api.health.sqlite3.connect", lambda *_a, **_k: touched.append("database"))
 
     assert client.get("/health/live").status_code == 200
     assert touched == []

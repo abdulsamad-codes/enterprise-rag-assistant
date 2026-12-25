@@ -12,6 +12,7 @@ from src.api.limits import MAX_BODY_BYTES, UNREPORTED_TOKENS, BodyLimit, LimitEx
 from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 MIDNIGHT = 86_400 * 20_000
 
@@ -284,6 +285,9 @@ def events(monkeypatch):
         def record_sign_in(self, **_event):
             pass
 
+        def is_working(self):
+            return True
+
         def close(self):
             pass
 
@@ -293,7 +297,7 @@ def events(monkeypatch):
 
 class Provider:
     def generate(self, _prompt):
-        return Completion('{"answer":"Use the form.","citations":["general/a.md#000"]}', 40, 10)
+        return Completion(model_reply("general/a.md#000"), 40, 10)
 
 
 def api(client_factory=Provider, **changes):
