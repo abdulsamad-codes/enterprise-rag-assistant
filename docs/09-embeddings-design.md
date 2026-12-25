@@ -1,6 +1,6 @@
 # Search by meaning: design
 
-**Status:** design approved, nothing built. | **Covers:** FR-03, FR-05, NFR-13, NFR-15; roadmap items 23 and 24
+**Status:** design approved; pull requests 1 to 3 of section 9 are built, but no command or setting uses them yet. | **Covers:** FR-03, FR-05, NFR-13, NFR-15; roadmap items 23 and 24
 
 ## 1. Goal and evidence
 
@@ -58,12 +58,12 @@ The search and department tests in `tests/test_bm25.py` also run against `Hybrid
 
 We would look again for several servers or far more than 40,000 chunks.
 
-`chunks` gets a `vector` column and `documents` gets `vector_version`. Both are added only when embeddings are on. `vector_version` joins the model's SHA-256 with our own number, which we raise when the text given to the model or its length limit changes.
+`chunks` gets a `vector` column and `documents` gets `vector_version`. Both are added only when embeddings are on. `vector_version` joins the model's SHA-256 with our own number, which we raise when the text given to the model or its length limit changes. That text is the page's title and the chunk's own words, the same as for BM25.
 
 `ingest` works in two steps:
 
 1. **Text, as today.** Changed pages are replaced and removed pages deleted. Replacing a page also removes its vectors, so a withdrawn text never waits for the model.
-2. **Vectors.** Every page whose `vector_version` is missing or different gets new vectors, saved in groups so the service does not reload after each page. An interrupted run continues where it stopped.
+2. **Vectors.** Every page whose `vector_version` is missing or different gets new vectors, saved in groups of 20 pages so the service does not reload after each page. An interrupted run loses at most the work on one group, and the next run does the rest. The database is not locked while the model works. If another program changes a page in that time, the run stops with the page's name instead of saving wrong vectors.
 
 One edited page renews only its own vectors. A new `CHUNKING_VERSION` renews all chunks and vectors. A new model or text rule renews all vectors and keeps the chunks.
 
