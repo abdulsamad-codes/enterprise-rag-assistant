@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import tomllib
@@ -77,11 +78,13 @@ class AccessConfig:
     path_rules: Mapping[tuple[str, ...], str]
     # Look-alike keys, because an exclusion applies in every spelling.
     excluded: tuple[tuple[str, ...], ...]
+    # Of the file's exact bytes, so it can be compared with a saved copy.
+    sha256: str
 
 
 def load_access_config(path: str | Path) -> AccessConfig:
     """Read and check one customer's access file. Raises AccessConfigError if it is wrong."""
-    data = _read_toml(path)
+    data, sha256 = _read_toml(path)
 
     # Missing before unknown: a misspelled field is both, and the missing one says what to write.
     for field in _TOP_FIELDS:
@@ -104,17 +107,22 @@ def load_access_config(path: str | Path) -> AccessConfig:
         roles=MappingProxyType(roles),
         path_rules=MappingProxyType(_read_path_rules(data["paths"], departments, excluded)),
         excluded=excluded,
+        sha256=sha256,
     )
 
 
-def _read_toml(path: str | Path) -> dict[str, object]:
+def _read_toml(path: str | Path) -> tuple[dict[str, object], str]:
+    """Return what the file says, and the SHA-256 of its bytes."""
     # Every raise is outside the except blocks. Raising inside one attaches the original
     # error, and those carry file contents: UnicodeDecodeError holds the whole file.
     problem = None
     data: dict[str, object] = {}
+    content = b""
     try:
+        # Read once, so the fingerprint always belongs to the rules that are checked here.
+        content = Path(path).read_bytes()
         # utf-8-sig also accepts the invisible mark that Windows tools put at the start.
-        data = tomllib.loads(Path(path).read_bytes().decode("utf-8-sig"))
+        data = tomllib.loads(content.decode("utf-8-sig"))
     except OSError:
         problem = "the file cannot be read"
     except UnicodeDecodeError:
@@ -125,7 +133,7 @@ def _read_toml(path: str | Path) -> dict[str, object]:
         problem = "the file is not valid TOML" + (f" ({position[0]}" if position else "")
     if problem is not None:
         raise AccessConfigError(problem)
-    return data
+    return data, hashlib.sha256(content).hexdigest()
 
 
 def _filled_list(value: object, name: str) -> list[object]:
@@ -281,6 +289,9 @@ def _configured_access() -> AccessConfig | None:
 
 # Read once, on import, so a wrong file stops every program before it serves anything.
 ACCESS_CONFIG: AccessConfig | None = _configured_access()
+
+# Which rules this program uses: the fingerprint of the customer's file, or the word for the demo.
+ACCESS_RULES: str = DEMO if ACCESS_CONFIG is None else ACCESS_CONFIG.sha256
 
 _DEMO_ROLE_DEPARTMENTS: Mapping[str, frozenset[str]] = MappingProxyType({
     "new_hire": frozenset({"onboarding", "general"}),

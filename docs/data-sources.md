@@ -79,6 +79,8 @@ These are refused even though their parent folder is mapped.
 
 The file replaces the demo tables completely. A mistake in it stops the program; the demo tables are never used instead.
 
+Keep a copy of every version of this file. The audit log stores only its SHA-256 with each question, as `access_rules`. To find the version that was in use, compare it with `(Get-FileHash access.toml).Hash` in PowerShell, or `sha256sum` on Linux. Upper and lower case do not matter.
+
 ### Build the manifest
 
 Run the command from step 3 of [Reproduce](#reproduce) with the customer's folder in place of the handbook. It writes `docs/data-manifest.csv`, the file that ingestion reads.

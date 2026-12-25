@@ -6,6 +6,7 @@ sign_in.py, questions.py and health.py.
 
 import asyncio
 import os
+import sys
 import time
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -23,6 +24,7 @@ from src.api.oidc import OidcClient
 from src.api.questions import MAX_QUESTION_LENGTH, question_router
 from src.api.records import Records
 from src.api.sign_in import SignInWays, sign_in_router
+from src.core.config import ACCESS_CONFIG
 from src.core.query_log import QueryLogger
 from src.generation.groq_client import GroqClient
 from src.generation.question_service import QuestionService
@@ -39,6 +41,17 @@ FLOOD_CHECK_SECONDS = 1
 
 class StartupError(RuntimeError):
     """The service cannot start. The message is ours, so it is safe to print."""
+
+
+def _access_rules_in_use() -> str:
+    """One line for the administrator. It holds no name from the file and not its path."""
+    if ACCESS_CONFIG is None:
+        return "Using the demo access rules: not for real documents"
+    roles, rules = len(ACCESS_CONFIG.roles), len(ACCESS_CONFIG.path_rules)
+    return (
+        f"Access rules: {roles} role{'s' if roles > 1 else ''}, "
+        f"{rules} path rule{'s' if rules > 1 else ''}, SHA-256 {ACCESS_CONFIG.sha256}"
+    )
 
 
 def create_app(
@@ -76,6 +89,8 @@ def create_app(
         # prints those too, and they can quote a path or a setting.
         if problem:
             raise StartupError(problem)
+        # To the server's own output. The audit log has the same value with every question.
+        print(_access_rules_in_use(), file=sys.stderr, flush=True)
         counts = asyncio.create_task(write_counts())
         try:
             yield
