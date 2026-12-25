@@ -11,6 +11,7 @@ from src.api.errors import too_many, unavailable
 from src.api.limits import LimitExceeded, UsageLimiter
 from src.api.records import Asker, Records
 from src.generation.citations import NOT_FOUND
+from src.generation.provider import UnfinishedReply
 from src.generation.question_service import QuestionService
 
 # Characters, about 300 words. Search time grows with the length of the question.
@@ -89,6 +90,13 @@ def question_router(
             return AskResponse(answer=NOT_FOUND, citations=[], sources=[], found=False)
         try:
             reply = questions.answer(found)
+        except UnfinishedReply as unfinished:
+            # Paid for, so it counts like any other reply although nobody can read it.
+            usage.add(unfinished.prompt_tokens, unfinished.completion_tokens)
+            records.query(
+                asker, question, found.matches, None, "unavailable", started, cost=unfinished
+            )
+            raise unavailable() from None
         except Exception:
             # Provider errors may contain credentials and must never reach the caller.
             records.query(asker, question, found.matches, None, "unavailable", started)

@@ -49,9 +49,9 @@ Text from a page or a question can no longer break out of its place in the promp
 - The model can still follow an instruction written inside a page. This cannot open a page the user may not read, because access is decided before the model is called, but it can make the answer wrong.
 - The citation check proves that a cited chunk was given to the model, not that the chunk supports the answer.
 - There is no minimum search score. A weak match is still sent to the model, which then has to say that the documents do not answer the question.
-- A refusal is recognised only when it is the exact phrase the prompt asks for. A model that refuses in other words, or in another language, and still cites a page is shown as an answer.
+- The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
 - The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
-- A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer.
+- A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
 
 ## Markdown
 
@@ -80,7 +80,7 @@ These are not recorded by any test. They were found by review, so there is no ru
 - One audit log file belongs to one process. During an update, stop the old service before starting the new one, or the new one refuses to start.
 - The lock on the audit log has not been tested on a network folder. Keep `QUERY_LOG_PATH` on a disk of the server itself.
 - `verify-log` cannot see a change to the newest record until another follows it, or the removal of records at the very end.
-- Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. Failed model calls are not counted.
+- Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. A model call that brings no reply is not counted.
 - A concurrent writer can make `/health/ready` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. Traffic may pause for a moment. A supervisor must use `/health/live` to decide on restarts, which this does not affect.
 
 ## Build and supply chain

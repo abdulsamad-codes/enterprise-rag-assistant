@@ -45,7 +45,9 @@ class Records:
     def sign_out(self, user, request_id) -> None:
         self._write(lambda log: log.record_sign_out(user=user, request_id=request_id))
 
-    def query(self, asker: Asker, question, matches, answer, status, started) -> None:
+    def query(self, asker: Asker, question, matches, answer, status, started, cost=None) -> None:
+        """cost carries the token counts of a call that gave no answer."""
+        cost = cost or answer
         self._write(lambda log: log.record(
             user=asker.user,
             role=asker.role,
@@ -54,8 +56,8 @@ class Records:
             retrieved=matches,
             citations=list(answer.citations) if answer else [],
             latency_ms=round((perf_counter() - started) * 1000, 3),
-            prompt_tokens=answer.prompt_tokens if answer else None,
-            completion_tokens=answer.completion_tokens if answer else None,
+            prompt_tokens=cost.prompt_tokens if cost else None,
+            completion_tokens=cost.completion_tokens if cost else None,
             status=status,
             question=question,
             answer=answer.text if answer else (NOT_FOUND if status == "not_found" else None),

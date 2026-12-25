@@ -258,7 +258,11 @@ class PretendModel:
         time.sleep(self._seconds)
         # Each document is one line of JSON, right after the opening marker.
         first = prompt.split(f"\n{DOCUMENTS_START}\n", 1)[1].split("\n", 1)[0]
-        reply = {"answer": "An invented answer.", "citations": [json.loads(first)["id"]]}
+        reply = {
+            "answered": True,
+            "answer": "An invented answer.",
+            "citations": [json.loads(first)["id"]],
+        }
         return Completion(json.dumps(reply), 0, 0)
 
 

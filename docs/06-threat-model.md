@@ -171,7 +171,8 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 - The provider, Groq today, receives the question and at most ten passages that the person may read, with their titles and file paths. It does not receive the person's name or role.
 - Its key is read from the environment and never appears in our error messages.
-- A call ends after 8 seconds at most. A failure is reported as a failure, not as "not found".
+- A call ends after 8 seconds at most. A failure or an unfinished reply is reported as a failure, not as "not found".
+- The provider's address is fixed in the code, so `GROQ_BASE_URL` cannot send the key and the passages elsewhere. `GROQ_LOG=debug` cannot write the prompt to a log. Proxy and certificate settings (`HTTPS_PROXY`, `SSL_CERT_FILE`) still apply, because company networks need them. Whoever can change the server's environment can use them.
 
 **Proof**
 

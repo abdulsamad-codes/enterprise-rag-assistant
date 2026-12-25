@@ -2,7 +2,6 @@
 
 import csv
 import hashlib
-import json
 import sqlite3
 
 import pytest
@@ -17,6 +16,7 @@ from src.generation.answer import Completion
 from src.ingestion.chunking import Chunk, chunk_document, chunk_pdf
 from src.ingestion.ingest import ingest
 from tests.hashes import hashed
+from tests.replies import model_reply
 from tests.test_startup import environment, refusal  # noqa: F401 (environment is a fixture)
 
 PAGE = "company/leave.md"
@@ -232,7 +232,7 @@ class Provider:
 
     def generate(self, _prompt):
         cited = [CITED, PDF.chunk_id]
-        return Completion(json.dumps({"answer": "Use the form.", "citations": cited, "section": "Evil"}), 4, 2)
+        return Completion(model_reply(*cited, section="Evil"), 4, 2)
 
 
 def test_the_api_names_the_section_of_each_source(database):

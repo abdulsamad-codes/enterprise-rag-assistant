@@ -7,6 +7,7 @@ from src.core.chunk_store import ChunkStore
 from src.generation.answer import Completion
 from src.generation.citations import NOT_FOUND
 from src.ingestion.chunking import Chunk
+from tests.replies import model_reply
 
 # Only finance may see this, so finding it in a prompt proves a leak.
 SECRET = "SECRET-LEDGER"
@@ -17,7 +18,7 @@ class FakeClient:
 
     def __init__(
         self,
-        reply='{"answer": "Ask your manager.", "citations": ["people-group/leave.md#000"]}',
+        reply=model_reply("people-group/leave.md#000", answer="Ask your manager."),
         error=None,
         prompt_tokens=None,
         completion_tokens=None,
@@ -96,7 +97,7 @@ def test_nothing_retrieved_means_not_found_and_no_call(db, capsys):
 
 
 def test_an_invented_citation_leaves_only_not_found(db, capsys):
-    client = FakeClient('{"answer": "Anything.", "citations": ["made-up.md#000"]}')
+    client = FakeClient(model_reply("made-up.md#000"))
 
     assert _ask(db, "hr", "manager leave", client) == 0
 

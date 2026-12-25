@@ -11,6 +11,7 @@ import platform
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -25,6 +26,7 @@ from src.generation.groq_client import GroqClient, ProviderError
 from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
+from tests.replies import model_reply
 
 KEY = "gsk-test-key-not-real"
 PAGE = Chunk("company/a.md#000", "company/a.md", "general", "holiday")
@@ -33,13 +35,12 @@ MISSING_KEY = "GROQ_API_KEY is not set. Export it in the environment before aski
 PATIENCE = 30
 
 
-def model_reply(prompt):
+def answer_to(prompt):
     """Answer with the number in the question, so a mixed-up reply shows."""
     number = re.search(r"holiday (\w+)", prompt)
-    return json.dumps({
-        "answer": f"Answer {number[1] if number else 'without a number'}.",
-        "citations": [PAGE.chunk_id],
-    })
+    return model_reply(
+        PAGE.chunk_id, answer=f"Answer {number[1] if number else 'without a number'}."
+    )
 
 
 class Model:
@@ -55,7 +56,7 @@ class Model:
     def generate(self, prompt):
         assert not self.closed, "a closed client was used"
         self.calls += 1
-        return Completion(model_reply(prompt), 4, 2)
+        return Completion(answer_to(prompt), 4, 2)
 
     def close(self):
         self.closed += 1
@@ -84,7 +85,7 @@ def environment(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def provider(monkeypatch):
+def provider():
     """A server on this machine that answers, refuses or stalls, as the question asks."""
     class Server(ThreadingHTTPServer):
         daemon_threads = True
@@ -120,7 +121,7 @@ def provider(monkeypatch):
                 self.send(200, {
                     "id": "1", "object": "chat.completion", "created": 1, "model": "m",
                     "choices": [{"index": 0, "finish_reason": "stop", "message": {
-                        "role": "assistant", "content": model_reply(prompt)}}],
+                        "role": "assistant", "content": answer_to(prompt)}}],
                     "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
                 })
 
@@ -140,7 +141,10 @@ def provider(monkeypatch):
         running.release = threading.Event()
         running.opened = running.ended = 0
         threading.Thread(target=running.serve_forever, args=(0.05,), daemon=True).start()
-        monkeypatch.setenv("GROQ_BASE_URL", f"http://127.0.0.1:{running.server_address[1]}")
+        # Makes a client that talks to this server.
+        running.client = partial(
+            GroqClient, base_url=f"http://127.0.0.1:{running.server_address[1]}"
+        )
         yield running
         running.release.set()
         running.shutdown()
@@ -236,7 +240,7 @@ def test_first_questions_at_once_make_one_client_even_without_startup():
 
 
 def test_questions_one_after_another_use_one_connection(provider):
-    with TestClient(service(GroqClient)) as client:
+    with TestClient(service(provider.client)) as client:
         replies = [ask(client, word).json()["answer"] for word in ("one", "two", "three")]
 
     assert replies == ["Answer one.", "Answer two.", "Answer three."]
@@ -247,7 +251,7 @@ def test_questions_one_after_another_use_one_connection(provider):
 
 
 def test_a_failed_call_does_not_harm_the_next(provider):
-    factory = Factory(GroqClient)
+    factory = Factory(provider.client)
 
     with TestClient(service(factory)) as client:
         codes = [ask(client, word).status_code for word in ("refuse", "one", "refuse", "two")]
@@ -257,7 +261,7 @@ def test_a_failed_call_does_not_harm_the_next(provider):
 
 
 def test_an_abandoned_call_does_not_harm_the_next(provider, monkeypatch):
-    factory = Factory(GroqClient)
+    factory = Factory(provider.client)
 
     with TestClient(service(factory)) as client:
         monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
@@ -274,7 +278,7 @@ def test_an_abandoned_call_does_not_harm_the_next(provider, monkeypatch):
 
 
 def test_the_version_check_happens_at_startup_and_not_during_a_question(provider, slow_checks):
-    with TestClient(service(GroqClient)) as client:
+    with TestClient(service(provider.client)) as client:
         slow_checks["phase"] = "question"
         assert ask(client).status_code == 200
 
@@ -284,7 +288,7 @@ def test_the_version_check_happens_at_startup_and_not_during_a_question(provider
 
 def test_preparing_a_client_asks_the_provider_nothing(provider, slow_checks):
     # A provider that is down must not stop the service from starting.
-    GroqClient().prepare()
+    provider.client().prepare()
 
     assert slow_checks["startup"] >= 1
     assert provider.opened == 0
@@ -315,7 +319,7 @@ def test_a_service_that_starts_again_makes_a_new_client():
 
 
 def test_shutdown_closes_the_connections(provider):
-    factory = Factory(GroqClient)  # Keeps the client, so only closing it ends the connection.
+    factory = Factory(provider.client)  # Keeps the client, so only closing it ends the connection.
 
     with TestClient(service(factory)) as client:
         assert ask(client).status_code == 200
@@ -326,7 +330,7 @@ def test_shutdown_closes_the_connections(provider):
 
 
 def test_a_closed_client_refuses_instead_of_opening_a_connection(provider):
-    client = GroqClient()
+    client = provider.client()
     client.generate("holiday one")
     client.close()
     client.close()  # Closing twice does no harm.
@@ -349,7 +353,7 @@ def test_a_connection_that_does_not_close_cannot_hold_up_shutdown(provider):
         sdk.close = close
         return sdk
 
-    client = GroqClient(client_factory=stuck_sdk)
+    client = provider.client(client_factory=stuck_sdk)
     client.generate("holiday one")
     try:
         assert hasattr(client, "close")
@@ -388,7 +392,7 @@ def test_a_missing_key_stops_startup_with_the_same_message(monkeypatch):
 
 def test_a_missing_key_is_not_remembered(provider, monkeypatch):
     # Without the startup step, as today: each question fails until the key is there.
-    client = TestClient(service(GroqClient))
+    client = TestClient(service(provider.client))
     monkeypatch.delenv("GROQ_API_KEY")
     without = ask(client)
     monkeypatch.setenv("GROQ_API_KEY", KEY)
@@ -414,7 +418,7 @@ def test_a_failure_while_preparing_stops_startup_without_showing_the_key(kind):
 
 def test_the_key_never_reaches_a_reply_a_log_or_the_screen(provider, tmp_path, caplog, capfd):
     caplog.set_level("DEBUG")
-    with TestClient(service(GroqClient)) as client:
+    with TestClient(service(provider.client)) as client:
         replies = [ask(client, word).text for word in ("refuse", "one")]
 
     log = (tmp_path / "queries.jsonl").read_text(encoding="utf-8")
@@ -426,7 +430,7 @@ def test_a_client_with_nothing_to_prepare_or_close_still_works():
     # LLMClient promises only generate(), so another provider need not have the rest.
     class Plain:
         def generate(self, prompt):
-            return Completion(model_reply(prompt), 4, 2)
+            return Completion(answer_to(prompt), 4, 2)
 
     with TestClient(service(Plain)) as client:
         assert ask(client).json()["answer"] == "Answer one."

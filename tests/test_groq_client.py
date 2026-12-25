@@ -8,7 +8,9 @@ from src.generation.groq_client import (
     GroqClient,
     LATENCY_BUDGET,
 )
+from src.generation.provider import UnfinishedReply
 from src.ingestion.chunking import Chunk
+from tests.replies import model_reply
 
 KEY = "gsk-test-key-not-real"
 
@@ -28,7 +30,7 @@ class FakeCompletions:
 
         def choice(content):
             message = type("Message", (), {"content": content})()
-            return type("Choice", (), {"message": message})()
+            return type("Choice", (), {"message": message, "finish_reason": "stop"})()
 
         # Two choices on purpose: with only one, reading the wrong index would look
         # identical. The answer must come from the first.
@@ -119,7 +121,7 @@ def test_the_key_never_appears_in_the_error_or_the_repr(monkeypatch):
 
 def test_the_prompt_is_sent_unchanged_as_one_user_message(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", KEY)
-    factory = fake_factory('{"answer": "yes", "citations": []}')
+    factory = fake_factory(model_reply())
     client = GroqClient(model="a-named-model", client_factory=factory)
 
     # Long, because a real prompt carries several documents: a client that trimmed it
@@ -143,13 +145,14 @@ def test_sampling_is_switched_off_so_runs_are_reproducible(monkeypatch):
     assert client._sdk.chat.completions.calls[0]["temperature"] == 0
 
 
-def test_an_empty_reply_becomes_an_empty_string(monkeypatch):
-    # The SDK types content as optional. Carrying None through would break the citation
-    # check's own contract, which reads a string and refuses what it cannot parse.
+def test_an_empty_reply_is_a_failure_and_not_an_empty_answer(monkeypatch):
+    # The SDK types content as optional. Passing it on would end as "not found", which
+    # says that the documents hold no answer. Nobody has looked at them.
     monkeypatch.setenv("GROQ_API_KEY", KEY)
     client = GroqClient(model="m", client_factory=fake_factory(None))
 
-    assert client.generate("prompt").text == ""
+    with pytest.raises(UnfinishedReply):
+        client.generate("prompt")
 
 
 def test_it_works_as_the_llm_client_that_answer_question_expects(monkeypatch):
@@ -162,9 +165,7 @@ def test_it_works_as_the_llm_client_that_answer_question_expects(monkeypatch):
         text="Request leave in the HR system.",
         title="Leave",
     )
-    reply = (
-        '{"answer": "Use the HR system.", "citations": ["people-group/leave.md#000"]}'
-    )
+    reply = model_reply("people-group/leave.md#000")
     client = GroqClient(model="m", client_factory=fake_factory(reply))
 
     answer = answer_question("How do I request leave?", [chunk], client)
@@ -178,7 +179,7 @@ def test_the_default_model_is_the_one_sent_when_none_is_given(monkeypatch):
     # work in tests and fail in production with a NotFoundError from the provider.
     monkeypatch.setenv("GROQ_API_KEY", KEY)
     client = GroqClient(
-        client_factory=fake_factory('{"answer": "yes", "citations": []}')
+        client_factory=fake_factory(model_reply())
     )
 
     client.generate("question")
@@ -237,18 +238,18 @@ def test_an_empty_reply_still_reports_what_it_cost():
     factory = fake_factory(None, usage(prompt_tokens=1200, completion_tokens=0))
     client = GroqClient(api_key=KEY, client_factory=factory)
 
-    result = client.generate("prompt")
+    with pytest.raises(UnfinishedReply) as failure:
+        client.generate("prompt")
 
-    assert result.text == ""
-    assert result.prompt_tokens == 1200
+    assert failure.value.prompt_tokens == 1200
     # A reported zero is a real measurement and is kept as one.
-    assert result.completion_tokens == 0
+    assert failure.value.completion_tokens == 0
 
 
 def test_the_client_caps_its_own_retries():
     # groq.Groq defaults max_retries to 2, which is 3 attempts. Left unset, a stalled
-    # request costs three full timeouts, so the budget below cannot be honoured no
-    # matter what timeout is chosen. The cap has to be passed explicitly.
+    # request is sent up to three times and paid for each time. The cap has to be passed
+    # explicitly.
     factory = fake_factory()
 
     GroqClient(model="m", api_key=KEY, client_factory=factory)
@@ -257,19 +258,17 @@ def test_the_client_caps_its_own_retries():
     assert factory.made[0]["max_retries"] == DEFAULT_MAX_RETRIES
 
 
-def test_the_default_timeout_product_fits_the_budget_before_sdk_retry_delays():
-    # This checks only per-attempt timeouts; SDK backoff and Retry-After are additional.
-    # The benchmark measures their effect instead of treating this product as a deadline.
-    attempts = DEFAULT_MAX_RETRIES + 1
-
-    assert DEFAULT_TIMEOUT * attempts <= LATENCY_BUDGET
+def test_one_attempt_may_use_the_whole_budget():
+    # The provider sends nothing until the answer is complete, so a shorter timeout would
+    # cut off answers that still fit. The budget ends the call, however many attempts.
+    assert DEFAULT_TIMEOUT == LATENCY_BUDGET
 
 
-def test_a_client_reports_its_timeout_product():
-    # Read off the instance so overrides are reflected; this excludes retry sleep.
+def test_a_client_never_reports_more_than_the_budget():
+    # Two attempts of the full length would be twice the budget, which ends the call first.
     client = GroqClient(model="m", api_key=KEY, client_factory=fake_factory())
 
-    assert client.worst_case_seconds == DEFAULT_TIMEOUT * (DEFAULT_MAX_RETRIES + 1)
+    assert client.worst_case_seconds == LATENCY_BUDGET
 
 
 def test_an_override_changes_its_timeout_product():
@@ -279,12 +278,12 @@ def test_an_override_changes_its_timeout_product():
     factory = fake_factory()
 
     client = GroqClient(
-        model="m", api_key=KEY, timeout=2.0, max_retries=3, client_factory=factory
+        model="m", api_key=KEY, timeout=2.0, max_retries=2, client_factory=factory
     )
 
     assert factory.made[0]["timeout"] == 2.0
-    assert factory.made[0]["max_retries"] == 3
-    assert client.worst_case_seconds == 8.0
+    assert factory.made[0]["max_retries"] == 2
+    assert client.worst_case_seconds == 6.0
 
 
 def test_a_single_attempt_is_allowed():

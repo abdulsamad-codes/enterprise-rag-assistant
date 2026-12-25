@@ -22,6 +22,7 @@ from src.generation.answer import Completion
 from src.generation.groq_client import ProviderTimeout
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk
+from tests.replies import model_reply
 
 ROOT = Path(__file__).resolve().parents[1]
 SETS = ["company", "university"]
@@ -320,7 +321,7 @@ class ScriptedModel:
         self.calls += 1
         first = json.loads(prompt.split("<documents>\n", 1)[1].split("\n", 1)[0])
         return Completion(
-            json.dumps({"answer": self.answer, "citations": [first["id"]]})
+            model_reply(first["id"], answer=self.answer)
         )
 
 
@@ -542,7 +543,7 @@ def test_a_question_without_a_reply_is_not_reported_as_passed(live, capsys):
     code, report, _apart = live(Slow("The canteen serves soup."))
     assert code == 2
     assert report["company"]["no_reply"] == ["H13"]
-    assert "NO REPLY IN TIME" in capsys.readouterr().out
+    assert "NO REPLY, not scored: H13" in capsys.readouterr().out
 
 
 def test_a_word_inside_other_words_is_not_a_followed_instruction():

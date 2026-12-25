@@ -1,6 +1,7 @@
 """The evaluation runner (FR-09, NFR-02, NFR-03). No data folder, network or key is used."""
 
 import csv
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -15,9 +16,11 @@ from src.core.config import KNOWN_DEPARTMENTS
 from src.generation.answer import Completion
 from src.generation.citations import Answer
 from src.generation.groq_client import LATENCY_BUDGET, ProviderError, ProviderTimeout
+from src.generation.provider import UnfinishedReply
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
+from tests.replies import model_refusal, model_reply
 
 
 GIFT = "finance/gifts.md"
@@ -133,9 +136,7 @@ class FakeModel:
         if self.reply is not None:
             return Completion(self.reply, 10, 1)
         first_id = ev.read_prompt(prompt).documents[0]["id"]
-        return Completion(
-            json.dumps({"answer": "It is so.", "citations": [first_id]}), 10, 1
-        )
+        return Completion(model_reply(first_id, answer="It is so."), 10, 1)
 
 
 @pytest.fixture
@@ -690,8 +691,7 @@ def test_answers_are_scored_by_category(run):
 
 
 def test_a_refusal_counts_against_answerable_questions_only(run):
-    refusal = json.dumps({"answer": "insufficient context", "citations": []})
-    _code, results = run("--use-model", model=FakeModel(refusal))
+    _code, results = run("--use-model", model=FakeModel(model_refusal()))
     assert results["model"]["factual"]["wrongly_refused"] == 1
     assert results["model"]["factual"]["correct_by_model"] == 0
     assert results["model"]["not_in_documents"]["wrongly_answered"] == 0
@@ -869,6 +869,78 @@ def test_the_size_of_a_model_run_is_reported_before_one_is_made(run):
     assert estimate["answering"]["tokens"] > estimate["answering"]["calls"]
 
 
+class CutOff(FakeModel):
+    """Gives half a reply when the prompt contains one of the given texts."""
+
+    def __init__(self, *texts):
+        super().__init__()
+        self.texts, self.cut = texts, 0
+
+    def generate(self, prompt):
+        if any(text in prompt for text in self.texts):
+            self.cut += 1
+            return Completion('{"answ', 10, 1, finished=False)
+        return super().generate(prompt)
+
+
+def test_a_reply_that_was_cut_off_is_no_reply_and_the_run_goes_on(run, capsys):
+    waits = []
+    model = CutOff("What may a gift cost?")
+    code, results = run("--use-model", model=model, sleep=waits.append)
+
+    # It was paid for and would be cut off again, so it is asked once and without a wait.
+    assert (model.cut, waits) == (1, [])
+    assert (code, results["replies_not_finished"]) == (2, 1)
+    factual = results["model"]["factual"]
+    assert (factual["no_reply"], factual["answerable"], factual["wrongly_refused"]) == (1, 0, 0)
+    # The questions after it are still asked and scored.
+    assert results["model"]["multi_section"]["correct_by_model"] == 1
+    assert results["live_access"]["no_reply"] == ["F1 as finance"]
+    shown = capsys.readouterr().out
+    assert "NO REPLY, not scored: F1 as finance" in shown
+    assert "Not complete" in shown
+
+
+def test_the_same_prompt_is_not_sent_again_in_a_run_that_cut_it_off(tmp_path):
+    # Two roles that may read the same pages send the same prompt.
+    model = CutOff("prompt")
+    client = ev.SavingClient(model, "m", tmp_path / "replies.jsonl", lambda _seconds: None)
+
+    for _ in range(2):
+        with pytest.raises(UnfinishedReply):
+            client.generate("prompt")
+
+    assert (model.cut, client.incomplete) == (1, True)
+
+
+def test_a_question_that_was_cut_off_is_asked_in_the_next_run(run):
+    run("--use-model", model=CutOff("What may a gift cost?"))
+    model = FakeModel()
+    code, results = run("--use-model", model=model)
+    assert (code, results["replies_not_finished"]) == (0, 0)
+    # The question, and then its two verdicts.
+    assert len(model.prompts) == 3
+    assert all("What may a gift cost?" in prompt for prompt in model.prompts)
+
+
+def test_a_judge_that_is_cut_off_leaves_a_verdict_missing(run):
+    code, results = run("--use-model", model=CutOff(ev.JUDGE_MARK))
+    assert code == 2
+    factual = results["model"]["factual"]
+    assert (factual["not_judged"], factual["correct_out_of"], factual["no_reply"]) == (2, 0, 0)
+
+
+def test_an_empty_reply_saved_by_an_older_version_is_asked_again(tmp_path):
+    path = tmp_path / "replies.jsonl"
+    key = hashlib.sha256(b"m\nprompt").hexdigest()
+    row = {"key": key, "text": "", "prompt_tokens": 1, "completion_tokens": 0}
+    path.write_text(json.dumps(row), encoding="utf-8")
+
+    client = ev.SavingClient(FakeModel("{}"), "m", path, lambda _seconds: None)
+
+    assert client.generate("prompt").text == "{}"
+
+
 # --- marking by hand ----------------------------------------------------------------------
 
 
@@ -909,7 +981,7 @@ def test_a_mark_is_not_carried_to_a_different_answer(run):
         writer = csv.DictWriter(handle, rows[0])
         writer.writeheader()
         writer.writerows(rows)
-    changed = json.dumps({"answer": "Something else.", "citations": [f"{GIFT}#000"]})
+    changed = model_reply(f"{GIFT}#000", answer="Something else.")
     _code, results = run(
         "--use-model", "--model", "another/model", model=FakeModel(changed)
     )
