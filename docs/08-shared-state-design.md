@@ -1,6 +1,6 @@
 # Shared State Design
 
-**Status:** proposed, nothing is built. | **Covers:** running more than one server process | Line numbers are from `main` at `39449ba`.
+**Status:** step 1 is built, the rest is proposed. | **Covers:** running more than one server process | Line numbers are from `main` at `39449ba`.
 
 **Recommendation:** put small interfaces around today's in-memory state now, and add a PostgreSQL version when a customer needs a second process. Each process keeps its own audit log file.
 
@@ -27,11 +27,11 @@ The search index, the identity provider's keys and the limits on password checks
 Today's code becomes the first version of each, so a single server behaves exactly as now.
 
 ```python
-class TokenStore(Protocol):      # Entry: user, role, expiry
+class TokenStore(Protocol):      # also count() -> int; Entry: user, role, expiry
     def add(self, token_id: str, entry: Entry) -> None: ...
     def find(self, token_id: str) -> Entry | None: ...
     def remove(self, token_id: str) -> bool: ...          # True for one caller only
-class TicketStore(Protocol):
+class TicketStore(Protocol):     # also count() -> int
     def add(self, ticket: str, entry: Entry) -> None: ...
     def take(self, ticket: str) -> Entry | None: ...      # finds and removes in one step
 class SignInAttempts(Protocol):
@@ -87,6 +87,8 @@ One set of contract tests runs against both versions of each interface.
 | 4 | PostgreSQL for tokens, tickets and failed sign-ins | With a real PostgreSQL: sign in on A, ask on B, log out on B, refused on A. Changed settings refuse old tokens. No readable name or ticket is stored. |
 | 5 | PostgreSQL for usage | Two processes together never pass a limit. A killed process's place is freed. |
 | 6 | The setting that switches it on, startup and health checks | Every row of section 5. No error shows the address or password. The load test with 500 people. |
+
+**In step 4,** one clock must decide expiry: today the server sets the end time, and its clock can differ from the database's. Tokens also survive a restart there, so that version must itself refuse every token issued before a password or role change. Its keyed hash therefore covers the password hash too.
 
 Steps 1 to 3 add no software. Step 3 is useful now, because it stops a second process started by mistake from breaking the log. Steps 4 to 6 wait for a customer who meets section 1.
 
