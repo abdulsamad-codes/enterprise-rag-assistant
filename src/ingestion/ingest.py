@@ -1,3 +1,4 @@
+import codecs
 import csv
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,7 +7,7 @@ from src.core.chunk_store import ChunkStore, DocumentChange, PageVectors
 from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import CHUNKING_VERSION, Chunk, chunk_document, chunk_pdf
 from src.ingestion.departments import department_for
-from src.ingestion.manifest import MANIFEST_COLUMNS, is_link, page_sha256
+from src.ingestion.manifest import MANIFEST_COLUMNS, is_link, is_regular_file, page_sha256
 from src.ingestion.pdf_reader import PDF_VERSION, PdfError, is_pdf, read_pdf
 from src.retrieval.embeddings import EmbeddingModel, text_of
 
@@ -33,13 +34,17 @@ def _page_path(data_root: Path, department: str, source_path: str) -> Path:
                 f"Page {source_path!r} is reached through a link inside the data folder; "
                 "replace the link with a real copy"
             )
+    # A missing page raises FileNotFoundError here.
+    if not is_regular_file(path):
+        raise ValueError(f"Page {source_path!r} is not a regular file, so it was not opened")
     return path
 
 
 def _chunks(source_path: str, department: str, page_bytes: bytes) -> list[Chunk]:
     if not is_pdf(source_path):
-        # Match Path.read_text's UTF-8 and universal-newline decoding behavior.
-        text = page_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        # Match Path.read_text's UTF-8 and universal-newline decoding behavior. "-sig" leaves out
+        # the invisible mark that some editors put first, which would hide the title.
+        text = page_bytes.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
         return chunk_document(source_path, department, text)
     try:
         pages = read_pdf(page_bytes)
@@ -166,6 +171,10 @@ def ingest(
         if is_pdf(source_path):
             # A PDF also depends on how its text is read. Markdown pages keep their fingerprint.
             fingerprint = f"pdf{PDF_VERSION}:{fingerprint}"
+        elif page_bytes.startswith(codecs.BOM_UTF8):
+            # Earlier versions kept the mark in the text. Only these pages must be read again,
+            # so they get their own fingerprint instead of a new CHUNKING_VERSION for all.
+            fingerprint = f"mark:{fingerprint}"
         if store.get_document_state(source_path) == (fingerprint, department):
             # Reuse chunks when the rules, content and access department are unchanged.
             report.unchanged += 1
