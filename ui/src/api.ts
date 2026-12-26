@@ -1,3 +1,5 @@
+import { texts } from "./texts";
+
 export type Person = { user: string; role: string; company: boolean; expires: string };
 export type Ways = { password: boolean; company: boolean };
 
@@ -11,4 +13,18 @@ export async function send(method: "GET" | "POST", path: string, body?: object):
   } catch {
     return null;
   }
+}
+
+export type Source = { id: string; title: string | null; section: string | null; page: number | null; text: string };
+export type Answer = { answer: string; sources: Source[]; found: boolean };
+export type Result = { kind: "answer"; answer: Answer } | { kind: "ended" } | { kind: "failed"; message: string };
+
+export async function ask(question: string): Promise<Result> {
+  const reply = await send("POST", "/ask", { question });
+  if (!reply) return { kind: "failed", message: texts.askNoConnection };
+  if (reply.status === 401) return { kind: "ended" };
+  if (reply.status === 429) return { kind: "failed", message: texts.tooManyQuestions(reply.headers.get("Retry-After")) };
+  // A reply that breaks off is a failure too, and never "not found".
+  const answer: Answer | null = reply.ok ? await reply.json().catch(() => null) : null;
+  return answer ? { kind: "answer", answer } : { kind: "failed", message: texts.askUnavailable };
 }

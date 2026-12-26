@@ -47,6 +47,8 @@ export function App() {
   // The first screen must not take the focus; every later one must.
   const [changed, setChanged] = useState(false);
   const started = useRef(false);
+  // The question that was not sent when the session ended. It waits only for the same person.
+  const unsent = useRef({ user: "", question: "" });
 
   const start = useCallback(async () => setScreen(await firstScreen()), []);
   useEffect(() => {
@@ -56,7 +58,8 @@ export function App() {
     void start();
   }, [start]);
 
-  const onEnded = useCallback(async (message: string | null) => {
+  const onEnded = useCallback(async (user: string, message: string | null, question = "") => {
+    unsent.current = { user, question };
     setChanged(true);
     setScreen({ name: "loading" });
     setScreen(await signInScreen(message));
@@ -72,7 +75,13 @@ export function App() {
       </main>
     );
   }
-  if (screen.name === "home") return <Home person={screen.person} focus={changed} onEnded={onEnded} />;
+  if (screen.name === "home") {
+    const { user } = screen.person;
+    return (
+      <Home person={screen.person} draft={unsent.current.user === user ? unsent.current.question : ""}
+        focus={changed} onEnded={onEnded} />
+    );
+  }
   return (
     <SignIn ways={screen.ways} message={screen.message} focus={changed} onSignedIn={(person) => {
       setChanged(true);

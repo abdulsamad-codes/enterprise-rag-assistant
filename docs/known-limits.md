@@ -145,7 +145,10 @@ After an `ingest`, the service updates its search index with only the changed ch
 
 ## Chat page
 
-- Only signing in and out is built. Asking questions, Urdu texts and the check of the whole page in a real browser on GitHub are still to come.
+- The page's own texts are in English only. Questions, answers and passages in Urdu are shown from right to left, but in the computer's own typeface.
+- A passage shows the raw text of the document: a heading starts with `##`, and a table is written with `|` signs.
+- Questions and answers are kept only in the page. A reload removes them.
+- The page is not checked in a real browser on GitHub yet.
 - It has been tried in Chrome only, not in Edge, Firefox or Safari.
 - Without `https`, signing in on the page works only at `http://localhost`, on the computer that runs the service.
 - The service sends the page's files uncompressed. A proxy in front can compress them.

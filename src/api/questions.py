@@ -44,6 +44,8 @@ class Source(BaseModel):
     section: str | None
     # Where the text is in a PDF, counted from 1. Empty for Markdown, which has no pages.
     page: int | None
+    # The passage itself, so a person can check the answer against it.
+    text: str
 
 
 class AskResponse(BaseModel):
@@ -128,7 +130,13 @@ def question_router(
             answer=result.text,
             citations=list(result.citations),
             sources=[
-                Source(id=chunk.chunk_id, title=chunk.title, section=chunk.section, page=chunk.page)
+                Source(
+                    id=chunk.chunk_id,
+                    title=chunk.title,
+                    section=chunk.section,
+                    page=chunk.page,
+                    text=chunk.text,
+                )
                 for chunk in reply.sources
             ],
             found=result.found,

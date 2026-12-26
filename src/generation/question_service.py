@@ -8,7 +8,7 @@ from typing import Protocol
 from src.core.config import allowed_departments
 from src.generation.answer import LLMClient, answer_question
 from src.generation.citations import NOT_FOUND, Answer
-from src.generation.safe_text import safe_name
+from src.generation.safe_text import safe_answer, safe_name
 from src.ingestion.chunking import Chunk
 from src.retrieval.settings import TOP_K
 
@@ -44,8 +44,13 @@ class Reply:
 
 
 def as_source(chunk: Chunk) -> Chunk:
-    """The chunk as a reader may see it named. A page's author writes the title and headings."""
-    return replace(chunk, title=safe_name(chunk.title), section=safe_name(chunk.section))
+    """The chunk as a reader may see it. A page's author writes the title, headings and text."""
+    return replace(
+        chunk,
+        title=safe_name(chunk.title),
+        section=safe_name(chunk.section),
+        text=safe_answer(chunk.text),
+    )
 
 
 class QuestionService:

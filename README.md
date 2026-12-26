@@ -4,13 +4,13 @@ A production-style assistant that answers employee questions from company docume
 
 ## Status
 
-Phase 3 is in progress. The command line supports ingestion, keyword search and generated answers. The service has sign-in, questions with sources, usage limits and an audit log. The chat page can be opened and people can sign in; asking questions on it is the next part.
+Phase 3 is in progress. The command line supports ingestion, keyword search and generated answers. The service has sign-in, questions with sources, usage limits and an audit log. On the chat page, people sign in, ask questions and read the sources.
 
 ## Stack
 
 - **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
 - **Optional, off by default:** search by meaning with a local model ([design](docs/09-embeddings-design.md))
-- **In progress:** the chat page in React
+- **In progress:** the chat page in Urdu
 - **Planned:** Docker
 
 ## Setup and tests
@@ -87,7 +87,7 @@ The question and the passages found for it are sent to the model provider: Groq,
 
 ## Open the chat page
 
-So far the page shows signing in and out. Building it needs [Node.js](https://nodejs.org) 24.15 or newer; running it does not. Build it once, and again after each update:
+Building the page needs [Node.js](https://nodejs.org) 24.15 or newer; running it does not. Build it once, and again after each update:
 
 ```powershell
 cd ui
