@@ -69,11 +69,13 @@ The index is **derived** from the chunk store, never edited separately. Updates 
 1. Compare each file's checksum and the version of the chunking rules (`CHUNKING_VERSION` in `src/ingestion/chunking.py`) with the chunk store. Only new or changed files are parsed and chunked again. After an update that changes the version, `ingest` must run once: it chunks every page again.
 2. First take away access: delete the pages that left the manifest or moved to another department. This stays, even if the run then fails.
 3. Read, check and chunk every changed page, then replace all of them in one transaction. If a page fails, nothing is replaced and the previous texts stay in service (FR-24).
-4. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds.
+4. After each ingestion run, the service compares the chunk store with its copy in memory and reads only the changed chunks again. The result is a new keyword index (BM25) that answers exactly like one built from all the chunks.
 
 With embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` has a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
 
-Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API rebuilds the keyword index in the background and swaps it in whole. If it cannot confirm for 50 seconds that its copy is current, `/ask` returns 503, because an old copy may hold a page that has since been withdrawn.
+Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API makes a new keyword index in the background and swaps it in whole, so no question sees half of a change. If it cannot confirm for 50 seconds that its copy is current, a question waits up to 8 seconds for the new copy. After that `/ask` returns 503, because an old copy may hold a page that has since been withdrawn. The loading goes on without that question.
+
+The whole index is built again when more than 10% of the chunks changed, when embeddings are on, and when an update fails. After each update the service checks that the index holds exactly the stored chunks with their departments. If not, it counts as failed.
 
 The service starts only when it is ready. Before it accepts traffic it checks the sign-in settings and the model key, and builds the index once. If a setting is wrong, or the database is missing, damaged or empty, it stops and names the setting, never its value.
 
