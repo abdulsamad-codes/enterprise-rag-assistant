@@ -36,3 +36,7 @@ jobs:
       - run: python -m pip install --require-hashes -r requirements.txt
       # With the page built, this also proves that the service accepts and delivers it.
       - run: python -m pytest -q -rs tests/test_page_delivery.py
+      # A person's whole way in the Chrome that GitHub's machine already has. Never skipped here.
+      - run: python -m pytest -q -rs tests/test_page_in_browser.py
+        env:
+          BROWSER_TESTS: "1"

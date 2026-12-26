@@ -88,8 +88,8 @@ Text from a page or a question can no longer break out of its place in the promp
 - The citation check proves that a cited chunk was given to the model, not that the chunk supports the answer.
 - There is no minimum search score. A weak match is still sent to the model, which then has to say that the documents do not answer the question.
 - The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
-- The prompt asks for an answer in the language of the question. Whether the model obeys can only be seen with a real model, and that has not been tried, for English, Urdu or Roman Urdu. The reply "not found" is always in English; a chat page can translate it by the field `found`.
-- The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
+- The prompt asks for an answer in the language of the question. Whether the model obeys can only be seen with a real model. That has been tried with 12 English questions, and not with Urdu or Roman Urdu. The reply "not found" is always in English; a chat page can translate it by the field `found`.
+- The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but only one small run with a real model was made: 6 of 8 answers were judged correct, and 4 of 4 questions without an answer were refused. That is too few to prove anything.
 - Search in Urdu is measured with only 33 questions and 14 invented pages (`eval/run_urdu.py`). A question that uses another word than its page may not find that page first: "اسکالرشپ" for "وظیفہ" (scholarship) finds it third. An Urdu question does not find an English page by keyword search. What search by meaning changes for these questions is measured under "Search by meaning, measured".
 - A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
 - A reply may have at most 3,000 tokens. A model that thinks before it answers uses up part of them, so a long answer can be cut off, and the user then gets an error. The number comes from the speed the provider publishes, not from a measurement. It must be checked with the real model.
@@ -174,8 +174,8 @@ After an `ingest`, the service updates its search index with only the changed ch
 - The page's own texts are in English only. Questions, answers and passages in Urdu are shown from right to left, but in the computer's own typeface.
 - A passage shows the raw text of the document: a heading starts with `##`, and a table is written with `|` signs.
 - Questions and answers are kept only in the page. A reload removes them.
-- The page is not checked in a real browser on GitHub yet.
-- It has been tried in Chrome only, not in Edge, Firefox or Safari.
+- It is tested in Chrome only, in two window sizes. Edge, Firefox, Safari and real phones have not been tried.
+- **Too little free memory can stop sign-in.** On a laptop with 8 GB and other programs open, a right password once got the reply that the service was unavailable, while two browsers were being tested at once. With one browser it did not happen again. The likely cause is that checking a password needs memory for a moment. Close other programs before a demonstration.
 - Without `https`, signing in on the page works only at `http://localhost`, on the computer that runs the service.
 - The service sends the page's files uncompressed. A proxy in front can compress them.
 
