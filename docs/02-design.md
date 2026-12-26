@@ -260,6 +260,7 @@ With embeddings on, each chunk also gets a `vector`, and each document a `vector
 | `GET /auth/oidc/start` | Begin company sign-in (6.3)                            | None           |
 | `GET /auth/oidc/callback` | The provider sends the browser back here (6.3)      | Signed cookie  |
 | `POST /auth/ticket` | Exchange a one-time ticket for a token or the page's cookie (6.3, 6.4) | Ticket         |
+| `POST /admin/end-access` | End all sign-ins of one person (6.6)                | Administrator's key |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, sources, found flag | Token required |
 | `GET /health/live` | Whether the process is running. Reads nothing, so use it to decide on a restart | None |
 | `GET /health/ready` | Whether questions can be answered: the index, the database and the audit log are all usable. Use it to decide whether to send traffic | None |
@@ -357,7 +358,7 @@ UI      -> POST /auth/ticket        puts our own 30-minute token into a cookie (
 - **A failed sign-in returns to the UI** with `?error=sign_in_failed` or `?error=sign_in_unavailable`.
 - **A mistake in any sign-in setting lets nobody in,** instead of quietly leaving only the other way to sign in.
 - **Settings:** `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_GROUP_ROLES` (a JSON list such as `[{"group": "...", "role": "hr"}]`) and `OIDC_UI_URL`. Optional: `OIDC_GROUPS_CLAIM` and `OIDC_USER_CLAIM`.
-- **Access removed at the provider ends within 30 minutes**, when our token expires. No refresh token is requested.
+- **Access removed at the provider ends within 30 minutes**, when our token expires, or at once if an administrator ends it (6.6). No refresh token is requested.
 
 ### 6.4 Signing in on the chat page
 
@@ -377,6 +378,24 @@ The chat page sends the header `X-Thalven-Page: 1`. The service then puts the to
 - **Strict rules for the browser** on every file: scripts, styles, typefaces and requests only from and to this service, nothing written into the page, and no other website may show the page in a frame.
 - **Updates arrive.** The browser always asks for the first page again. It keeps files in `assets`, whose names change with their content.
 - **The API comes first.** The page can never take over one of its addresses.
+
+### 6.6 Ending a person's access
+
+Example: Ali is fired at 10:00. Sara, an administrator, does this:
+
+1. She closes his account at the company's provider. Otherwise he could simply sign in again.
+2. She sends `POST /admin/end-access` with `{"user": "oidc:ali-7"}` and her key in the `Authorization: Bearer` header. The name is the one in the audit log: a company user starts with `oidc:`, a local account does not.
+3. She gets `{"user": "oidc:ali-7", "tokens": 2, "tickets": 1}`: what still worked until then.
+
+- **Everything he has ends at once:** tokens, the cookie of the chat page, which holds a token, and tickets that nobody used yet. A sign-in that began before 10:00 and finishes later gives nothing.
+- **A company user can sign in again** if the provider still allows it, and gets the role that the provider's groups give now.
+- **A local account stays closed until the next start,** because accounts are read only then. Remove it from `API_USERS_JSON` too, or it works again after the restart.
+- **Each administrator has their own key,** so the log says who it was. `API_ADMIN_KEYS_JSON` holds only the hashes. Without it the address gives the same 404 as any wrong address.
+- **A key counts only in the header, never in a cookie,** so another website cannot use an administrator's browser. A key is no sign-in, and a sign-in is no key.
+- **There is no limit on attempts.** A key is 32 random bytes, so it cannot be guessed, and a limit would let anyone keep the administrators out.
+- **The log** gets an `access_ended` event with the administrator, the person and both numbers. Access ends first: if the log then fails, the administrator gets 503, but the person is out.
+- **A missing or wrong key gives 401** and is logged as a failed `sign_in` with the method `admin` and the reason `invalid_admin_key`. A flood of them writes only a few lines, like other failures without a known user.
+- **Block `/admin` at the proxy** for everyone outside the administrators' network. A stolen key is then of no use from elsewhere.
 
 ## 7. Evaluation and Logging Design
 

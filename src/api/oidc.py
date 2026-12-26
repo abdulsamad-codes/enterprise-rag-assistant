@@ -200,6 +200,10 @@ class OidcClient:
         user = self._user(claims)
         return user, self._role(claims, user)
 
+    def started_at(self, cookie: str | None) -> datetime:
+        """When the sign-in of this cookie began. The time is signed, so nobody can change it."""
+        return datetime.fromtimestamp(self._read_cookie(cookie)["exp"], timezone.utc) - SIGN_IN_TIME
+
     def _read_cookie(self, cookie: str | None) -> dict:
         try:
             started = jwt.decode(

@@ -15,6 +15,7 @@ try:
 except ValueError as error:
     sys.exit(f"error: {error}")
 
+from src.api.admin import new_key
 from src.api.passwords import hash_password, problem_with
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
@@ -396,6 +397,13 @@ def _hash_password(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _admin_key(_args: argparse.Namespace) -> int:
+    key, stored = new_key()
+    print(f"key, for the administrator only: {key}")
+    print(f"for API_ADMIN_KEYS_JSON:         {stored}")
+    return 0
+
+
 def main(argv: list[str] | None = None, client_factory=model_client) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -433,6 +441,11 @@ def main(argv: list[str] | None = None, client_factory=model_client) -> int:
         "hash-password", help="ask for a password and print the hash for API_USERS_JSON"
     )
     hash_parser.set_defaults(handler=_hash_password)
+
+    key_parser = commands.add_parser(
+        "admin-key", help="make a key for an administrator who may end people's sign-ins"
+    )
+    key_parser.set_defaults(handler=_admin_key)
 
     args = parser.parse_args(argv)
     # Carried on the namespace so the handlers keep their single-argument shape.

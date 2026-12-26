@@ -330,8 +330,8 @@ def test_the_store_gets_the_user_role_and_expiry_but_never_the_token():
     ticket = auth.issue_ticket("user-1", "finance")
 
     # The token's ID cannot sign anybody in without the secret, so a copy of the store is no key.
-    assert tokens == {claims_of(token)["jti"]: ("alice", "new_hire", now + TOKEN_TIME)}
-    assert tickets == {ticket: ("user-1", "finance", now + TICKET_TIME)}
+    assert tokens == {claims_of(token)["jti"]: ("alice", "new_hire", now + TOKEN_TIME, now)}
+    assert tickets == {ticket: ("user-1", "finance", now + TICKET_TIME, now)}
 
 
 @pytest.mark.parametrize("change", [{"user": "bob"}, {"role": "finance"}])

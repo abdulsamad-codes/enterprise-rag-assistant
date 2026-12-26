@@ -13,7 +13,7 @@ from src.core.query_log import AuditLogInUse, QueryLogger
 from src.generation.citations import NOT_FOUND
 
 
-# For each kind of failed company sign-in that anyone can cause. A line for each would let
+# For each kind of failure that anyone can cause without a known user. A line for each would let
 # them fill the disk, and then the service refuses everybody.
 LINES_A_MINUTE = 5
 _MINUTE = 60
@@ -49,8 +49,8 @@ class Records:
         self._make_logger = make_logger
         self._logger: QueryLogger | None = None
         self._lock = Lock()
-        # By status and reason. These are our own codes, so nobody can add kinds without end.
-        self._failures: dict[tuple[str, str | None], _Failures] = {}
+        # By status, reason and method. These are our own codes, so nobody can add kinds without end.
+        self._failures: dict[tuple[str, str | None, str], _Failures] = {}
         self._failures_lock = Lock()
 
     def problem(self) -> str | None:
@@ -71,14 +71,16 @@ class Records:
             not_logged=not_logged,
         ))
 
-    def anonymous_failure(self, request_id: str, status: str, reason: str | None = None) -> None:
-        """Record a failed company sign-in of nobody we know, or only count it in a flood.
+    def anonymous_failure(
+        self, request_id: str, status: str, reason: str | None = None, method: str = "company"
+    ) -> None:
+        """Record a failure of nobody we know, or only count it in a flood.
 
         Every line stands for one failure and not_logged for the rest, so together they give
         the exact number.
         """
         with self._failures_lock:
-            kind = self._failures.setdefault((status, reason), _Failures())
+            kind = self._failures.setdefault((status, reason, method), _Failures())
             now = time.time()
             if kind.minute_is_over(now):
                 kind.started, kind.lines = now, 0
@@ -88,7 +90,7 @@ class Records:
                 return
             kind.lines += 1
             count, kind.waiting = kind.waiting + 1, 0
-        self._write_failures(kind, count, request_id, status, reason)
+        self._write_failures(kind, count, request_id, status, reason, method)
 
     def write_counts(self, stopping: bool = False) -> None:
         """Write the failures that wait for a line, for each kind whose minute is over.
@@ -97,21 +99,23 @@ class Records:
         """
         with self._failures_lock:
             kinds = list(self._failures.items())
-        for (status, reason), kind in kinds:
+        for (status, reason, method), kind in kinds:
             with self._failures_lock:
                 if not kind.waiting or not (stopping or kind.minute_is_over(time.time())):
                     continue
                 # Taken while locked, so no two lines bring the same failures.
                 count, kind.waiting = kind.waiting, 0
             try:
-                self._write_failures(kind, count, None, status, reason)
+                self._write_failures(kind, count, None, status, reason, method)
             except HTTPException:
                 continue  # Kept, and there is no request to refuse.
 
-    def _write_failures(self, kind: _Failures, count: int, request_id, status, reason) -> None:
+    def _write_failures(
+        self, kind: _Failures, count: int, request_id, status, reason, method
+    ) -> None:
         """Write one line for this many failures, or keep them all and raise."""
         try:
-            self.sign_in(None, status, request_id, "company", reason, not_logged=count - 1)
+            self.sign_in(None, status, request_id, method, reason, not_logged=count - 1)
         except HTTPException:
             with self._failures_lock:
                 kind.waiting += count
@@ -119,6 +123,11 @@ class Records:
 
     def sign_out(self, user, request_id) -> None:
         self._write(lambda log: log.record_sign_out(user=user, request_id=request_id))
+
+    def access_ended(self, admin: str, user: str, tokens: int, tickets: int, request_id) -> None:
+        self._write(lambda log: log.record_access_ended(
+            admin=admin, user=user, tokens=tokens, tickets=tickets, request_id=request_id,
+        ))
 
     def query(self, asker: Asker, question, matches, answer, status, started, cost=None) -> None:
         """cost carries the token counts of a call that gave no answer."""

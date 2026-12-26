@@ -12,7 +12,7 @@ import jwt
 
 from src.api.passwords import matches, require_strong_hash
 from src.api.token_store import (
-    Entry, InMemoryTicketStore, InMemoryTokenStore, TicketStore, TokenStore,
+    AccessEnded, Entry, InMemoryTicketStore, InMemoryTokenStore, TicketStore, TokenStore,
 )
 from src.core.config import ROLE_DEPARTMENTS
 
@@ -28,6 +28,7 @@ COMPANY_PREFIX = "oidc:"
 TOKEN_TIME = timedelta(minutes=30)
 # A ticket passes through the browser's address bar, so it must be useless soon after.
 TICKET_TIME = timedelta(seconds=60)
+_ALWAYS = datetime.max.replace(tzinfo=timezone.utc)
 
 
 def _utc_now() -> datetime:
@@ -121,13 +122,39 @@ class TokenAuth:
             valid = matches(entry[0] if entry else self._decoy, password)
         if not entry or not valid:
             return None
-        return self._token(username, entry[1])
+        try:
+            return self._token(username, entry[1], self.now())
+        except AccessEnded:
+            return None  # The same reply as for a wrong password.
 
-    def issue(self, user: str, role: str) -> str:
-        """Return a token for a user the company's identity provider has already checked."""
-        return self._token(COMPANY_PREFIX + user, role)
+    def now(self) -> datetime:
+        """The time to pass as `since` for a sign-in that begins here."""
+        return self._now()
 
-    def _token(self, user: str, role: str) -> str:
+    def issue(self, user: str, role: str, since: datetime | None = None) -> str:
+        """Return a token for a user the company's identity provider has already checked.
+
+        Raises AccessEnded if their access ended after `since`, when this step began.
+        """
+        return self._token(COMPANY_PREFIX + user, role, since or self.now())
+
+    def end_access(self, user: str) -> tuple[int, int]:
+        """End every token and ticket of one person, named as in the audit log.
+
+        Returns how many tokens and tickets still worked. A company user can sign in again if
+        the provider still lets them. A local account stays closed until the next start, the
+        only time accounts are read. Raises LookupError for a local name that is not configured.
+        """
+        if user.startswith(COMPANY_PREFIX):
+            # Tickets first, and a new time for the tokens: a ticket that was exchanged between
+            # the two steps began before the second time, so its token is refused.
+            tickets = self._tickets.end_user(user.removeprefix(COMPANY_PREFIX), self.now())
+            return self._tokens.end_user(user, self.now()), tickets
+        if user not in self._users:
+            raise LookupError("Unknown local account")
+        return self._tokens.end_user(user, _ALWAYS), 0
+
+    def _token(self, user: str, role: str, since: datetime) -> str:
         if role not in ROLE_DEPARTMENTS:
             raise ValueError("Unknown role")
         issued, token_id = self._now(), uuid4().hex
@@ -140,17 +167,20 @@ class TokenAuth:
             self._secret,
             algorithm="HS256",
         )
-        self._tokens.add(token_id, Entry(user, role, expires))
+        self._tokens.add(token_id, Entry(user, role, expires, since))
         return token
 
-    def issue_ticket(self, user: str, role: str) -> str:
+    def issue_ticket(self, user: str, role: str, since: datetime | None = None) -> str:
         """Return a value that can be exchanged once, within a minute, for a token.
+
+        Raises AccessEnded if their access ended after `since`, when the sign-in began.
 
         The browser carries it to the UI in an address. A token must not travel that way,
         because addresses are kept in histories and server logs.
         """
         ticket = token_urlsafe(32)
-        self._tickets.add(ticket, Entry(user, role, self._now() + TICKET_TIME))
+        now = self.now()
+        self._tickets.add(ticket, Entry(user, role, now + TICKET_TIME, since or now))
         return ticket
 
     def redeem(self, ticket: str) -> tuple[str, str]:

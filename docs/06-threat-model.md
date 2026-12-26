@@ -51,6 +51,7 @@ Test names are files in `tests/`, followed by the test.
 - When many people sign in at the same moment, they wait in a line that is limited in length and time. Password sign-in and company sign-in have separate places and lines, so a flood of false passwords does not keep company users out.
 - A request body must arrive within 10 seconds, so slow senders cannot hold connections open with half a body.
 - The role is fixed on the server and signed into a token that lasts 30 minutes. Signing out ends the token at once.
+- An administrator can end all sign-ins of one person at once, with a personal key. Wrong keys are recorded, and a flood of them cannot fill the log. [How it works](02-design.md#66-ending-a-persons-access).
 
 **Proof**
 
@@ -63,11 +64,13 @@ Test names are files in `tests/`, followed by the test.
 - `test_anonymous_floods.py::test_a_body_that_never_ends_is_refused_in_time`, `::test_company_users_can_sign_in_during_a_flood_and_are_logged`
 - `test_api_auth.py::test_a_signed_token_cannot_claim_a_different_role`
 - `test_token_revocation.py::test_after_logout_the_token_cannot_ask`
+- `test_end_access.py::test_all_tokens_of_a_company_user_end_and_nobody_elses`, `::test_the_cookie_of_the_chat_page_ends_too`, `::test_nobody_without_a_key_can_end_access`, `::test_a_flood_of_wrong_keys_writes_few_lines_and_the_exact_number`
 
 **Still open**
 
 - Company sign-in has been tested only against a simulated provider, never a real one.
-- Someone removed from a company group keeps the old role until their token ends, up to 30 minutes.
+- Someone removed from a company group keeps the old role until their token ends, up to 30 minutes, unless an administrator ends their access. The service does not hear of the change by itself.
+- Someone who steals an administrator's key can sign people out and close local accounts until the next start. They cannot read documents with it. Block `/admin` at the proxy for everyone outside the administrators' network. The service does not check this itself.
 - The line does not stop a flood. Someone who sends many false sign-ins with different names can fill it, and real users of the same way to sign in are then refused. Starting a company sign-in needs no account, so that line can be filled too.
 - The rules for a new local password do not fully meet NIST SP 800-63B-4: leaked passwords and the username are not checked. They work only in the `hash-password` command, so nobody can see that an older hash belongs to a short password. [More about local passwords](known-limits.md#service).
 - A second sign-in step for local accounts is not built. With company sign-in, your provider can require one.
@@ -282,7 +285,7 @@ The database is not encrypted either, and holds the text of every department. An
 ## Before you load real data
 
 1. Have an outside company test the security of the complete installation, and fix what it finds.
-2. Put a proxy in front that encrypts connections, limits requests per address, limits how long the headers of a request may take, and blocks the three description pages.
+2. Put a proxy in front that encrypts connections, limits requests per address, limits how long the headers of a request may take, and blocks the three description pages. Block `/admin` there too, for everyone outside the administrators' network.
 3. Use company sign-in, test it with your real provider, and leave local accounts off.
 4. Encrypt the disks and the backups, and limit who can sign in to the server.
 5. Copy the log to your own monitoring system.
