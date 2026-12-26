@@ -75,6 +75,29 @@ A question whose reply was cut off, filtered or empty is listed as "no reply" an
 - **That a cited page supports the answer.** `right_page_cited` only compares page names. An answer that also cites another page is counted apart and is not a failure, because that page may support it too.
 - **How well new questions are answered.** These questions are public and were seen while the system was built.
 
+## How high the right page stands
+
+The result also says how often the right page comes first, and the mean reciprocal rank: the average of 1 divided by the place of the right page, and 0 if it was not found. 1.0 means that it always comes first. `results.json` has the place for each question under `ranking`, so two kinds of search can be compared question by question. These scores have no minimum and do not change the exit code.
+
+# The speed of an answer (NFR-01)
+
+`python -m eval.benchmark_latency` asks the service's own code 8 questions, one after another, with the live model. It uses the provider's quota. It ends with exit code 1 if a question fails, if 95% of the successful answers do not come within 8 seconds, or if any request takes longer than 10 seconds. A run in which nothing was measured does not pass. 2 means that it could not start.
+
+**8 questions are weak evidence for "95%".** With so few, the slowest answer decides alone: one slow answer fails the run, and a pass can be luck. If one answer in ten were too slow, about 4 runs in 10 would still pass. The questions are also asked one at a time, and the network between the user and the service is not measured.
+
+# Where a result came from
+
+Every result has a part called `source`:
+
+| Field | What it holds |
+| --- | --- |
+| `code` | The commit. `changed` is true if files differed from it, so that commit alone did not produce the result. Both are `null` where Git cannot tell |
+| `question_sets` | A checksum of each question file |
+| `models` | The models that were asked. Empty when none was |
+| `documents` | Only for the 30 questions and the speed test, which read a stored database: the number of chunks and one checksum of their IDs, departments, titles and texts. The same pages cut differently give another checksum |
+
+Compare two results only after comparing these. A run with saved replies names the code of the run, not of the day on which a reply was saved.
+
 # The questions in Urdu
 
 `python -m eval.run_urdu` asks the 33 questions in `urdu_set.json` about 14 invented pages: 12 in Urdu and 2 in English. It needs no key and no settings, because it uses its own access rules, `urdu_access.toml`. No model is asked and nothing leaves the computer. The result is written to `logs/urdu/urdu.json`; `--out` chooses another folder.
