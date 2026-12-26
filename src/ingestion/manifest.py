@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import re
+import stat
 import sys
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Mapping
@@ -15,8 +16,9 @@ from src.ingestion.departments import department_for
 from src.ingestion.pdf_reader import LIMITS, PdfError, PdfReaderError, is_pdf, read_pdf
 
 
-_LINK_ONLY_LINE = re.compile(r"^\s*[-*+]?\s*\[[^\]]*\]\([^)]*\)\s*$")
-_INLINE_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# The second \s* only follows a list sign. Two of them side by side would try every way to
+# share out a long run of spaces.
+_LINK_ONLY_LINE = re.compile(r"^\s*(?:[-*+]\s*)?\[[^\]]*\]\([^)]*\)\s*$")
 
 # The manifest's columns, in order. The writer below and ingest's reader both use
 # this, because a reader that assumed different columns from the writer would read a
@@ -47,6 +49,32 @@ DEFAULT_SELECTION_TARGETS: Mapping[str, int] = MappingProxyType(
 )
 
 
+def _without_link_targets(line: str) -> str:
+    """Replace every "[text](target)" by its text.
+
+    Not a regular expression: that starts again at every "[", so one line of 100,000 brackets
+    would take over a minute. This reads each part of the line a fixed number of times.
+    """
+    kept: list[str] = []
+    done = 0
+    start = line.find("[")
+    while start != -1:
+        close = line.find("]", start)
+        if close == -1:
+            break
+        if not line.startswith("(", close + 1):
+            # Every "[" before this "]" would end at the same "]", so none of them is a link.
+            start = line.find("[", close)
+            continue
+        end = line.find(")", close)
+        if end == -1:
+            break
+        kept += (line[done:start], line[start + 1 : close])
+        done = end + 1
+        start = line.find("[", done)
+    return "".join(kept) + line[done:]
+
+
 def real_word_count(text: str) -> int:
     lines = text.splitlines()
     start = 0
@@ -67,7 +95,7 @@ def real_word_count(text: str) -> int:
         if line.lstrip().startswith("{{") or _LINK_ONLY_LINE.fullmatch(line):
             continue
         # Keep link text while removing URLs so links do not inflate the count.
-        body.append(_INLINE_LINK.sub(r"\1", line))
+        body.append(_without_link_targets(line))
 
     return _count_real_words("\n".join(body))
 
@@ -184,6 +212,14 @@ def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def is_regular_file(path: Path) -> bool:
+    """Tell whether a path is an ordinary file. A missing one raises FileNotFoundError.
+
+    Opening a named pipe waits, perhaps for ever, for another program to write to it.
+    """
+    return stat.S_ISREG(path.lstat().st_mode)
+
+
 def _walk(root: Path) -> Iterator[Path]:
     """Yield every file and every link under root, without opening the links.
 
@@ -264,6 +300,9 @@ def build_manifest(
             kind = "folder" if path.is_junction() or path.is_dir() else "file"
             skipped.setdefault(f"Linked {kind}, not opened", []).append(source_path)
             continue
+        if not is_regular_file(path):
+            skipped.setdefault("Not a regular file, not opened", []).append(source_path)
+            continue
         # Compared in lower case, so "PAGE.MD" is a page on Linux as well as Windows.
         if not is_pdf(path.name) and not path.name.lower().endswith(".md"):
             # Escaped like the paths in the report, because the ending is printed too.
@@ -294,7 +333,7 @@ def build_manifest(
             if blank:
                 blank_pages[source_path] = f": {blank} of {len(pages)} pages"
         else:
-            words = real_word_count(path.read_text(encoding="utf-8"))
+            words = real_word_count(path.read_text(encoding="utf-8-sig"))
             checksum = file_sha256(path)
         if words < minimum_words:
             skipped.setdefault(f"Fewer than {minimum_words} words", []).append(source_path)
