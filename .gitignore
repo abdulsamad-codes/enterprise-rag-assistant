@@ -8,3 +8,7 @@ logs/
 *.db
 *.sqlite3
 .vscode/
+
+# The chat page: its packages and the finished files are never committed.
+node_modules/
+ui/dist/

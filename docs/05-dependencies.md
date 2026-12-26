@@ -35,9 +35,24 @@ In `requirements.txt`, replace the package's old lines with these, or add them i
 
 A package needed only on Linux does not show up on Windows. The Linux job on GitHub then fails and names it. Add it with step 2.
 
+## The chat page's packages
+
+`ui/package.json` names one exact version of each package, and `ui/package-lock.json` holds the hash of every file. To change one, for example `react`:
+
+```powershell
+cd ui
+npm install --save-exact --ignore-scripts react@19.3.1
+npm test
+npm run build
+npm audit
+cd ..
+```
+
+`--ignore-scripts` stops a package from running a program of its own while it is installed. Commit both files. On GitHub, `.github/workflows/page.yml` installs exactly these packages, runs the page's tests, builds the page and lets the service deliver it. `tests/test_page_packages.py` fails if a version or a hash is missing.
+
 ## The vulnerability check
 
-`.github/workflows/audit.yml` checks `requirements.txt`, `requirements-embeddings.txt` and `requirements-providers.txt` with `pip-audit` on every pull request, on every push to `main` and once a day. It fails when a listed version has a published vulnerability, so it can fail without any change here. The fix is to move to the repaired version that the report names.
+`.github/workflows/audit.yml` checks `requirements.txt`, `requirements-embeddings.txt` and `requirements-providers.txt` with `pip-audit` on every pull request, on every push to `main` and once a day. It fails when a listed version has a published vulnerability, so it can fail without any change here. The fix is to move to the repaired version that the report names. The same job checks the chat page's packages with `npm audit`.
 
 `pip-audit` has its own list, `requirements-audit.txt`. Never install that list into `.venv`. To update it, use a separate environment:
 

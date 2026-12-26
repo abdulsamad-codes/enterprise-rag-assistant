@@ -170,17 +170,19 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - After company sign-in, the browser is sent only to the address in the settings. The link carries a ticket that works once, for 60 seconds, and is not a token.
 - A sign-in that was started in one browser cannot be finished in another.
 - The chat page keeps the sign-in in a cookie that no script can read. The browser does not send it when another website starts the request, and the service accepts it only together with a header that other websites cannot add.
+- The browser runs only the chat page's own scripts and sends data only to this service, and no other website can show the page in a frame. A folder that holds anything but the finished page stops the start.
 - An answer, a title and a section name hold no active link, picture or HTML tag when they leave the service. Hidden characters and terminal codes are removed.
 
 **Proof**
 
 - `test_company_sign_in.py::test_a_ticket_works_once`, `::test_a_ticket_lasts_one_minute`, `::test_a_ticket_is_not_a_token`, `::test_a_callback_from_another_browser_is_refused`
 - `test_page_sign_in.py::test_the_cookie_is_protected`, `::test_the_cookie_alone_is_not_enough`, `::test_a_wrong_token_never_falls_back_to_the_cookie`
+- `test_page_delivery.py::test_every_file_carries_the_strict_policy`, `::test_every_other_address_is_unknown`, `::test_a_folder_with_anything_else_stops_the_start`
 - `test_safe_text.py::test_nothing_in_an_answer_is_a_link_a_picture_or_a_tag`, `::test_the_names_of_a_source_are_as_safe_as_the_answer`
 
 **Still open**
 
-- A hostile page could put a harmful web address into an answer. It arrives as plain text, but some programs turn an address into a link or load a preview of it. The interface must show answers as plain text (FR-21), and it is not built.
+- A hostile page could put a harmful web address into an answer. It arrives as plain text, but some programs turn an address into a link or load a preview of it. The chat page must show answers as plain text (FR-21), and that part is not built.
 - Someone can send a colleague a ticket link that signs them in as the sender. See [service](known-limits.md#service).
 
 ### The model provider

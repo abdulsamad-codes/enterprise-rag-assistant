@@ -4,13 +4,14 @@ A production-style assistant that answers employee questions from company docume
 
 ## Status
 
-Phase 3 is in progress. The command line supports ingestion, keyword search and generated answers. The service has sign-in, questions with sources, usage limits and an audit log. The web interface is still planned.
+Phase 3 is in progress. The command line supports ingestion, keyword search and generated answers. The service has sign-in, questions with sources, usage limits and an audit log. The chat page can be opened and people can sign in; asking questions on it is the next part.
 
 ## Stack
 
 - **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
 - **Optional, off by default:** search by meaning with a local model ([design](docs/09-embeddings-design.md))
-- **Planned:** a chat page in React, Docker
+- **In progress:** the chat page in React
+- **Planned:** Docker
 
 ## Setup and tests
 
@@ -83,6 +84,25 @@ The question and the passages found for it are sent to the model provider: Groq,
 - **Is it running?** `/health/live` says that the process runs, `/health/ready` that it can answer questions.
 - **Your own documents:** set the access rules first, as described in [Data sources](docs/data-sources.md#using-a-customers-documents).
 - **Before real people use it:** read [Before you load real data](docs/06-threat-model.md#before-you-load-real-data). Among other things, the service needs a proxy in front that encrypts connections.
+
+## Open the chat page
+
+So far the page shows signing in and out. Building it needs [Node.js](https://nodejs.org) 24.15 or newer; running it does not. Build it once, and again after each update:
+
+```powershell
+cd ui
+npm ci --ignore-scripts
+npm run build
+cd ..
+```
+
+In the window with the settings from above, name the folder and start the service again:
+
+```powershell
+$env:PAGE_DIR = "ui/dist"
+```
+
+Then open `http://localhost:8000`. On any other computer the page needs `https`, because the browser keeps the protected sign-in only there.
 
 ## Search by meaning (optional)
 

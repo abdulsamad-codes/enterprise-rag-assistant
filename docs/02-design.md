@@ -48,7 +48,7 @@ Derived from the requirements. Every design decision below serves one of these:
         Ingestion CLI: documents → parse → chunk → tag
 ```
 
-**Planned, not built:** the chat page. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
+**Partly built:** the chat page. The service delivers it and people can sign in; asking questions on it is not built. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
 
 ## 3. Data Flows
 
@@ -252,6 +252,7 @@ With embeddings on, each chunk also gets a `vector`, and each document a `vector
 
 | Endpoint             | Purpose                                                    | Auth           |
 | -------------------- | ---------------------------------------------------------- | -------------- |
+| `GET /` and the page's own files | The chat page, only when `PAGE_DIR` names its folder (6.5) | None |
 | `GET /auth/ways` | Which ways to sign in are switched on, for the chat page     | None           |
 | `POST /auth/login` | Check credentials, return a token or set the page's cookie (6.4) | None     |
 | `GET /auth/me` | Who is signed in, with which role and until when               | Token required |
@@ -367,6 +368,16 @@ The chat page sends the header `X-Thalven-Page: 1`. The service then puts the to
 - **An `Authorization` header always wins.** If it is wrong, the request is refused and the cookie is not tried. Programs work as before.
 - **The cookie ends with the token.** Signing out ends the token and removes the cookie.
 
+### 6.5 Delivering the chat page
+
+`PAGE_DIR` names the folder of the finished page. Without it, the service has no page.
+
+- **Read once, at the start.** Only the files found then have an address, so a request cannot reach any other file.
+- **A wrong folder stops the start.** The folder may hold `index.html`, and scripts, styles, typefaces and SVG pictures beside it or in `assets`. Anything else, such as a `.env` file or a link, is refused, because everything in the folder becomes public.
+- **Strict rules for the browser** on every file: scripts, styles, typefaces and requests only from and to this service, nothing written into the page, and no other website may show the page in a frame.
+- **Updates arrive.** The browser always asks for the first page again. It keeps files in `assets`, whose names change with their content.
+- **The API comes first.** The page can never take over one of its addresses.
+
 ## 7. Evaluation and Logging Design
 
 - **Query log** (FR-08): role, retrieved chunk IDs and scores, final chunk IDs, latency, token count. Question and answer text are included only when content logging is on (see 4.10). Written asynchronously so it does not slow the answer.
@@ -397,6 +408,7 @@ src/
   retrieval/    tokenizer, BM25, embeddings, merging both searches, live index
   generation/   LLM interface, prompt building, citation check
   core/         config (role→department table), logging, models
+ui/             the chat page in React, with its own tests
 tests/
 eval/           questions.csv, runner, results
 docs/

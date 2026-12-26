@@ -58,7 +58,7 @@ One of the two ways is needed. Both can be on together.
 | `OIDC_CLIENT_SECRET` | For company sign-in | none | The secret that belongs to that ID. |
 | `OIDC_REDIRECT_URI` | For company sign-in | none | The address of this service that ends in `/auth/oidc/callback`. Register the same one with the provider. |
 | `OIDC_GROUP_ROLES` | For company sign-in | none | Which group gets which role, as JSON: `[{"group": "...", "role": "hr"}]`. For a person in several groups, the first one listed decides. Nobody without a listed group can sign in. |
-| `OIDC_UI_URL` | For company sign-in | none | The page of the interface to which the browser returns. No interface is included yet. |
+| `OIDC_UI_URL` | For company sign-in | none | The address of the chat page, to which the browser returns after signing in. If this service delivers the page, it is the service's own address, such as `https://thalven.example.org/`. |
 | `OIDC_GROUPS_CLAIM` | No | `groups` | The field of the provider's token that holds the groups. |
 | `OIDC_USER_CLAIM` | No | `sub` | The field that identifies a person. Keep `sub`: an email address can change or pass to somebody else. |
 
@@ -76,6 +76,14 @@ Meant for development and emergencies.
 | Setting | Needed | Default | What it does |
 | --- | --- | --- | --- |
 | `CHUNK_DB_PATH` | No | `data/chunks.db` | The database that the service reads. The commands do not read this setting: give them the same file with `--db`. |
+
+## The chat page
+
+Off by default. The [README](../README.md#open-the-chat-page) shows how to build the page.
+
+| Setting | Needed | Default | What it does |
+| --- | --- | --- | --- |
+| `PAGE_DIR` | No | off | The folder of the finished page, usually `ui/dist`. The service then shows the page at its own address. Everything in this folder becomes public, so a folder that holds anything else stops the start. After building the page again, restart the service. |
 
 ## Search by meaning
 

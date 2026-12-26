@@ -1,0 +1,138 @@
+/* The look of the page: docs/11-chat-page-design.md, section 6. Sizes 14, 16, 18, 22, 28; spacing in steps of 4. */
+:root {
+  --text: #0f1b2d;
+  --second: #475569;
+  --accent: #0b5560;
+  --error: #b3261e;
+  --background: #f6f8fa;
+  --surface: #ffffff;
+  --rule: #d5dce4;
+  /* Darker than the other lines: the edge of a field needs a contrast of 3 to 1. */
+  --field: #64748b;
+  --labels: "IBM Plex Sans Variable", sans-serif;
+  --reading: "Source Serif 4 Variable", serif;
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+
+/* Sizes in rem, so they follow a person who chose larger text in the browser. */
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 1rem/1.5 var(--labels);
+}
+
+h1, p { margin: 0; }
+
+h1 { font: 600 1.75rem/1.25 var(--reading); }
+
+/* It gets the focus only for screen readers. Nobody can act on it, so it shows no frame. */
+h1:focus { outline: none; }
+
+:is(a, button, input):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 64px;
+  padding: 8px 24px;
+  background: var(--surface);
+  border-block-end: 1px solid var(--rule);
+}
+
+.brand { margin-inline-end: auto; font: 600 1.375rem/1.25 var(--reading); }
+
+/* A very long name must not push the button off a small screen. */
+.top p { overflow-wrap: anywhere; }
+
+.second { color: var(--second); }
+
+/* The text in the middle and its notes in the margin, as in an old book. */
+.sheet {
+  display: grid;
+  /* In rem, so the margin grows with larger text and no word runs over its edge. */
+  grid-template-columns: minmax(0, 1fr) 15rem;
+  max-width: 50rem;
+  margin: 64px auto;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+
+.sheet > section { display: grid; gap: 24px; align-content: start; padding: 40px; }
+
+.margin {
+  padding: 40px 24px;
+  border-inline-start: 1px solid var(--rule);
+  font: 1.125rem/1.6 var(--reading);
+}
+
+.margin p { padding-inline-start: 16px; border-inline-start: 3px solid var(--accent); }
+
+.only { max-width: 50rem; margin: 64px auto; padding-inline: 24px; display: grid; gap: 24px; justify-items: start; }
+
+form { display: grid; gap: 16px; }
+
+.company + form { padding-block-start: 24px; border-block-start: 1px solid var(--rule); }
+
+label { display: grid; gap: 4px; font-weight: 500; }
+
+input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--field);
+  border-radius: 2px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+button, .company {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 20px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent);
+  color: var(--surface);
+  font: 500 1rem/1.5 var(--labels);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+:is(button, .company):hover { background: var(--text); border-color: var(--text); }
+
+/* Beside the organisation's account, the password is the second choice. */
+.quiet, .company + form button { background: transparent; color: var(--accent); }
+:is(.quiet, .company + form button):hover { background: var(--text); color: var(--surface); }
+
+form button[aria-disabled="true"], form button[aria-disabled="true"]:hover {
+  background: var(--second);
+  border-color: var(--second);
+  color: var(--surface);
+  cursor: progress;
+}
+
+[role="alert"] {
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--error);
+  color: var(--error);
+  font-weight: 500;
+}
+
+@media (max-width: 45em) {
+  .top { padding-inline: 16px; }
+  .sheet { grid-template-columns: minmax(0, 1fr); margin-block: 0; border-inline: 0; }
+  .sheet > section { padding: 32px 16px; }
+  .margin { padding: 24px 16px; border-inline-start: 0; border-block-start: 1px solid var(--rule); }
+  .only { margin-block: 32px; padding-inline: 16px; }
+}

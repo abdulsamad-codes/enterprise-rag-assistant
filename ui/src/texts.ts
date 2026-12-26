@@ -1,0 +1,25 @@
+/** Every text of the page in one place, so that Urdu can be added beside it. */
+export const texts = {
+  about: "Answers from your organisation's documents, each with its sources.",
+  soon: "You are signed in. Asking questions is the next part of this page to be built.",
+  loading: "Loading...",
+  signIn: "Sign in",
+  signingIn: "Signing in...",
+  signOut: "Sign out",
+  company: "Sign in with your organisation's account",
+  name: "Name",
+  password: "Password",
+  role: (role: string) => `Role: ${role}`,
+  tryAgain: "Try again",
+  switchedOff: "Signing in is switched off. Please ask your administrator.",
+  empty: "Enter your name and your password.",
+  wrong: "The name or password is wrong.",
+  tooMany: (seconds: string | null) =>
+    seconds ? `Too many attempts. Try again in ${seconds} seconds.` : "Too many attempts. Try again later.",
+  unavailable: "The service is not available right now. Please try again later.",
+  noConnection: "No connection to the service. Please try again.",
+  companyFailed: "Signing in with your organisation's account did not work. Try again, or ask your administrator.",
+  companyUnavailable: "Your organisation's sign-in is not available right now. Please try again later.",
+  ended: "Your session has ended. Please sign in again.",
+  notSignedOut: "You are not signed out yet. Please try again.",
+};

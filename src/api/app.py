@@ -20,6 +20,7 @@ from src.api.errors import unavailable
 from src.api.health import health_router
 from src.api.limits import BodyLimit, Limits, RequestId, UsageLimiter
 from src.api.oidc import OidcClient
+from src.api.page import PageError, page_router, read_page
 # MAX_QUESTION_LENGTH is not used here, but other code imports it from this module.
 from src.api.questions import MAX_QUESTION_LENGTH, question_router
 from src.api.records import Records
@@ -120,6 +121,14 @@ def create_app(
         ]
         return JSONResponse(status_code=422, content={"detail": details})
 
+    # The chat page is optional. Checked here and reported at startup, like the other settings.
+    folder = os.environ.get("PAGE_DIR", "")
+    page, page_problem = {}, None
+    try:
+        page = read_page(folder) if folder else {}
+    except PageError as error:
+        page_problem = str(error)
+
     supplied_chunks = list(chunks) if chunks is not None else None
     database = db_path or os.environ.get("CHUNK_DB_PATH", "data/chunks.db")
 
@@ -146,6 +155,8 @@ def create_app(
         """Check everything a question needs, and build the index. Return what is wrong."""
         if docs not in ("", "0", "1"):
             return "API_DOCS must be 1 or 0"
+        if page_problem:
+            return page_problem
         try:
             sign_in.read()
             model.get()
@@ -205,6 +216,8 @@ def create_app(
     file_to_check = database if supplied_chunks is None else None
     app.include_router(health_router(get_index, file_to_check, records.working))
     app.include_router(question_router(questions, limiter, records, sign_in.verified_user))
+    # Last, so an address of the API always wins.
+    app.include_router(page_router(page))
     return app
 
 

@@ -1,6 +1,6 @@
 # Chat page: design
 
-**Status:** accepted except for section 10. The API for signing in is built (section 9, step 1), the page is not. | **Covers:** FR-07 (chat interface), FR-21, FR-22, NFR-20; roadmap item 27
+**Status:** accepted except for section 10. Steps 1 and 2 of section 9 are built: signing in, and delivering the page. | **Covers:** FR-07 (chat interface), FR-21, FR-22, NFR-20; roadmap item 27
 
 ## 1. Goal
 

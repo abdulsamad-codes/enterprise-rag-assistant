@@ -137,6 +137,13 @@ After an `ingest`, the service updates its search index with only the changed ch
 - With 100,000 chunks, a full build after a change was not measured, because the laptop had too little free memory. The first build took 14.3 seconds.
 - Every keyword search makes a list as long as the number of all chunks. With 100,000 chunks it costs about 5 ms of a typical search of 44 to 51 ms, so we left it. Ten users asking at the same time had a p95 of 0.92 to 1.04 seconds there. NFR-13 allows 1 second, but only promises it for 40,000 chunks. With 35,000 chunks it was at most 0.41 seconds.
 
+## Chat page
+
+- Only signing in and out is built. Asking questions, Urdu texts and the check of the whole page in a real browser on GitHub are still to come.
+- It has been tried in Chrome only, not in Edge, Firefox or Safari.
+- Without `https`, signing in on the page works only at `http://localhost`, on the computer that runs the service.
+- The service sends the page's files uncompressed. A proxy in front can compress them.
+
 ## Build and supply chain
 
 Found by review; no test records it.
