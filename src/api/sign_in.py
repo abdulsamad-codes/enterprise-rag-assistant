@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.auth import COMPANY_PREFIX, TOKEN_TIME, TokenAuth
+from src.api.auth import COMPANY_PREFIX, TOKEN_TIME, TokenAuth, TokenRefused
 from src.api.errors import too_many, unavailable
 from src.api.limits import GaveUp, LimitExceeded, Limits, LineFull, SignInLimiter, SignInLine
 from src.api.oidc import (
@@ -83,10 +83,11 @@ class SignInWays:
 
     def __init__(
         self, auth: TokenAuth | None = None, company: OidcClient | None = None,
-        ui_url: str | None = None,
+        ui_url: str | None = None, records: Records | None = None,
     ) -> None:
         """Use what is given, or read the settings from the environment when auth is None."""
         self._supplied = None if auth is None else SignIn(auth, company, ui_url)
+        self._records = records
         # Kept after the first success, because the tokens in use live inside it.
         self.read = lru_cache(maxsize=1)(self._read)
 
@@ -115,20 +116,33 @@ class SignInWays:
             raise HTTPException(status_code=404, detail="company sign-in is not configured")
         return ways
 
-    def verified_user(self, token: str | None = Depends(sent_token)) -> tuple[str, str]:
+    def verified_user(
+        self, http: Request, token: str | None = Depends(sent_token)
+    ) -> tuple[str, str]:
         """Return the user ID and role from a valid token."""
-        return with_token(token, self.get().auth.identify)
+        return self.use_token(http, token, self.get().auth.identify)
+
+    def use_token(self, http: Request, token: str | None, use):
+        """Pass the token to use(). Refuse a missing or invalid one, and record why."""
+        if token is None:
+            self._refused(http, "no_token")
+            raise invalid_token()
+        try:
+            return use(token)
+        except TokenRefused as refused:
+            self._refused(http, refused.reason, refused.user)
+            raise invalid_token() from None
+
+    def _refused(self, http: Request, reason: str, user: str | None = None) -> None:
+        # Through the flood protection: anyone can send wrong tokens without end.
+        self._records.anonymous_failure(
+            http.state.request_id, "failed", reason, "token", user
+        )
 
 
-def with_token(token: str | None, use):
-    """Pass the token to use(), and refuse a missing or invalid one."""
-    # Invalid and expired tokens share one response to avoid revealing signature state.
-    if token is None:
-        raise HTTPException(status_code=401, detail="invalid or expired token")
-    try:
-        return use(token)
-    except ValueError:
-        raise HTTPException(status_code=401, detail="invalid or expired token") from None
+def invalid_token() -> HTTPException:
+    """The one reply for every refused token, so nobody learns why it was refused."""
+    return HTTPException(status_code=401, detail="invalid or expired token")
 
 
 async def in_own_thread(work, *args):
@@ -145,7 +159,11 @@ def signed_in(http: Request, auth: TokenAuth, token: str) -> JSONResponse:
     if not from_page(http):
         return JSONResponse({"token": token}, headers=PRIVATE)
     # An administrator may have ended this person's access a moment ago.
-    reply = JSONResponse(with_token(token, auth.describe), headers=PRIVATE)
+    try:
+        user = auth.describe(token)
+    except TokenRefused:
+        raise invalid_token() from None
+    reply = JSONResponse(user, headers=PRIVATE)
     reply.set_cookie(
         PAGE_COOKIE, token, max_age=int(TOKEN_TIME.total_seconds()), **PAGE_COOKIE_OPTIONS
     )
@@ -289,7 +307,10 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
         try:
             token = checker.issue(user, role, since)
         except AccessEnded:
-            records.sign_in(COMPANY_PREFIX + user, "failed", request_id, "company", "access_ended")
+            # Without waiting for the disk a second time: nobody was given anything.
+            records.sign_in(
+                COMPANY_PREFIX + user, "failed", request_id, "company", "access_ended", wait=False
+            )
             return JSONResponse(
                 status_code=401, content={"detail": "invalid or expired ticket"}, headers=PRIVATE
             )
@@ -302,14 +323,18 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
         return {"password": found.auth.has_local_accounts, "company": found.company is not None}
 
     @router.get("/auth/me")
-    def me(token: str | None = Depends(sent_token)):
+    def me(http: Request, token: str | None = Depends(sent_token)):
         """Tell the page who is signed in. It asks this first after every reload."""
-        return JSONResponse(with_token(token, sign_in.get().auth.describe), headers=PRIVATE)
+        auth = sign_in.get().auth
+        if token is None:
+            # Only somebody who has not signed in yet, so nothing is recorded.
+            raise invalid_token()
+        return JSONResponse(sign_in.use_token(http, token, auth.describe), headers=PRIVATE)
 
     @router.post("/auth/logout", status_code=204)
     def logout(http: Request, reply: Response, token: str | None = Depends(sent_token)) -> None:
         # End the token first: if the log then fails, the user is still signed out.
-        user = with_token(token, sign_in.get().auth.logout)
+        user = sign_in.use_token(http, token, sign_in.get().auth.logout)
         records.sign_out(user, http.state.request_id)
         if from_page(http):
             reply.delete_cookie(PAGE_COOKIE, **PAGE_COOKIE_OPTIONS)

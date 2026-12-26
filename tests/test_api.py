@@ -191,6 +191,9 @@ def query_events(monkeypatch):
         def record_sign_in(self, **_event):
             pass
 
+        def wait_until_stored(self):
+            pass
+
         def close(self):
             pass
 
@@ -256,6 +259,9 @@ def test_query_log_failure_returns_service_unavailable(client, monkeypatch):
             raise RuntimeError("private log details")
 
         def record_sign_in(self, **_event):
+            pass
+
+        def wait_until_stored(self):
             pass
 
         def close(self):

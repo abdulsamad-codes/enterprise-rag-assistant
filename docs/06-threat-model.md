@@ -218,9 +218,10 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 **What stops an attack**
 
-- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. Bad tickets, failed company sign-ins without a known user, and attempts while your provider cannot be used get at most five lines a minute for each kind, and the rest are counted, so these floods cannot fill the disk. While the log cannot be written, the service refuses new questions and the readiness check fails.
+- Questions, sign-ins and sign-outs are recorded with the user, the time and the result. Repeated refusals are recorded once a minute. Requests with a missing, wrong or ended token, bad tickets, failed company sign-ins without a known user, and attempts while your provider cannot be used get at most five lines a minute for each kind, and the rest are counted, so these floods cannot fill the disk. While the log cannot be written, the service refuses new questions and the readiness check fails.
 - The text of questions and answers is not stored unless you switch that on, with one exception below. Passwords and unknown names are never stored.
 - Each line holds a fingerprint of the line before it, so a later change can be detected.
+- A token or an answer is sent only after its record is on the disk.
 - Each question is recorded with a fingerprint of the access file in use, so a change of the rules is visible.
 - On Linux, only the account that runs the service can read the log files. On Windows, you must restrict their folder.
 
@@ -231,11 +232,12 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - `test_audit_log.py::test_a_changed_log_is_detected`, `::test_a_failed_sign_in_is_recorded_without_the_password`, `::test_an_unknown_name_is_not_stored`
 - `test_api.py::test_query_log_failure_returns_service_unavailable`
 - `test_anonymous_floods.py::test_a_flood_of_bad_requests_does_not_fill_the_audit_log`, `::test_the_log_tells_the_exact_number_of_failures`, `::test_an_outage_writes_few_lines_and_the_exact_number`
+- `test_audit_log_gaps.py::test_a_killed_service_keeps_every_record_it_accepted`, `::test_no_reply_leaves_before_its_record_is_on_the_disk`, `::test_the_note_shows_what_the_chain_cannot`, `::test_a_refused_token_is_recorded`, `::test_a_flood_of_refused_tokens_does_not_fill_the_disk`
 - `test_log_safety.py::test_the_service_is_not_ready_while_the_log_cannot_be_written`, `test_log_permissions.py::test_a_new_log_and_its_folder_are_private`
 
 **Still open**
 
-- Someone who can write to the log can rebuild all the fingerprints. Copy the log to your own monitoring system. Sending it there automatically is not built.
+- Someone who can write to the log can rebuild all the fingerprints. The note from `verify-log`, kept on another computer, shows this for every record up to the note, but changes after the last saved note stay invisible. Copy the log to your own monitoring system. Sending it there automatically is not built.
 - If the model writes a sentence in the form of one of your page names, as a citation, the log stores that sentence. See [service](known-limits.md#service).
 - A flood of false passwords with random names still writes a line for each attempt. The proxy must limit requests per address.
 - During a flood of bad tickets, the failed ticket of a real user may only be counted and have no line of its own.
@@ -281,7 +283,7 @@ The database is not encrypted either, and holds the text of every department. An
 
 **Still open**
 
-- **Nothing in the software stops a dishonest administrator.** They can read the database, the logs and the secrets, and the command-line tool lets them ask as any role.
+- **Nothing in the software stops a dishonest administrator.** They can read the database, the logs and the secrets, and the command-line tool lets them ask as any role. `ask --role` leaves no record in the audit log.
 - Changes to documents and access rules are not recorded in the log. Approval by a second person is not built.
 
 ## Before you load real data

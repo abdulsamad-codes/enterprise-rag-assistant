@@ -55,6 +55,9 @@ def test_the_log_is_closed_once_when_the_service_stops(configured, monkeypatch):
         def record_sign_in(self, **_event):
             pass
 
+        def wait_until_stored(self):
+            pass
+
         def close(self):
             closed.append(True)
 

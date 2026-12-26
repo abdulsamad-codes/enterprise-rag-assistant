@@ -16,7 +16,7 @@ import time
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from queue import Empty, Full, Queue
-from threading import Lock, Thread
+from threading import Condition, Lock, Thread
 from datetime import datetime, timezone
 from typing import Protocol, runtime_checkable
 
@@ -41,6 +41,17 @@ _CHANGE_PAUSE = 60
 
 # The event that says an unfinished last line was removed.
 _REPAIRED = "log_repaired"
+
+# Seconds a request waits until its record is on the disk. After that it is refused. The model may
+# take 8 seconds, and every request must end within 10 (NFR-01).
+STORE_SECONDS = 1.5
+
+# Records that are written and stored together when many wait. One store for each would make
+# hundreds of people who sign in at once wait longer than that.
+_TOGETHER = 100
+
+# What verify-log prints for keeping: when the newest record was made, and its hash.
+_NOTE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z)-([0-9a-f]{64})")
 
 
 def _hash(line: bytes) -> str:
@@ -87,6 +98,40 @@ def log_period(paths: list[Path]) -> tuple[str, str]:
     """
     rows = [row for path in paths for row in Path(path).read_bytes().splitlines()]
     return _time_of(rows[0]), _time_of(rows[-1])
+
+
+def note_of(paths: list[Path]) -> str:
+    """Return the time and the hash of the newest record, to be kept somewhere else.
+
+    The hash covers every record before it too. Whoever rebuilds the chain changes it, but not
+    a note that is out of their reach.
+    """
+    last = _rows(paths)[-1]
+    return f"{_note_time(last)}-{_hash(last)}"
+
+
+def problem_with_note(paths: list[Path], note: str) -> str | None:
+    """Look for an earlier note in files that verify_log passed. ValueError if it is no note."""
+    parts = _NOTE.fullmatch(note)
+    if parts is None:
+        raise ValueError("Not a note")
+    rows = _rows(paths)
+    if any(_hash(row) == parts[2] for row in rows):
+        return None
+    if parts[1] < _note_time(rows[0]):  # The same form, so the text compares like the time.
+        return (
+            "the log begins after your note, so the note cannot be checked. Files are deleted "
+            "after some days, but somebody can also have removed them"
+        )
+    return "the record of your note is not in the log: records were changed or removed"
+
+
+def _rows(paths: list[Path]) -> list[bytes]:
+    return [row for path in paths for row in Path(path).read_bytes().splitlines()]
+
+
+def _note_time(line: bytes) -> str:
+    return _time_of(line).replace(" UTC", "Z")
 
 
 def count_repairs(paths: list[Path]) -> int:
@@ -184,6 +229,9 @@ class AuditLog(Protocol):
 
     def record_access_ended(self, **event) -> None: ...
 
+    def wait_until_stored(self) -> None:
+        """Return when every record accepted so far is on the disk, or raise RuntimeError."""
+
     def is_working(self) -> bool:
         """Whether a record would be accepted now. Writes nothing."""
         ...
@@ -192,7 +240,10 @@ class AuditLog(Protocol):
 
 
 class _QueryFileHandler(TimedRotatingFileHandler):
-    """Writes each line whole or not at all, and a new file each day."""
+    """Writes each record whole or not at all, and a new file each day.
+
+    A record holds the lines of everybody who waits at that moment.
+    """
 
     # Where the line that is being written starts. Still set after a write that failed.
     _line_start: int | None = None
@@ -205,7 +256,7 @@ class _QueryFileHandler(TimedRotatingFileHandler):
         return open(self.baseFilename, "ab", buffering=0, opener=owner_only)
 
     def emit(self, record):
-        """Write one line, or raise. The usual emit prints the record, which may hold a question."""
+        """Write one record, or raise. The usual emit prints it, and it may hold a question."""
         rest = (self.format(record) + "\n").encode("ascii")
         # Before the daily change, or the piece would move into yesterday's file.
         self._remove_piece()
@@ -221,6 +272,8 @@ class _QueryFileHandler(TimedRotatingFileHandler):
                 if not written:
                     raise OSError("nothing was written")
                 rest = rest[written:]
+            # Until then the line is only in memory, and a power cut would take it back.
+            os.fsync(self.stream.fileno())
         except OSError:
             # Now, because the service may be stopped before the next try.
             self._remove_piece()
@@ -291,6 +344,9 @@ class QueryLogger:
         # Bound memory use if the disk cannot keep up with requests.
         self._queue: Queue[str | None] = Queue(maxsize=1024)
         self._lock = Lock()
+        self._changed = Condition(self._lock)
+        # How many records were accepted, and how many of them are on the disk.
+        self._accepted = self._stored = 0
         self._closed = False
         self._failed = False
         # How long the writer waits before trying a failed event again. Only ever reached
@@ -298,7 +354,7 @@ class QueryLogger:
         self._retry_delay = retry_delay
         # The event a failed write is holding on to. At most one, because record() refuses
         # while _failed is set, so nothing new can arrive behind it.
-        self._pending: str | None = None
+        self._pending: list[str] | None = None
         self._worker = Thread(target=self._run, name="query-log", daemon=True)
         self._worker.start()
         if removed:
@@ -438,6 +494,17 @@ class QueryLogger:
                 self._queue.put_nowait(text)
             except Full:
                 raise RuntimeError("Query log unavailable") from None
+            self._accepted += 1
+
+    def wait_until_stored(self) -> None:
+        """Return when every record accepted so far is on the disk, or raise RuntimeError."""
+        with self._changed:
+            wanted = self._accepted
+            self._changed.wait_for(
+                lambda: self._failed or self._stored >= wanted, timeout=STORE_SECONDS
+            )
+            if self._stored < wanted:
+                raise RuntimeError("Query log unavailable")
 
     def is_working(self) -> bool:
         """Whether a record would be accepted now. A full disk shows after the first failed write."""
@@ -455,45 +522,61 @@ class QueryLogger:
                 self._file_lock.release()
 
     def _write(self) -> None:
-        while True:
+        stopping = False
+        while not stopping or self._pending is not None:
             if self._pending is None:
-                event = self._queue.get()
-                if event is None:
+                events, stopping = self._next_events()
+                if not events:
                     break
             else:
-                # A write is failing. Wait for the retry interval rather than blocking on
-                # the queue, because nothing can arrive while record() is refusing: waiting
-                # for an event that cannot come is how a transient failure became permanent.
-                # close() enqueues the sentinel, so a shutdown is seen on this path too.
-                try:
-                    event = self._queue.get(timeout=self._retry_delay)
-                except Empty:
-                    event = self._pending
-                else:
-                    if event is None:
-                        # Drop the pending event rather than make shutdown wait for a disk
+                # A write is failing. The same events again after a pause, and never the next
+                # ones: others may have been waiting already, and these would be lost.
+                with self._changed:
+                    if self._changed.wait_for(lambda: self._closed, timeout=self._retry_delay):
+                        # Drop the pending events rather than make shutdown wait for a disk
                         # that may never return.
                         break
+                events = self._pending
 
-            if self._emit(event):
+            if self._emit(events):
                 # A write got through, so whatever was wrong is no longer wrong. Clearing
                 # here, in the one place that proves the handler works, is what makes the
                 # recovery real rather than a guess about elapsed time.
                 with self._lock:
                     self._pending = None
                     self._failed = False
+                    self._stored += len(events)
+                    self._changed.notify_all()
             else:
-                # Keep the event. It is the record of a query the service refused *because*
-                # it could not be logged, which is precisely the one worth not losing.
+                # Keep the events. They are the records of what the service refused *because*
+                # it could not be logged, which are precisely the ones worth not losing.
                 with self._lock:
-                    self._pending = event
+                    self._pending = events
                     self._failed = True
+                    self._changed.notify_all()
 
-    def _emit(self, event: str) -> bool:
-        """Write one event, reporting success rather than raising: the caller is a thread."""
+    def _next_events(self) -> tuple[list[str], bool]:
+        """Wait for an event and take those that wait behind it. True after the last of all."""
+        events = [self._queue.get()]
         try:
-            # Added at the last moment, because only now is the line before this one known.
-            message = f'{event[:-1]}, "previous": {json.dumps(self._previous)}}}'
+            while events[-1] is not None and len(events) < _TOGETHER:
+                events.append(self._queue.get_nowait())
+        except Empty:
+            pass
+        if events[-1] is None:
+            return events[:-1], True
+        return events, False
+
+    def _emit(self, events: list[str]) -> bool:
+        """Write the events, all or none. False instead of an error: the caller is a thread."""
+        previous, lines = self._previous, []
+        try:
+            for event in events:
+                # Added at the last moment, because only now is the line before this one known.
+                lines.append(f'{event[:-1]}, "previous": {json.dumps(previous)}}}')
+                previous = _hash(lines[-1].encode("ascii"))
+            # One record for the handler, which writes and stores all of it or removes it again.
+            message = "\n".join(lines)
             record = logging.LogRecord("query", logging.INFO, "", 0, message, (), None)
             self._handler.handle(record)
         except Exception:
@@ -501,7 +584,7 @@ class QueryLogger:
             # a dead writer thread would fail every later request silently.
             return False
         # Moved on only after a successful write, so a retry links to the same line.
-        self._previous = _hash(message.encode("ascii"))
+        self._previous = previous
         return True
 
     def close(self, timeout: float = 5.0) -> None:
@@ -510,6 +593,7 @@ class QueryLogger:
             if self._closed:
                 return
             self._closed = True
+            self._changed.notify_all()
         self._queue.put(None)
         # Bounded, because the writer may be retrying against a disk that is not coming
         # back. The worker is a daemon thread, so one left running cannot hold the process

@@ -55,14 +55,19 @@ def loggers(monkeypatch):
 
 
 @pytest.fixture
-def app(path, loggers):
+def auth():
+    return TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")})
+
+
+@pytest.fixture
+def app(path, loggers, auth):
     class Provider:
         def generate(self, _prompt):
             return Completion(REPLY, 4, 2)
 
     return create_app(
         chunks=[Chunk(CHUNK, "company/a.md", "general", "zebra holiday form")],
-        auth=TokenAuth(SECRET, {"alice": (hashed("test-password"), "new_hire")}),
+        auth=auth,
         client_factory=Provider,
     )
 
@@ -167,9 +172,11 @@ def test_the_log_takes_records_again_when_there_is_room(path, held):
 
 
 def test_nobody_gets_a_token_or_an_answer_while_there_is_no_room(app, loggers, held):
+    held.go.set()
     with TestClient(app, raise_server_exceptions=False) as client:
-        # The writer holds the record of this one.
         token = sign_in(client).json()["token"]
+        held.reached.clear()
+        held.go.clear()
         fill(loggers[-1], held)
 
         refused = [sign_in(client), ask(client, token)]
@@ -243,14 +250,16 @@ def test_a_failed_write_is_noticed_and_never_printed(path, full_disk, failed, ca
     assert path.read_bytes() == b""
 
 
-def test_nobody_gets_a_token_or_an_answer_after_a_failed_write(app, full_disk, failed):
+def test_nobody_gets_a_token_or_an_answer_after_a_failed_write(app, auth, full_disk, failed):
+    token = auth.issue("alice", "new_hire")
     with TestClient(app, raise_server_exceptions=False) as client:
-        token = sign_in(client).json()["token"]
+        # The first one is refused too: its record is the one that cannot be written.
+        refused = [sign_in(client)]
         assert failed.wait(LONG)
 
-        refused = [sign_in(client), ask(client, token)]
+        refused += [sign_in(client), ask(client, token)]
 
-        assert [reply.status_code for reply in refused] == [503, 503]
+        assert [reply.status_code for reply in refused] == [503, 503, 503]
         assert not any(
             "token" in reply.json() or ANSWER in reply.text for reply in refused
         )
