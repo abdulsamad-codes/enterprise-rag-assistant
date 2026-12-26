@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.auth import COMPANY_PREFIX, TokenAuth
+from src.api.auth import COMPANY_PREFIX, TOKEN_TIME, TokenAuth
 from src.api.errors import too_many, unavailable
 from src.api.limits import GaveUp, LimitExceeded, Limits, LineFull, SignInLimiter, SignInLine
 from src.api.oidc import (
@@ -29,7 +29,30 @@ COOKIE_OPTIONS = {"path": OIDC_PATH, "httponly": True, "samesite": "lax", "secur
 # that a browser reports to the next site.
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
+# The chat page keeps its token in this cookie, so a reload does not sign anybody out. No script
+# can read it, and "strict" never sends it when another website starts the request. Browsers
+# accept a name with __Host- only for our own address.
+PAGE_COOKIE = "__Host-thalven"
+PAGE_COOKIE_OPTIONS = {"path": "/", "httponly": True, "samesite": "strict", "secure": True}
+# The second lock: a browser lets another website add this header only if we allow it.
+PAGE_HEADER = "X-Thalven-Page"
+
 bearer = HTTPBearer(auto_error=False)
+
+
+def from_page(http: Request) -> bool:
+    return http.headers.get(PAGE_HEADER) == "1"
+
+
+def sent_token(
+    http: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)
+) -> str | None:
+    """Return the token of a request: from its header, or from the cookie of the chat page."""
+    if "Authorization" in http.headers:
+        # It alone counts, even when it is wrong. Otherwise a program could act as whoever is
+        # signed in on the page.
+        return credentials.credentials if credentials else None
+    return http.cookies.get(PAGE_COOKIE) if from_page(http) else None
 
 
 class LoginRequest(BaseModel):
@@ -91,20 +114,18 @@ class SignInWays:
             raise HTTPException(status_code=404, detail="company sign-in is not configured")
         return ways
 
-    def verified_user(
-        self, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    ) -> tuple[str, str]:
+    def verified_user(self, token: str | None = Depends(sent_token)) -> tuple[str, str]:
         """Return the user ID and role from a valid token."""
-        return with_token(credentials, self.get().auth.identify)
+        return with_token(token, self.get().auth.identify)
 
 
-def with_token(credentials: HTTPAuthorizationCredentials | None, use):
+def with_token(token: str | None, use):
     """Pass the token to use(), and refuse a missing or invalid one."""
     # Invalid and expired tokens share one response to avoid revealing signature state.
-    if credentials is None:
+    if token is None:
         raise HTTPException(status_code=401, detail="invalid or expired token")
     try:
-        return use(credentials.credentials)
+        return use(token)
     except ValueError:
         raise HTTPException(status_code=401, detail="invalid or expired token") from None
 
@@ -116,6 +137,17 @@ async def in_own_thread(work, *args):
     threads that health checks need. The places in the line bound the slow ones.
     """
     return await to_thread.run_sync(work, *args, limiter=CapacityLimiter(1))
+
+
+def signed_in(http: Request, auth: TokenAuth, token: str) -> JSONResponse:
+    """Give a new token to a program, or put it out of reach of scripts for the chat page."""
+    if not from_page(http):
+        return JSONResponse({"token": token}, headers=PRIVATE)
+    reply = JSONResponse(auth.describe(token), headers=PRIVATE)
+    reply.set_cookie(
+        PAGE_COOKIE, token, max_age=int(TOKEN_TIME.total_seconds()), **PAGE_COOKIE_OPTIONS
+    )
+    return reply
 
 
 def nobody_there() -> Response:
@@ -159,7 +191,7 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
         if token is None:
             raise HTTPException(status_code=401, detail="invalid credentials")
         attempts.succeeded(request.username)
-        return {"token": token}
+        return signed_in(http, checker, token)
 
     async def company_step(http: Request, ways: SignIn, step) -> Response:
         """Run one step of a company sign-in and send the browser where it should go next.
@@ -247,14 +279,25 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
             )
         # Recorded before the token exists, so nobody holds one that the log does not show.
         records.sign_in(COMPANY_PREFIX + user, "success", request_id, "company")
-        return JSONResponse({"token": checker.issue(user, role)}, headers=PRIVATE)
+        return signed_in(http, checker, checker.issue(user, role))
+
+    @router.get("/auth/ways")
+    def ways():
+        """Tell the page which ways to sign in it should offer."""
+        found = sign_in.get()
+        return {"password": found.auth.has_local_accounts, "company": found.company is not None}
+
+    @router.get("/auth/me")
+    def me(token: str | None = Depends(sent_token)):
+        """Tell the page who is signed in. It asks this first after every reload."""
+        return JSONResponse(with_token(token, sign_in.get().auth.describe), headers=PRIVATE)
 
     @router.post("/auth/logout", status_code=204)
-    def logout(
-        http: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)
-    ) -> None:
+    def logout(http: Request, reply: Response, token: str | None = Depends(sent_token)) -> None:
         # End the token first: if the log then fails, the user is still signed out.
-        user = with_token(credentials, sign_in.get().auth.logout)
+        user = with_token(token, sign_in.get().auth.logout)
         records.sign_out(user, http.state.request_id)
+        if from_page(http):
+            reply.delete_cookie(PAGE_COOKIE, **PAGE_COOKIE_OPTIONS)
 
     return router

@@ -189,6 +189,15 @@ class TokenAuth:
         claims = self._claims(token)
         return claims["sub"], claims["role"]
 
+    def describe(self, token: str) -> dict:
+        """Return what the chat page shows about a valid token: who, which role, until when."""
+        claims = self._claims(token)
+        user, ends = claims["sub"], datetime.fromtimestamp(claims["exp"], timezone.utc)
+        return {
+            "user": user.removeprefix(COMPANY_PREFIX), "role": claims["role"],
+            "company": user.startswith(COMPANY_PREFIX), "expires": ends.isoformat(),
+        }
+
     def _claims(self, token: str) -> dict:
         """Return the claims of a valid token, or raise ValueError."""
         try:
