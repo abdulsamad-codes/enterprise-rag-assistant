@@ -5,6 +5,7 @@ sign_in.py, questions.py and health.py.
 """
 
 import asyncio
+import logging
 import os
 import sys
 import time
@@ -56,6 +57,19 @@ def _access_rules_in_use() -> str:
     )
 
 
+def _hide_queries(record: logging.LogRecord) -> bool:
+    """Cut each address in the web server's output at the "?".
+
+    After a company sign-in that part holds the one-time code or the ticket.
+    """
+    if isinstance(record.args, tuple):
+        # Every text is cut, so this does not depend on the order the web server uses.
+        record.args = tuple(
+            value.partition("?")[0] if isinstance(value, str) else value for value in record.args
+        )
+    return True
+
+
 def create_app(
     chunks: list[Chunk] | None = None,
     client_factory=model_client,
@@ -87,6 +101,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app):
+        # Here, because the web server sets up its output only after this file is loaded.
+        logging.getLogger("uvicorn.access").addFilter(_hide_queries)
         problem = startup_problem() or records.problem()
         # Raised here, outside any except block, so no other error is attached: the server
         # prints those too, and they can quote a path or a setting.

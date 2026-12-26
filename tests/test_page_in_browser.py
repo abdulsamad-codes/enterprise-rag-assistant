@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 
+from tests.test_company_sign_in_whole import CompanyUniversity, identity  # noqa: F401
 from tests.test_whole_system import (  # noqa: F401  (the fixtures are used by name)
     PASSWORD, ROOT, University, loaded, provider,
 )
@@ -45,4 +46,27 @@ def test_the_page_works_in_a_real_browser(loaded, provider, tmp_path):  # noqa: 
         )
     finally:
         university.kill()
+    assert done.returncode == 0, done.stdout[-6000:] + done.stderr[-2000:]
+
+
+def test_company_sign_in_works_in_a_real_browser(loaded, provider, identity, tmp_path):  # noqa: F811
+    """Run ui/browser/company.spec.ts. In this file, because two Chromes at once can use up the memory."""
+    if not (shutil.which("node") and RUNNER.is_file() and (UI / "dist" / "index.html").is_file()):
+        assert os.environ.get("BROWSER_TESTS") != "1", "Node.js, npm ci or npm run build is missing"
+        pytest.skip("the page is not built here")
+    provider.mode, identity.down = "good", False
+    service = CompanyUniversity(shutil.copytree(loaded, tmp_path / "university"), provider, identity)
+    # Company sign-in alone, as we recommend it.
+    service.settings |= {"PAGE_DIR": str(UI / "dist"), "API_LOCAL_ACCOUNTS": ""}
+    service.start()
+    try:
+        done = subprocess.run(
+            ["node", str(RUNNER), "test", "company.spec.ts"], cwd=UI, timeout=240, capture_output=True,
+            text=True, encoding="utf-8", env={
+                **service.settings, "PAGE_ADDRESS": service.settings["OIDC_UI_URL"].rstrip("/"),
+                "COMPANY_ADDRESS": identity.address, "BROWSER_OUTPUT": str(tmp_path / "pictures"),
+            },
+        )
+    finally:
+        service.kill()
     assert done.returncode == 0, done.stdout[-6000:] + done.stderr[-2000:]
