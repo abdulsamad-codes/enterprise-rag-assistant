@@ -10,7 +10,7 @@ Phase 3 is in progress. The command line supports ingestion, keyword search and 
 
 - **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
 - **Optional, off by default:** search by meaning with a local model ([design](docs/09-embeddings-design.md))
-- **Planned:** Streamlit, Docker
+- **Planned:** a chat page in React, Docker
 
 ## Setup and tests
 
