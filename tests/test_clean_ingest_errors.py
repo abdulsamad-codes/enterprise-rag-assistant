@@ -127,13 +127,14 @@ def test_a_refused_run_keeps_a_database_that_was_there(project, capsys):
     assert _document_ids("empty.db") == set()
 
 
-def test_pages_stored_before_a_failure_are_kept(project, capsys):
+def test_a_first_run_with_a_missing_page_leaves_no_database(project, capsys):
     rows = f"{GOOD_ROW}finance/later.md,finance,{CHECKSUM}\n"
     (project / cli.MANIFEST_PATH).write_text(HEADER + rows, encoding="utf-8")
 
     _error(capsys, "ingest", "--db", "chunks.db")
 
-    assert _document_ids("chunks.db") == {PAGE}
+    # Nothing was saved, not even the good page (FR-24), so the empty file goes too.
+    assert not (project / "chunks.db").exists()
 
 
 # --- A database file that cannot be used ------------------------------------------
