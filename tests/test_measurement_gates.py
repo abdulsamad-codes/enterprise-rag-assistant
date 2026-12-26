@@ -89,6 +89,7 @@ class SlowProvider:
     """Answers right after some seconds of a pretend clock, so no test really waits."""
 
     seconds, now, fails = 0.0, 0.0, False
+    model = "stand-in/model"
 
     def generate(self, prompt):
         SlowProvider.now += self.seconds
@@ -134,7 +135,7 @@ def benchmark(tmp_path, monkeypatch, capsys):
     }
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(bl, "GroqClient", SlowProvider)
+    monkeypatch.setattr(bl, "model_client", SlowProvider)
     monkeypatch.setattr(bl, "perf_counter", lambda: SlowProvider.now)
     monkeypatch.setattr(SlowProvider, "now", 0.0)
 
@@ -461,7 +462,7 @@ def test_the_urdu_check_names_its_code_and_set(tmp_path):
 def test_the_benchmark_names_its_code_questions_and_model(benchmark, monkeypatch):
     _code, report = benchmark(1.0)
     assert report["source"]["code"] == code_version(ROOT)
-    assert report["source"]["models"] == {"answering": bl.DEFAULT_MODEL}
+    assert report["source"]["models"] == {"answering": SlowProvider.model}
     # Its questions are in the code. Changing one must change the name of the set.
     ((name, before),) = report["source"]["question_sets"].items()
     monkeypatch.setattr(bl, "BENCHMARK_CASES", bl.BENCHMARK_CASES[:-1])
