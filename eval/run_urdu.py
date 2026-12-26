@@ -125,12 +125,14 @@ def _check_access(questions, readers, chunks, index, by_id) -> dict:
 
 
 def _measure(set_path: Path) -> dict:
+    from eval.source import source_of
     from src.retrieval.bm25 import BM25Index
 
     questions, readers, chunks = _load(set_path)
     index, by_id = BM25Index(chunks), {chunk.chunk_id: chunk for chunk in chunks}
     results = _search_results(questions, index, by_id)
     return {
+        "source": source_of([set_path]),
         "scores": _scores(results),
         "results": results,
         "access": _check_access(questions, readers, chunks, index, by_id),

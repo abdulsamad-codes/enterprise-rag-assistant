@@ -36,6 +36,7 @@ from types import SimpleNamespace
 
 import httpx
 
+from eval.source import source_of
 from src.api.limits import Limits, UsageLimiter
 from src.api.passwords import hash_password
 from src.core.chunk_store import ChunkStore
@@ -610,6 +611,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="rag-load-") as folder:
             corpus = prepare(Path(folder), max(arguments.users), arguments.pages)
             report = {
+                "source": source_of(models={"answering": "stand-in, no real model"}),
                 "conditions": {
                     "read_this_first": READ_THIS_FIRST,
                     "short_trial": short,
