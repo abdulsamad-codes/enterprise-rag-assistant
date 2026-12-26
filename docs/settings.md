@@ -69,7 +69,7 @@ Meant for development and emergencies.
 | Setting | Needed | Default | What it does |
 | --- | --- | --- | --- |
 | `API_LOCAL_ACCOUNTS` | For local accounts | off | `1` switches them on, `0` or nothing means off. |
-| `API_USERS_JSON` | For local accounts | none | Each name with its `password_hash` and `role`, as JSON. Make the hash with `python -m src.cli hash-password`. Plain passwords are refused. |
+| `API_USERS_JSON` | For local accounts | none | Each name with its `password_hash` and `role`, as JSON. Make the hash with `python -m src.cli hash-password`, which asks for at least 15 characters. Plain passwords, damaged hashes and hashes with other settings stop the start. If we raise the settings later, every local password needs a new hash. |
 
 ## Documents
 

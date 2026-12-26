@@ -1,0 +1,46 @@
+# Two invented organisations, used only by the Urdu questions. Not an example for a customer:
+# that is config/access.example.toml.
+departments = ["campus", "teaching", "exams", "registry", "company", "people", "finance", "engineering"]
+excluded_paths = []
+
+[roles]
+student = ["campus"]
+lecturer = ["campus", "teaching"]
+exam_office = ["campus", "exams"]
+registry = ["campus", "registry"]
+new_employee = ["company"]
+hr = ["company", "people"]
+finance = ["company", "finance"]
+engineer = ["company", "engineering"]
+
+[[paths]]
+path = "campus"
+department = "campus"
+
+[[paths]]
+path = "teaching"
+department = "teaching"
+
+[[paths]]
+path = "exams"
+department = "exams"
+
+[[paths]]
+path = "registry"
+department = "registry"
+
+[[paths]]
+path = "company"
+department = "company"
+
+[[paths]]
+path = "people"
+department = "people"
+
+[[paths]]
+path = "finance"
+department = "finance"
+
+[[paths]]
+path = "engineering"
+department = "engineering"

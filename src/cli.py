@@ -15,7 +15,7 @@ try:
 except ValueError as error:
     sys.exit(f"error: {error}")
 
-from src.api.passwords import MAX_PASSWORD_LENGTH, hash_password
+from src.api.passwords import hash_password, problem_with
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
 from src.core.query_log import count_repairs, log_files, log_period, verify_log
@@ -384,8 +384,9 @@ def _verify_log(args: argparse.Namespace) -> int:
 def _hash_password(_args: argparse.Namespace) -> int:
     # Asked for, never an argument: arguments stay in the shell history.
     password = getpass.getpass("Password: ")
-    if not 0 < len(password) <= MAX_PASSWORD_LENGTH:
-        return _fail(f"a password must have 1 to {MAX_PASSWORD_LENGTH} characters", 1)
+    problem = problem_with(password)
+    if problem:
+        return _fail(problem, 1)
     if getpass.getpass("Again: ") != password:
         return _fail("the two passwords differ", 1)
     print(hash_password(password))

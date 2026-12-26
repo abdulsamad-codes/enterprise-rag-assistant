@@ -52,7 +52,8 @@ $env:ACCESS_CONFIG_PATH = "demo"  # Or the path of your access file, the same as
 $env:GROQ_API_KEY = Read-Host "Groq API key"
 $env:API_TOKEN_SECRET = & $python -c "import secrets; print(secrets.token_urlsafe(48))"
 
-# One local account. The second line asks for its password twice.
+# One local account. The second line asks for its password twice: at least 15 characters, best
+# several unrelated words. If it shows an error, run that line again.
 $env:API_LOCAL_ACCOUNTS = "1"
 $hash = & $python -m src.cli hash-password
 $env:API_USERS_JSON = @{ alice = @{ password_hash = "$hash"; role = "hr" } } | ConvertTo-Json -Compress
