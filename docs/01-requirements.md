@@ -128,7 +128,7 @@ Capacity targets are based on measurements taken on a laptop on 23 December 2026
 
 | ID | Priority | Requirement | Target |
 | --- | --- | --- | --- |
-| NFR-08 | P1 | Password storage | Any local password is stored only as an Argon2id hash, using at least OWASP's minimum settings (19 MiB memory, 2 iterations, parallelism 1) |
+| NFR-08 | P1 | Password storage | Any local password is stored only as an Argon2id hash with OWASP's minimum settings (19 MiB memory, 2 iterations, parallelism 1), the same for every account. A new password has at least 15 characters and is not an obvious one |
 | NFR-09 | P1 | Encryption | All network traffic uses TLS. Documents, logs and backups are encrypted at rest |
 | NFR-10 | P1 | Model provider data | Provider retention of prompts and answers is switched off where offered, and training on them is excluded by contract. The provider, its storage region and what is sent are documented for the customer |
 | NFR-11 | P1 | Retention and deletion | Retention periods are configurable for logs and backups. A deleted document is gone from the store and indexes at once, and from backups when they expire |
@@ -215,7 +215,7 @@ Every requirement ID appears exactly once. Each row names the code that implemen
 | FR-23 | `src/generation/answer.py` (`LLMClient`) | `tests/test_answer.py` | Partly met. The provider can be replaced, but only by changing code. |
 | FR-24 | `src/core/chunk_store.py` | `tests/test_chunk_store.py` | Partly met. Each document is replaced as a whole, but a failed run can leave a mix of old and new documents. |
 | FR-25 | `src/core/config.py` (`load_access_config`), `src/ingestion/departments.py`, `src/ingestion/manifest.py`, `config/access.example.toml` | `tests/test_access_config.py`, `tests/test_access_choice.py`, `tests/test_departments.py`, `tests/test_customer_manifest.py`, `tests/test_startup.py`, `tests/test_stored_labels.py` | Met. The file named by `ACCESS_CONFIG_PATH` replaces the demo tables, and a wrong file stops the service. |
-| NFR-08 | `src/api/passwords.py`, `src/api/auth.py`, `src/cli.py` (`hash-password`) | `tests/test_passwords.py` | Met. If the settings hold a plain password or a weaker hash, nobody can sign in until it is fixed. |
+| NFR-08 | `src/api/passwords.py`, `src/api/auth.py`, `src/cli.py` (`hash-password`) | `tests/test_passwords.py`, `tests/test_password_rules.py` | Met. If the settings hold a plain password, a damaged hash or a hash with other settings, the service does not start until it is fixed. The rules for a new password work only in the `hash-password` command and do not fully meet NIST SP 800-63B-4 (`docs/known-limits.md`). |
 | NFR-09 | Nothing. | Nothing. | Not met. |
 | NFR-10 | Nothing. | Nothing. | Not met. |
 | NFR-11 | `src/core/query_log.py` | `tests/test_api.py::test_a_deleted_document_stops_being_served_without_a_restart` | Partly met. A deleted document leaves the store and stops being served. Logs rotate, but the retention period is fixed in code, and there are no backups yet. |

@@ -46,6 +46,8 @@ Test names are files in `tests/`, followed by the test.
 
 - Company sign-in with OpenID Connect. The provider's signature, issuer, audience and one-time values are checked. Someone in no listed group is refused.
 - Local accounts are off by default. Their passwords are stored only as Argon2id hashes, and ten attempts in 15 minutes block a name until the oldest one expires.
+- Known and unknown names get the same reply after the same password check. The service does not start with a damaged hash or one with other settings, because either could show which names exist.
+- A new local password needs at least 15 characters, and obvious ones are refused.
 - When many people sign in at the same moment, they wait in a line that is limited in length and time. Password sign-in and company sign-in have separate places and lines, so a flood of false passwords does not keep company users out.
 - A request body must arrive within 10 seconds, so slow senders cannot hold connections open with half a body.
 - The role is fixed on the server and signed into a token that lasts 30 minutes. Signing out ends the token at once.
@@ -55,6 +57,7 @@ Test names are files in `tests/`, followed by the test.
 - `test_oidc.py::test_an_id_token_signed_with_another_key_is_refused`, `::test_a_user_in_no_listed_group_is_refused`
 - `test_company_sign_in.py::test_local_accounts_are_off_by_default`
 - `test_passwords.py::test_a_plain_password_in_the_settings_is_refused`
+- `test_password_rules.py::test_a_damaged_hash_stops_the_start`, `::test_every_name_causes_the_same_work`, `::test_a_password_under_15_characters_is_refused`, `::test_a_password_that_is_guessed_first_is_refused`
 - `test_audit_log.py::test_password_guessing_is_stopped`
 - `test_sign_in_line.py::test_a_full_password_line_does_not_delay_company_sign_in`, `::test_many_guesses_at_once_cannot_fill_the_line_with_one_name`, `::test_passwords_of_waiting_people_are_never_shown`
 - `test_anonymous_floods.py::test_a_body_that_never_ends_is_refused_in_time`, `::test_company_users_can_sign_in_during_a_flood_and_are_logged`
@@ -66,6 +69,7 @@ Test names are files in `tests/`, followed by the test.
 - Company sign-in has been tested only against a simulated provider, never a real one.
 - Someone removed from a company group keeps the old role until their token ends, up to 30 minutes.
 - The line does not stop a flood. Someone who sends many false sign-ins with different names can fill it, and real users of the same way to sign in are then refused. Starting a company sign-in needs no account, so that line can be filled too.
+- The rules for a new local password do not fully meet NIST SP 800-63B-4: leaked passwords and the username are not checked. They work only in the `hash-password` command, so nobody can see that an older hash belongs to a short password. [More about local passwords](known-limits.md#service).
 - A second sign-in step for local accounts is not built. With company sign-in, your provider can require one.
 - Encrypted connections (TLS) are not built into the service. It needs a proxy in front that provides them and limits requests per address.
 - The service never sees a request whose headers are only half sent, so it cannot end one. The proxy must limit how long the headers may take.

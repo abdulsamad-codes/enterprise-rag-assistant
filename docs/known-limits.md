@@ -90,6 +90,10 @@ These are not recorded by any test. They were found by review, so there is no ru
 
 - Questions asked while an ingestion is running can be answered from a mix of old and new documents. The service follows every committed change, and ingestion commits one document at a time. The mix disappears within a minute of the run finishing, but remains after a run that failed part way. FR-24 covers this.
 - Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this when local accounts stay off.
+- The rule against common passwords is short and built in. It does not check leaked passwords or the username, so it does not fully meet NIST SP 800-63B-4. Choose several unrelated words, and never a password that is used somewhere else.
+- The rules for a new password work only in the `hash-password` command. A hash does not show how long its password was, so nobody can see that an older hash, or one made with another tool, belongs to a short password. Make a new hash for every local account whose password may be short.
+- Only hashes with exactly our Argon2id settings are accepted. A stronger hash is refused too, and if we raise the settings later, every local password needs a new hash before the service starts.
+- A hash in which one letter was replaced by another valid letter cannot be recognised as damaged. The service starts, and that user is told that the password is wrong.
 - A ticket from company sign-in is not tied to the browser that receives it. Someone could send a colleague a link with their own fresh ticket, and the colleague would then be signed in as the sender. It gives no access to the colleague's documents, and works once within 60 seconds. The interface should show who is signed in.
 - Live tokens are remembered in memory, so a restart signs everyone out, and a second API worker would refuse tokens issued by the first. Version 1 runs one worker.
 - Failed sign-ins are limited per name, not in total. A flood of false passwords with random names still writes a line for each attempt, so the proxy in front of the service must limit requests per address.
