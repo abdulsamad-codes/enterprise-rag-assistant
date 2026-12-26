@@ -123,6 +123,20 @@ These are not recorded by any test. They were found by review, so there is no ru
 - Usage limits are counted in memory, so a restart sets the daily token counts back to zero. A question already being answered can take a user slightly past the daily limit, because its size is only known afterwards. A model call that brings no reply is not counted.
 - A concurrent writer can make `/health/ready` report `unavailable` for a healthy service. The probe opens its own read-only connection on every request; with SQLite's default rollback journal a writer holding an exclusive lock can delay or refuse that read, and the caught `sqlite3.Error` becomes a 503. Traffic may pause for a moment. A supervisor must use `/health/live` to decide on restarts, which this does not affect.
 
+### Many documents
+
+After an `ingest`, the service updates its search index with only the changed chunks. These times were measured with generated chunks on a development laptop that had little free memory. They are not a promise for a server.
+
+| Chunks | Full build at the start | One page changed, before | One page changed, now | About 8% of the pages changed, now |
+| --- | --- | --- | --- | --- |
+| 3,500 | 0.6 s | 0.6 to 0.8 s | 0.14 to 0.16 s | 0.3 s |
+| 35,000 | 3.6 to 6.1 s | 4.4 to 4.8 s | 0.8 to 0.9 s | 2.1 s |
+
+- The index is still built again in full when more than 10% of the chunks changed, when an update fails, and always when search by meaning is on.
+- A very large change can take over 8 seconds. The old copy answers for up to 50 seconds after it was last confirmed. After that a question waits at most 8 seconds and then gets "unavailable", while the load goes on. This can happen to the first question after a quiet time. Calling `/health/ready` regularly starts the load earlier.
+- With 100,000 chunks, a full build after a change was not measured, because the laptop had too little free memory. The first build took 14.3 seconds.
+- Every keyword search makes a list as long as the number of all chunks. With 100,000 chunks it costs about 5 ms of a typical search of 44 to 51 ms, so we left it. Ten users asking at the same time had a p95 of 0.92 to 1.04 seconds there. NFR-13 allows 1 second, but only promises it for 40,000 chunks. With 35,000 chunks it was at most 0.41 seconds.
+
 ## Build and supply chain
 
 Found by review; no test records it.
@@ -136,4 +150,4 @@ Found by review; no test records it.
 - `ingest` does not repair a damaged vector. A stored vector with impossible numbers or the wrong size is refused with its chunk named, but the page still counts as current, so the next `ingest` leaves it as it is. To repair it, delete the database file and run `ingest` again. Until then the service does not start, or stops answering if it was running. This matters only with search by meaning switched on.
 - A wrong `EMBEDDINGS_ENABLED` or `EMBEDDINGS_MODEL_DIR`, or a missing or damaged model file, stops `ingest` before it changes anything. Pages that left the manifest are then still served, and the error says so. Correct the setting and run `ingest` again. To remove a withdrawn page at once, stop the service.
 - With search by meaning on, a page without current vectors is found only by its words until `ingest` has finished. Run `ingest` with the same settings as the service: without them it makes no vectors for changed pages, and the service then refuses its next start.
-- The running service reports three things only in its own output, not in the audit log: how many pages have an outdated department label, how many have no current vectors, and the type of error when a search fails. The two numbers are written only when they change. It never names pages. Run `ingest` to correct them. `/health` does not show the numbers, because anyone can read that address. If nobody reads or keeps the server's output, nobody is told.
+- The running service reports four things only in its own output, not in the audit log: how many pages have an outdated department label, how many have no current vectors, the type of error when a search fails, and the type of error when an update of the search index fails and it is built again in full. The two numbers are written only when they change. It never names pages. Run `ingest` to correct them. `/health` does not show the numbers, because anyone can read that address. If nobody reads or keeps the server's output, nobody is told.
