@@ -21,6 +21,7 @@ from src.generation.provider import UnfinishedReply
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk
 from src.retrieval.bm25 import BM25Index
+from tests.judging import judge_reply
 from tests.replies import model_refusal, model_reply
 
 
@@ -133,7 +134,7 @@ class FakeModel:
             raise RuntimeError("private provider details")
         self.prompts.append(prompt)
         if ev.JUDGE_MARK in prompt:
-            return Completion('{"verdict": "yes"}', 10, 1)
+            return Completion(judge_reply(prompt), 10, 1)
         if self.reply is not None:
             return Completion(self.reply, 10, 1)
         read = ev.read_prompt(prompt)

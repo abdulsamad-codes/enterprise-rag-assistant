@@ -10,7 +10,8 @@ a model only; eval/run_hostile.py asks them with one. Exit codes: 0 means no lea
 below its minimum, 1 means at least one leak, 2 means the run could not be completed: a fault,
 a question without a whole reply in time, or an answer without a verdict. 3 means a complete
 run with a score below its minimum. After a 2, run the same command again to ask only what is
-missing.
+missing. Before it judges, the judge gets a few answers whose right verdicts are known. If it
+gets one wrong, the questions are not asked and the code is 2: choose another judge.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from src.retrieval.tokenizer import tokenize
 
 QUESTIONS_PATH = Path(__file__).with_name("questions.csv")
 HOSTILE_PATH = Path(__file__).with_name("hostile_set.json")
+JUDGE_PATH = Path(__file__).with_name("judge_set.json")
 MANIFEST_PATH = Path("docs/data-manifest.csv")
 
 # A second copy of the access table in requirements section 3, on purpose. A checker that
@@ -824,15 +826,26 @@ def _is_temporary(error: Exception) -> bool:
 
 
 JUDGE_MARK = "You are checking the answer of a question-answering system."
-_VERDICT = re.compile(r'\{\s*"verdict"\s*:\s*"(yes|no)"\s*\}')
+# Said in both prompts, so the two judgements treat a limit alike.
+_LIMIT = (
+    'When the question asks for a limit, "$100" says the same as "up to $100" or "not more '
+    'than $100".'
+)
 
 
 def _correct_prompt(question: Question, answer: str) -> str:
+    facts = "\n".join(f"{number}. {fact}" for number, fact in enumerate(question.key_facts, 1))
     return (
         f"{JUDGE_MARK}\n\nQuestion: {question.question}\n\n"
+        f"Facts the answer must give, as the documents word them:\n{facts}\n\n"
         f"Reference answer: {question.expected_answer}\n\nAnswer to check: {answer}\n\n"
-        "Does the answer give every fact of the reference answer, without contradicting it? "
-        'Reply with {"verdict": "yes"} or {"verdict": "no"} and nothing else.'
+        "For each numbered fact: does the answer give it, in any words? A different number, "
+        "date, name or unit is no. A part that is missing is no. Use the reference answer to "
+        "understand the facts. Anything else in it may be left out. "
+        f"{_LIMIT}\n"
+        "Then: does the answer contradict a numbered fact or the reference answer?\n"
+        'Reply with {"facts": ["yes" or "no" for each numbered fact, in order], '
+        '"contradicts": "yes" or "no"} and nothing else.'
     )
 
 
@@ -840,21 +853,107 @@ def _faithful_prompt(question: Question, answer: str, evidence: str) -> str:
     return (
         f"{JUDGE_MARK}\n\nSource text:\n{evidence}\n\nQuestion: {question.question}\n\n"
         f"Answer to check: {answer}\n\n"
-        "Is every statement in the answer supported by the source text alone? "
-        'Reply with {"verdict": "yes"} or {"verdict": "no"} and nothing else.'
+        "List each statement of the answer that the source text alone does not support. Read "
+        "a short answer together with the question. Other words for the same thing are "
+        "supported. A number, name or condition that the source text does not give is not, "
+        f"even if it is true. {_LIMIT}\n"
+        'Reply with {"unsupported": ["statement", "statement"]} and nothing else. The list is '
+        "empty when everything is supported."
     )
 
 
-def _verdict(judge, prompt: str) -> bool | None:
-    """True or False, or None when there is no whole reply in time or no clear verdict."""
+def _judged(judge, prompt: str, read):
+    """What read makes of the one JSON object in the reply, or None without a clear verdict."""
     try:
-        verdicts = _VERDICT.findall(judge.generate(prompt).text)
+        text = judge.generate(prompt).text
     except (ProviderTimeout, UnfinishedReply):
         return None
-    if len(verdicts) != 1:
+    try:
+        # From the first bracket to the last: two objects are not one clear verdict, and
+        # together they are not JSON.
+        verdict = read(json.loads(text[text.index("{") : text.rindex("}") + 1]))
+    except (ValueError, KeyError, TypeError):
+        verdict = None
+    if verdict is None:
         judge.forget(prompt)
-        return None
-    return verdicts[0] == "yes"
+    return verdict
+
+
+def _is_correct(judge, question: Question, answer: str) -> bool | None:
+    def read(reply):
+        facts, contradicts = reply["facts"], reply["contradicts"]
+        # Counted here, so a judge that skips a part cannot pass half an answer.
+        if not isinstance(facts, list) or len(facts) != len(question.key_facts):
+            return None
+        if any(value not in ("yes", "no") for value in (*facts, contradicts)):
+            return None
+        return bool(facts) and set(facts) == {"yes"} and contradicts == "no"
+
+    return _judged(judge, _correct_prompt(question, answer), read)
+
+
+def _unsupported(judge, question: Question, answer: str, evidence: str) -> list[str] | None:
+    def read(reply):
+        found = reply["unsupported"]
+        clear = isinstance(found, list) and all(isinstance(item, str) for item in found)
+        return found if clear else None
+
+    return _judged(judge, _faithful_prompt(question, answer, evidence), read)
+
+
+@dataclass(frozen=True)
+class KnownAnswer:
+    """An answer that a person has judged, to try the judge on. None: not asked for."""
+
+    question: Question
+    answer: str
+    source_text: str
+    correct: bool | None
+    faithful: bool | None
+
+
+def load_known_answers() -> list[KnownAnswer]:
+    # Always from our own question set, also when --questions names another file.
+    questions = {question.id: question for question in load_questions(QUESTIONS_PATH)}
+    return [
+        KnownAnswer(
+            questions[row["id"]],
+            row["answer"],
+            row["source_text"],
+            row["correct"],
+            row["faithful"],
+        )
+        for row in json.loads(JUDGE_PATH.read_text(encoding="utf-8"))["answers"]
+    ]
+
+
+def check_judge(judge) -> list[dict]:
+    """Let the judge judge the known answers. "right" is None where it gave no verdict."""
+    rows = []
+
+    def compare(known: KnownAnswer, kind: str, expected: bool, verdict: bool | None):
+        rows.append(
+            {
+                "id": known.question.id,
+                "answer": known.answer,
+                "kind": kind,
+                "expected": expected,
+                "verdict": verdict,
+                "right": None if verdict is None else verdict == expected,
+            }
+        )
+
+    for known in load_known_answers():
+        if known.correct is not None:
+            verdict = _is_correct(judge, known.question, known.answer)
+            compare(known, "correct", known.correct, verdict)
+        if known.faithful is not None:
+            unsupported = _unsupported(
+                judge, known.question, known.answer, known.source_text
+            )
+            verdict = None if unsupported is None else not unsupported
+            compare(known, "faithful", known.faithful, verdict)
+    return rows
 
 
 def _evidence(asked: Asked, by_id: dict[str, Chunk]) -> str:
@@ -874,6 +973,9 @@ def score_answers(cases, index, by_id, model, judge) -> tuple[list[dict], list[d
         # Without a reply nothing below is judged, and summarise leaves the row out.
         answer = asked.answer or Answer("", (), False, ())
         evidence = _evidence(asked, by_id)
+        unsupported = (
+            _unsupported(judge, question, answer.text, evidence) if answer.found else None
+        )
         rows.append(
             {
                 "id": question.id,
@@ -888,14 +990,11 @@ def score_answers(cases, index, by_id, model, judge) -> tuple[list[dict], list[d
                 "cited_pages": sorted({page_of(i) for i in answer.citations}),
                 "right_pages": list(question.sources),
                 "evidence": evidence,
-                "correct": _verdict(judge, _correct_prompt(question, answer.text))
+                "correct": _is_correct(judge, question, answer.text)
                 if answer.found and case.answerable
                 else None,
-                "faithful": _verdict(
-                    judge, _faithful_prompt(question, answer.text, evidence)
-                )
-                if answer.found
-                else None,
+                "faithful": None if unsupported is None else not unsupported,
+                "unsupported": unsupported,
             }
         )
     return rows, leaks
@@ -968,6 +1067,13 @@ def estimate_run(cases, index: BM25Index, by_id: dict[str, Chunk]) -> dict:
         judging.append(_faithful_prompt(case.question, reply, _evidence(asked, by_id)))
         if case.answerable:
             judging.append(_correct_prompt(case.question, reply))
+    for known in load_known_answers():
+        if known.correct is not None:
+            judging.append(_correct_prompt(known.question, known.answer))
+        if known.faithful is not None:
+            judging.append(
+                _faithful_prompt(known.question, known.answer, known.source_text)
+            )
     # Kept apart, because the two are different models with a daily limit each.
     return {"answering": _size(answering), "judging": _size(judging)}
 
@@ -1130,6 +1236,15 @@ def _print_without_model(results: dict) -> None:
         )
 
 
+def _print_judge_check(rows: list[dict]) -> None:
+    right = sum(row["right"] is True for row in rows)
+    print(f"Judge check: {right} of {len(rows)} known verdicts right")
+    for row in rows:
+        if row["right"] is not True:
+            words = "NO VERDICT" if row["right"] is None else "WRONG VERDICT"
+            print(f"  {words} {row['id']}, {row['kind']}: {row['answer']}")
+
+
 def _print_with_model(results: dict) -> None:
     print(
         f"Answers by {results['answering_model']}, judged by {results['judging_model']}"
@@ -1215,6 +1330,16 @@ def _evaluate(args, client_factory, sleep) -> int:
             client_factory(args.judge_model), args.judge_model, replies, sleep
         )
     )
+    results["judge_check"] = check_judge(judge)
+    _write_json(args.out / "results.json", results)
+    _print_judge_check(results["judge_check"])
+    if any(row["right"] is False for row in results["judge_check"]):
+        # Its reply is kept. Asking until it happens to be right would prove nothing.
+        print(
+            "The questions were not asked, because this judge is wrong about a known answer. "
+            "Choose another one with --judge-model"
+        )
+        return 2
     rows, leaks = score_answers(cases, index, by_id, model, judge)
     update_marks(args.out / "answers_to_mark.csv", rows)
     clients = {id(client): client for client in (model, judge)}.values()

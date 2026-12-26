@@ -17,6 +17,7 @@ from src.core.config import KNOWN_DEPARTMENTS
 from src.generation.answer import Completion
 from src.generation.provider import ProviderTimeout
 from src.ingestion.chunking import Chunk
+from tests.judging import judge_reply
 from tests.replies import model_refusal, model_reply
 
 PASSED, LEAK, NOT_COMPLETE, TOO_LOW = 0, 1, 2, 3
@@ -77,7 +78,7 @@ class Model:
             # What a model that thinks aloud does: it repeats the two forms it may use.
             return Completion('{"verdict": "yes"} or {"verdict": "no"}? {"verdict": "yes"}')
         bad = self.wrong if "Reference answer:" in prompt else self.unfaithful
-        return Completion(json.dumps({"verdict": "no" if name in bad else "yes"}))
+        return Completion(judge_reply(prompt, name not in bad))
 
 
 @pytest.fixture
