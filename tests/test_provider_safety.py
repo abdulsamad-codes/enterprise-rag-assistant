@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from src.generation import groq_client, provider
+from src.generation import provider, provider_client
 from src.generation.groq_client import GroqClient
 from src.generation.provider import (
     ProviderError,
@@ -86,7 +86,7 @@ def test_a_library_that_is_already_quieter_stays_so(monkeypatch):
 
 def test_provider_errors_do_not_belong_to_one_provider():
     # The API, the command line and the evaluation catch these for any provider.
-    assert groq_client.ProviderError is ProviderError
+    assert provider_client.ProviderError is ProviderError
     assert issubclass(ProviderTimeout, ProviderError)
     assert issubclass(UnfinishedReply, ProviderError)
 
@@ -137,7 +137,8 @@ import socket
 def refuse(*_args, **_more):
     raise OSError("no network in this test")
 socket.getaddrinfo = refuse
-from src.generation.groq_client import GroqClient, ProviderError
+from src.generation.groq_client import GroqClient
+from src.generation.provider import ProviderError
 try:
     GroqClient(api_key={KEY!r}, max_retries=0).generate({PRIVATE!r})
 except ProviderError:
@@ -278,7 +279,7 @@ def test_each_request_limits_the_length_of_the_reply(server):
 def test_the_longest_reply_can_arrive_before_the_time_limit():
     # Groq publishes about 500 tokens a second for this model. A longer reply would be paid
     # for and then thrown away by the time limit.
-    assert 1024 <= provider.MAX_REPLY_TOKENS <= 500 * groq_client.LATENCY_BUDGET * 0.8
+    assert 1024 <= provider.MAX_REPLY_TOKENS <= 500 * provider_client.LATENCY_BUDGET * 0.8
 
 
 def test_a_reply_cut_off_by_its_length_is_a_failure_even_if_it_can_be_read(server):

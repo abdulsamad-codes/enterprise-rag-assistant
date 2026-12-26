@@ -24,12 +24,8 @@ from fastapi.testclient import TestClient
 from src.api.app import create_app
 from src.api.auth import TokenAuth
 from src.core.chunk_store import ChunkStore
-from src.generation.groq_client import (
-    DEFAULT_MAX_RETRIES,
-    DEFAULT_MODEL,
-    DEFAULT_TIMEOUT,
-    GroqClient,
-)
+from src.generation.groq_client import DEFAULT_MODEL, GroqClient
+from src.generation.provider_client import DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT
 
 
 @dataclass(frozen=True)

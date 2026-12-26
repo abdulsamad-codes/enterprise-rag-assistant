@@ -35,13 +35,9 @@ from src.core.chunk_store import ChunkStore
 from src.core.config import allowed_departments
 from src.generation.answer import Completion, answer_question
 from src.generation.citations import Answer, NOT_FOUND
-from src.generation.groq_client import (
-    DEFAULT_MODEL,
-    LATENCY_BUDGET,
-    GroqClient,
-    ProviderError,
-    ProviderTimeout,
-)
+from src.generation.groq_client import DEFAULT_MODEL, GroqClient
+from src.generation.provider import ProviderError, ProviderTimeout
+from src.generation.provider_client import LATENCY_BUDGET
 from src.generation.prompt import DOCUMENTS_END, DOCUMENTS_START, build_prompt, fit_passages
 from src.generation.safe_text import safe_answer, without_hidden
 from src.generation.provider import UnfinishedReply

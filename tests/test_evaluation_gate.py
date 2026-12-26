@@ -15,7 +15,7 @@ from eval import run_hostile as rh
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS
 from src.generation.answer import Completion
-from src.generation.groq_client import ProviderTimeout
+from src.generation.provider import ProviderTimeout
 from src.ingestion.chunking import Chunk
 from tests.replies import model_refusal, model_reply
 
