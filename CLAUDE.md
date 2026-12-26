@@ -70,16 +70,17 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 
 ## Folders outside the repo (`F:\Project\`)
 
-| Path                                                    | What it is                                                                                                                      |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `handbook-source/`                                      | Clone of the GitLab Handbook at the pinned commit `2c77a1f5...`. Its own `AGENTS.md`/`CLAUDE.md` belong to GitLab; ignore them. |
-| `Project Helping Material/chunking-audit.json`          | Output of an earlier chunking audit (keys: `summary`, `first_lines`, `pages`, `chunks`). Reference only.                        |
-| `Project Helping Material/workspace-file-inventory.csv` | Old file inventory (paths say `F:\Industry\...`, an earlier location). Reference only.                                          |
-| `Project Helping Material/pytest-session-*`             | Leftover pytest temp folders; some are access-denied. Ignore.                                                                   |
-| `enterprise-rag-assistant/`                             | Clone of the main session.                                                                                                      |
-| `erag-*/`                                               | Clones of the other sessions. Each session works only in its own clone.                                                         |
-| `review/`                                               | Briefs for the sessions.                                                                                                        |
-| `pdf-samples/`                                          | Real Urdu PDFs and the notes of the PDF trial. Reference only.                                                                  |
+| Path                        | What it is                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `enterprise-rag-assistant/` | The product, and the main session's folder.                                                                                     |
+| `handbook-source/`          | Clone of the GitLab Handbook at the pinned commit `2c77a1f5...`. Its own `AGENTS.md`/`CLAUDE.md` belong to GitLab; ignore them. |
+| `models/granite97m/`        | The local model for search by meaning. `EMBEDDINGS_MODEL_DIR` names this folder when it is switched on.                         |
+| `pdf-samples/`              | Real Urdu PDFs and the notes of the PDF trial. `university/` is for the university's public PDFs.                               |
+| `review/`                   | Private review notes, briefs and open work. Never copy them into this repo.                                                     |
+| `reference/`                | An earlier chunking audit, an old file inventory and the results of the search by meaning trial. Reference only.                |
+| `logo/`                     | Logo files, for later.                                                                                                          |
+| `erag-eval/`                | Clone of the Evaluation session, kept until the slow disk work is finished.                                                     |
+| `start-thalven.ps1`         | Starts the demo on this laptop.                                                                                                 |
 
 ## Repo state
 
