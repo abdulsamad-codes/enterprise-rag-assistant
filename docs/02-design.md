@@ -20,7 +20,7 @@ Derived from the requirements. Every design decision below serves one of these:
 
 ```
                     ┌────────────────────────────┐
-                    │  Streamlit UI (thin client)│
+                    │  Chat page in React (thin) │
                     │  login form + chat box     │
                     └─────────────┬──────────────┘
                                   │  HTTPS + Bearer token
@@ -48,7 +48,7 @@ Derived from the requirements. Every design decision below serves one of these:
         Ingestion CLI: documents → parse → chunk → tag
 ```
 
-**Planned, not built:** the Streamlit UI. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
+**Planned, not built:** the chat page. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
 
 ## 3. Data Flows
 
@@ -372,7 +372,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 | Keyword search | BM25 | Catches exact terms that meaning search misses | A stale index could leak restricted text | Single chunk store, index rebuilt from it, department filter in the search, a copy that cannot be confirmed for 50 seconds is not used |
 | Reranker (postponed) | Small cross-encoder, CPU | Measurable quality gain | Too slow today: 1.3 to 1.9 seconds at p95 for 10 results on a development laptop, where NFR-13 allows 0.25 | Try again on server hardware or with a faster model |
 | LLM            | Groq, free tier          | Free, fast, already used                       | Rate limits can crash evaluation runs                                                            | Concurrency cap, retry with backoff, result caching; LLM behind an interface                                                                                            |
-| UI             | Streamlit                | Fast to build                                  | Re-runs the script on every action; session state is fragile                                     | UI holds only the token; all permission checks are in the backend                                                                                                       |
+| UI (planned) | Web page in React, replacing the earlier choice of Streamlit | Full control over right-to-left Urdu, accessibility and safe display of answers | More code and more packages to keep safe | The page holds only the token; all permission checks are in the backend. Few packages, with locked versions |
 | Embeddings (off by default) | Local Granite Embedding 97M Multilingual R2 | Free; no data leaves the machine for this step; many languages | A question that matches no word also reaches the LLM provider | Off by default; measured in the embeddings design; replaceable |
 
 ## 9. Planned Project Structure

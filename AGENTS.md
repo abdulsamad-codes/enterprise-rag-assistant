@@ -41,9 +41,9 @@ A production-style RAG assistant that answers employee questions from company do
 
 ### Planned stack
 
-Python 3.12, FastAPI, SQLite chunk store, BM25 keyword search, local embeddings (Granite 97M) with vectors in the chunk store, Groq, Anthropic or OpenAI behind an `LLMClient` interface, Streamlit UI, Docker later. A reranker may follow.
+Python 3.12, FastAPI, SQLite chunk store, BM25 keyword search, local embeddings (Granite 97M) with vectors in the chunk store, Groq, Anthropic or OpenAI behind an `LLMClient` interface, a chat page in React, Docker later. A reranker may follow.
 
-Built so far: FastAPI, BM25, the three model providers, the SQLite chunk store, and search by meaning with the local embeddings, merged with BM25 (design: `docs/09-embeddings-design.md`). Search by meaning is off by default. The reranker, Streamlit and Docker are not built.
+Built so far: FastAPI, BM25, the three model providers, the SQLite chunk store, and search by meaning with the local embeddings, merged with BM25 (design: `docs/09-embeddings-design.md`). Search by meaning is off by default. The reranker, the chat page and Docker are not built.
 
 The model provider is a setting (`MODEL_PROVIDER`: `groq`, `anthropic` or `openai`; see `docs/settings.md`). Without it, Groq is used with the model `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/groq_client.py`. No live call has been made to Anthropic or OpenAI yet. This plan originally said Llama 3.3 70B, but Groq serves no Llama model to this project's API key, checked against the provider's own model list on 19 Dec 2026. The model id is configuration, not design: `MODEL_NAME` changes it without a code change.
 
@@ -113,9 +113,9 @@ update it as items land. The summary below is the headline only.
 
 - The evaluation of search by meaning, off and on, and its measurements on a server (item 24). Then the reranker and the "not found" threshold (item 25).
 - The evaluation with a real model (item 26). It needs Abdul's approval.
-- Streamlit chat interface and Docker (items 27 and 28).
+- The chat page in React and Docker (items 27 and 28).
 - Conversation memory (item 37), last before the first release.
-- Gemini as a further provider (item 36). Several roles for one person (item 38) and the university PDFs (item 39) come later.
+- Gemini as a further provider (item 36). Several roles for one person (item 38) and the university PDFs (item 39) come later. So do a model on the customer's own server (item 40) and the guides and security pack for customers (item 41).
 
 Gaps in the current code are in `docs/known-limits.md`. Ten of them are recorded as strict `xfail` in `tests/test_known_gaps*.py`: each is a runnable specification, so fixing one makes its test pass and the marker comes off. One that encodes a design decision that has not been made needs Abdul's call before anyone implements it.
 
