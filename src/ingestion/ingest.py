@@ -2,7 +2,7 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.core.chunk_store import ChunkStore, PageVectors
+from src.core.chunk_store import ChunkStore, DocumentChange, PageVectors
 from src.core.config import KNOWN_DEPARTMENTS
 from src.ingestion.chunking import CHUNKING_VERSION, Chunk, chunk_document, chunk_pdf
 from src.ingestion.departments import department_for
@@ -70,6 +70,9 @@ def ingest(
     model: EmbeddingModel | None = None,
 ) -> IngestReport:
     """Make the store match the manifest, and report what this run did.
+
+    If a page fails, the store keeps the previous text of every page. Only access that was taken
+    away stays away: pages that left the manifest or moved to another department.
 
     With a model, every page then gets current vectors. The store must be opened with vectors.
     """
@@ -142,6 +145,8 @@ def ingest(
             store.delete_document(source_path)
 
     report = IngestReport(removed=len(removed))
+    # Collected first and saved together, so a page that fails cannot leave a mix of old and new.
+    changes: list[DocumentChange] = []
     for row in rows:
         source_path, department = row["source_path"], row["department"]
         # Pages live at data/<department>/<source_path>. The source path is the handbook's
@@ -166,12 +171,13 @@ def ingest(
         chunks = _chunks(source_path, department, page_bytes)
         # An empty changed page must remove old searchable chunks instead of leaving stale text.
         if not chunks:
-            store.delete_document(source_path)
+            changes.append(DocumentChange(source_path))
             report.empty += 1
             continue
-        store.replace_document(source_path, chunks, checksum=fingerprint)
+        changes.append(DocumentChange(source_path, chunks, fingerprint))
         report.loaded += 1
         report.chunks += len(chunks)
+    store.apply_changes(changes)
 
     # Last, because the model can need many minutes and can fail. By now withdrawn access is
     # gone and every text is current, so neither ever waits for it.
