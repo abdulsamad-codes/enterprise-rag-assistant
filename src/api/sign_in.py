@@ -20,6 +20,7 @@ from src.api.oidc import (
 )
 from src.api.passwords import MAX_PASSWORD_LENGTH
 from src.api.records import Records
+from src.api.token_store import AccessEnded
 
 OIDC_COOKIE = "oidc_sign_in"
 OIDC_PATH = "/auth/oidc"
@@ -143,7 +144,8 @@ def signed_in(http: Request, auth: TokenAuth, token: str) -> JSONResponse:
     """Give a new token to a program, or put it out of reach of scripts for the chat page."""
     if not from_page(http):
         return JSONResponse({"token": token}, headers=PRIVATE)
-    reply = JSONResponse(auth.describe(token), headers=PRIVATE)
+    # An administrator may have ended this person's access a moment ago.
+    reply = JSONResponse(with_token(token, auth.describe), headers=PRIVATE)
     reply.set_cookie(
         PAGE_COOKIE, token, max_age=int(TOKEN_TIME.total_seconds()), **PAGE_COOKIE_OPTIONS
     )
@@ -256,7 +258,11 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
                 # Anyone can write this value into an address, so its text is not recorded.
                 raise SignInRefused("refused_by_provider")
             user, role = ways.company.finish(http.cookies.get(OIDC_COOKIE), state, code)
-            ticket = ways.auth.issue_ticket(user, role)
+            try:
+                since = ways.company.started_at(http.cookies.get(OIDC_COOKIE))
+                ticket = ways.auth.issue_ticket(user, role, since)
+            except AccessEnded:
+                raise SignInRefused("access_ended", user) from None
             return RedirectResponse(
                 f"{ways.ui_url}?{urlencode({'ticket': ticket})}", 303, headers=PRIVATE
             )
@@ -269,6 +275,7 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
     @router.post("/auth/ticket")
     def exchange_ticket(request: TicketRequest, http: Request):
         checker, request_id = sign_in.get_company().auth, http.state.request_id
+        since = checker.now()  # Before the ticket is used, so access that ends now still counts.
         try:
             user, role = checker.redeem(request.ticket)
         except ValueError:
@@ -279,7 +286,14 @@ def sign_in_router(sign_in: SignInWays, limits: Limits, records: Records) -> API
             )
         # Recorded before the token exists, so nobody holds one that the log does not show.
         records.sign_in(COMPANY_PREFIX + user, "success", request_id, "company")
-        return signed_in(http, checker, checker.issue(user, role))
+        try:
+            token = checker.issue(user, role, since)
+        except AccessEnded:
+            records.sign_in(COMPANY_PREFIX + user, "failed", request_id, "company", "access_ended")
+            return JSONResponse(
+                status_code=401, content={"detail": "invalid or expired ticket"}, headers=PRIVATE
+            )
+        return signed_in(http, checker, token)
 
     @router.get("/auth/ways")
     def ways():

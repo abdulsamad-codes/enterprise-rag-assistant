@@ -15,12 +15,25 @@ class Entry(NamedTuple):
     user: str
     role: str
     expires: datetime
+    # When this person began to sign in. Without it, nothing is accepted once their access ended.
+    since: datetime | None = None
+
+
+class AccessEnded(ValueError):
+    """An administrator ended this person's access after this sign-in began."""
 
 
 class TokenStore(Protocol):
     """The tokens that are signed in. A token that is not here is refused."""
 
-    def add(self, token_id: str, entry: Entry) -> None: ...
+    def add(self, token_id: str, entry: Entry) -> None:
+        """Keep a token, or raise AccessEnded."""
+
+    def end_user(self, user: str, until: datetime) -> int:
+        """Forget this person's tokens and refuse those of sign-ins that began up to `until`.
+
+        Both in one step, so no token slips in between. Returns how many still worked.
+        """
 
     def find(self, token_id: str) -> Entry | None:
         """Return the entry, or None when it is unknown, removed or expired."""
@@ -35,7 +48,11 @@ class TokenStore(Protocol):
 class TicketStore(Protocol):
     """The sign-in tickets that nobody has used yet."""
 
-    def add(self, ticket: str, entry: Entry) -> None: ...
+    def add(self, ticket: str, entry: Entry) -> None:
+        """Keep a ticket, or raise AccessEnded."""
+
+    def end_user(self, user: str, until: datetime) -> int:
+        """As for tokens."""
 
     def take(self, ticket: str) -> Entry | None:
         """Find and remove in one step, so of many uses at once only one gets the entry."""
@@ -54,14 +71,27 @@ class _Memory:
     def __init__(self, now: Callable[[], datetime] = _utc_now) -> None:
         self._now = now
         self._entries: dict[str, Entry] = {}
+        # Until when each person's sign-ins are refused. Only an administrator adds one.
+        self._ended: dict[str, datetime] = {}
         self._lock = Lock()
 
     def add(self, key: str, entry: Entry) -> None:
         now = self._now()
         with self._lock:
+            ended = self._ended.get(entry.user)
+            if ended is not None and (entry.since is None or entry.since <= ended):
+                raise AccessEnded("Access was ended")
             # Forget expired entries here, so the list cannot grow without end.
             self._entries = {name: item for name, item in self._entries.items() if item.expires > now}
             self._entries[key] = entry
+
+    def end_user(self, user: str, until: datetime) -> int:
+        now = self._now()
+        with self._lock:
+            # Never earlier than before, or a second order could let an old sign-in through.
+            self._ended[user] = max(until, self._ended.get(user, until))
+            theirs = [key for key, item in self._entries.items() if item.user == user]
+            return sum(self._entries.pop(key).expires > now for key in theirs)
 
     def count(self) -> int:
         with self._lock:
