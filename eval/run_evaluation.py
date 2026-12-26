@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from eval.source import documents_of, source_of
 from src.core.chunk_store import ChunkStore
 from src.core.config import allowed_departments
 from src.generation.answer import Completion, answer_question
@@ -632,7 +633,7 @@ def cases_for(questions: list[Question]) -> list[Case]:
 def score_retrieval(
     cases: list[Case], index: BM25Index, by_id: dict[str, Chunk]
 ) -> dict:
-    """Count how often a right page, and the answer itself, is among the top three."""
+    """Count how often a right page, and the answer itself, is among the results."""
     scores: dict[str, dict[str, int]] = {}
     for case in cases:
         if not case.answerable:
@@ -656,6 +657,37 @@ def score_retrieval(
             _plain(fact) in evidence for fact in case.question.key_facts
         )
     return scores
+
+
+def score_ranking(cases: list[Case], index: BM25Index) -> dict:
+    """How high the first right page stands, for each question and by category."""
+    places: dict[str, int | None] = {}
+    groups: dict[str, list[int | None]] = {}
+    for case in cases:
+        if not case.answerable:
+            continue
+        found = index.search(
+            case.question.question, allowed_departments(case.role), k=TOP_K
+        )
+        # Several passages of one page take one place.
+        pages = list(dict.fromkeys(page_of(chunk_id) for chunk_id, _score in found))
+        place = next(
+            (n for n, page in enumerate(pages, 1) if page in case.question.sources), None
+        )
+        places[case.question.id] = place
+        for name in (case.question.category, "all"):
+            groups.setdefault(name, []).append(place)
+    return {
+        "places": places,
+        "scores": {
+            name: {
+                "questions": len(group),
+                "page_first": group.count(1),
+                "mean_reciprocal_rank": sum(1 / n for n in group if n) / len(group),
+            }
+            for name, group in groups.items()
+        },
+    }
 
 
 # --- minimum scores -----------------------------------------------------------------------
@@ -1228,6 +1260,12 @@ def _print_without_model(results: dict) -> None:
             f"  {category}: right page in top {TOP_K} {score['page_found']}/{score['questions']}, "
             f"answer in the retrieved text {score['facts_found']}/{score['questions']}"
         )
+    score = results["ranking"]["scores"].get("all")
+    if score:
+        print(
+            f"  right page first {score['page_first']}/{score['questions']}, "
+            f"mean reciprocal rank {score['mean_reciprocal_rank']:.2f}"
+        )
     _print_gate(results["gate"])
     for part, size in results["estimate"].items():
         print(
@@ -1303,7 +1341,10 @@ def _evaluate(args, client_factory, sleep) -> int:
         ).hexdigest(),
         "access": check_access(questions, index, by_id),
         "hostile": check_hostile(hostile),
+        "source": source_of([args.questions, HOSTILE_PATH, JUDGE_PATH])
+        | {"documents": documents_of(by_id.values())},
         "retrieval": retrieval,
+        "ranking": score_ranking(cases, index),
         "gate": gate_search(retrieval),
         "estimate": estimate_run(cases, index, by_id),
         "model": None,
@@ -1330,6 +1371,10 @@ def _evaluate(args, client_factory, sleep) -> int:
             client_factory(args.judge_model), args.judge_model, replies, sleep
         )
     )
+    results["source"]["models"] = {
+        "answering": args.model,
+        "judging": args.judge_model,
+    }
     results["judge_check"] = check_judge(judge)
     _write_json(args.out / "results.json", results)
     _print_judge_check(results["judge_check"])

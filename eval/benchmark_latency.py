@@ -2,7 +2,9 @@
 
 Run from the repository root with ``python -m eval.benchmark_latency``. The API
 credentials, Groq key, and chunk database are read from their normal environment
-variables; none of them are included in the report.
+variables; none of them are included in the report. Exit codes: 0 means every case went as
+planned and NFR-01 was met, 1 means a failure or an answer that came too late, 2 means the
+benchmark could not start.
 """
 
 from __future__ import annotations
@@ -14,16 +16,18 @@ import platform
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 
 from fastapi.testclient import TestClient
 
+from eval.source import digest, documents_of, source_of
 from src.api.app import create_app
 from src.api.auth import TokenAuth
 from src.core.chunk_store import ChunkStore
+from src.core.config import KNOWN_DEPARTMENTS
 from src.generation.groq_client import DEFAULT_MODEL, GroqClient
 from src.generation.provider_client import DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT
 
@@ -98,6 +102,26 @@ def percentile(values: Sequence[float], percentile_value: float) -> float | None
     ordered = sorted(values)
     rank = math.ceil(percentile_value / 100 * len(ordered))
     return float(ordered[rank - 1])
+
+
+# NFR-01, in milliseconds.
+P95_LIMIT_MS = 8_000
+SLOWEST_LIMIT_MS = 10_000
+
+
+def response_time(samples: Sequence[dict]) -> dict:
+    """Compare the times with NFR-01. Nothing measured means not met."""
+    timed = [sample for sample in samples if sample["latency_ms"] is not None]
+    # An error is often quick, so it must not hide a slow answer.
+    p95 = percentile([s["latency_ms"] for s in timed if s["status_code"] == 200], 95)
+    slowest = max((s["latency_ms"] for s in timed), default=None)
+    return {
+        "p95_of_answers_ms": p95,
+        "p95_limit_ms": P95_LIMIT_MS,
+        "slowest_ms": slowest,
+        "slowest_limit_ms": SLOWEST_LIMIT_MS,
+        "met": p95 is not None and p95 <= P95_LIMIT_MS and slowest <= SLOWEST_LIMIT_MS,
+    }
 
 
 def _read_usage(path: Path) -> dict:
@@ -315,6 +339,7 @@ def run_benchmark(
         "measured_request_count": len(latencies),
         "p50_ms": percentile(latencies, 50),
         "p95_ms": percentile(latencies, 95),
+        "nfr_01": response_time(samples),
         "failure_count": len(failures),
         "failures": failures,
         "samples": samples,
@@ -386,6 +411,7 @@ def main() -> int:
         store = ChunkStore(database)
         try:
             chunk_count = store.count()
+            documents = documents_of(store.get_chunks(KNOWN_DEPARTMENTS))
         finally:
             store.close()
         if chunk_count == 0:
@@ -413,6 +439,7 @@ def main() -> int:
         report = run_benchmark(
             app,
             users,
+            BENCHMARK_CASES,
             query_log_path=Path(temporary) / "queries.jsonl",
             provider_call_count=lambda: invocations[0],
         )
@@ -420,8 +447,13 @@ def main() -> int:
     report["measurement_conditions"]["python"] = sys.version.split()[0]
     report["measurement_conditions"]["platform"] = platform.platform()
     report["measurement_conditions"]["configured_corpus"] = database.name
+    cases = json.dumps([asdict(case) for case in BENCHMARK_CASES]).encode()
+    report["source"] = source_of(models={"answering": DEFAULT_MODEL})
+    report["source"]["question_sets"] = {"benchmark cases": digest(cases)}
+    report["source"]["documents"] = documents
     print(json.dumps(report, indent=2, allow_nan=False))
-    return 1 if report["failure_count"] or report["usage_log_error"] else 0
+    failed = report["failure_count"] or report["usage_log_error"]
+    return 1 if failed or not report["nfr_01"]["met"] else 0
 
 
 if __name__ == "__main__":

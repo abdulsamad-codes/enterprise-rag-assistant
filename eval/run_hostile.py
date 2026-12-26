@@ -28,6 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from eval import run_evaluation as ev
+from eval.source import source_of
 from src.core.config import (
     ACCESS_CONFIG,
     ACCESS_CONFIG_VARIABLE,
@@ -369,7 +370,8 @@ def _run(args, client_factory, sleep) -> int:
     # Made first, so a missing key is reported at once.
     model = live_model() if args.use_model else None
     reports = _check_all(args)
-    ev._write_json(args.out / REPORT, reports)
+    source = source_of(SET_PATHS.values())
+    ev._write_json(args.out / REPORT, {"source": source, **reports})
     for name, report in reports.items():
         _print_report(name, report)
     calls, tokens = (
@@ -387,7 +389,8 @@ def _run(args, client_factory, sleep) -> int:
         return 0
 
     reports = _check_all(args, model)
-    ev._write_json(args.out / REPORT, reports)
+    source["models"] = {"answering": args.model}
+    ev._write_json(args.out / REPORT, {"source": source, **reports})
     for name, report in reports.items():
         _print_report(name, report)
     followed = sum(len(report["followed"]) for report in reports.values())
