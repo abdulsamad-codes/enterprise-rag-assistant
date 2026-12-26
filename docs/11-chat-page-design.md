@@ -147,7 +147,7 @@ Newest versions on 26 December 2026, all with free licences:
 | Four typefaces from Fontsource | Section 6 | yes |
 | TypeScript 7.1, Vite 8.4 and its React plug-in | Building | no |
 | Vitest 5.1, Testing Library 16.3, axe-core 4.14 | Tests, also for accessibility | no |
-| Playwright 1.66 | Tests in a real browser, in CI | no |
+| Playwright 1.66 | Tests in a real browser, in CI. It uses the installed Chrome and downloads none | no |
 
 **No ready-made component library and no Tailwind.** The page needs about ten small parts. Fewer packages mean fewer security updates. Versions are locked, CI installs exactly those, and the check for vulnerable packages covers them too (NFR-18).
 
@@ -160,7 +160,7 @@ The page lives in its own folder, `ui/`. The finished files are built and not co
 | 1 | The API for signing in: `/auth/ways`, `/auth/me` and the protected cookie | A reload keeps the person signed in. Another website cannot use the cookie. Nothing changes for programs |
 | 2 | The `ui/` folder, its checks in CI, delivering the page with the security headers, and signing in and out | Both ways to sign in, and a reload in a real browser. No script can read the token, and the ticket leaves the address |
 | 3 | Asking, answers, sources (with their text, if decided) and every case of section 3 | One test for each case. A hostile answer shows as text and contacts nobody |
-| 4 | Urdu: all texts, the mirrored page, the typefaces | Checked by Abdul, on screen |
+| 4 | Urdu: all texts, the mirrored page, the typefaces. **Waits:** English comes first | Checked by Abdul, on screen |
 | 5 | Accessibility and a real browser, on desktop and phone width | axe finds nothing, a full run with the keyboard alone, and Abdul's review |
 
 ## 10. Decisions

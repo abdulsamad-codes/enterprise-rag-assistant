@@ -41,7 +41,7 @@ Roles in the demo: `new_hire`, `hr`, `finance`, `engineer`.
 
 The `data/` folder is not in Git, so a fresh clone has none and `ingest` fails until you create it. The steps are under [Reproduce](docs/data-sources.md#reproduce).
 
-Run the tests with `.\.venv\Scripts\python.exe -m pytest -q`. CI runs the same tests on Linux and Windows for every pull request.
+Run the tests with `.\.venv\Scripts\python.exe -m pytest -q`. CI runs the same tests on Linux and Windows for every pull request. If the chat page is built and Chrome is installed, they also try the page in Chrome.
 
 ## Run the service
 
