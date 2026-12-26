@@ -140,10 +140,13 @@ def _ingest(args: argparse.Namespace) -> int:
     # that left the manifest must be removed, because withdrawn access never waits.
     if not DATA_ROOT.is_dir() and not Path(args.db).exists():
         return _fail(f"no data folder at {DATA_ROOT}", 1)
-    exit_code = _load(args)
-    if exit_code != 0 and created:
-        # An empty database would make every later question look unanswered.
-        _delete_if_empty(args.db, side_files)
+    exit_code = 1
+    try:
+        exit_code = _load(args)
+    finally:
+        # Also after Ctrl-C: an empty database would make every later question look unanswered.
+        if exit_code != 0 and created:
+            _delete_if_empty(args.db, side_files)
     return exit_code
 
 

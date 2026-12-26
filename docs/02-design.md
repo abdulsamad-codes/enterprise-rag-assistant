@@ -67,8 +67,9 @@ Documents (.md / .pdf)
 The index is **derived** from the chunk store, never edited separately. Updates are **per document, not a full rebuild**:
 
 1. Compare each file's checksum and the version of the chunking rules (`CHUNKING_VERSION` in `src/ingestion/chunking.py`) with the chunk store. Only new or changed files are parsed and chunked again. After an update that changes the version, `ingest` must run once: it chunks every page again.
-2. For a changed or deleted document, delete its chunks by `document_id` from the chunk store, then add the new chunks.
-3. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds.
+2. First take away access: delete the pages that left the manifest or moved to another department. This stays, even if the run then fails.
+3. Read, check and chunk every changed page, then replace all of them in one transaction. If a page fails, nothing is replaced and the previous texts stay in service (FR-24).
+4. The keyword index (BM25) cannot be edited in place, so it is rebuilt from the chunk store after each ingestion run. This takes seconds.
 
 With embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` has a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
 

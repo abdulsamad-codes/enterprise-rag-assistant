@@ -85,7 +85,7 @@ def test_going_back_to_the_earlier_rules_rechunks_too(corpus, store, monkeypatch
     assert _texts(store) == PAGES
 
 
-def test_a_rechunk_that_stops_part_way_continues_where_it_stopped(corpus, store, monkeypatch):
+def test_a_rechunk_that_fails_keeps_the_old_chunks_until_it_succeeds(corpus, store, monkeypatch):
     ingest(*corpus, store)
     _change_rules(monkeypatch, "next", "new")
     page = corpus[1] / "finance" / "finance/travel.md"
@@ -93,9 +93,10 @@ def test_a_rechunk_that_stops_part_way_continues_where_it_stopped(corpus, store,
     page.unlink()
     with pytest.raises(FileNotFoundError):
         ingest(*corpus, store)
+    # Not a mix of chunks made by two sets of rules (FR-24).
+    assert _texts(store) == PAGES
 
     page.write_bytes(content)
 
-    # The first page was finished before the failure, so only the second is left.
-    assert ingest(*corpus, store).chunks == 1
+    assert ingest(*corpus, store).chunks == 2
     assert _texts(store) == {source: f"new {text}" for source, text in PAGES.items()}

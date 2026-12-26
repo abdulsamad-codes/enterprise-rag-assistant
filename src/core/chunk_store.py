@@ -3,7 +3,7 @@ import sqlite3
 import struct
 import sys
 from array import array
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +32,15 @@ class PageVectors:
     document_id: str
     checksum: str
     vectors: Mapping[str, Sequence[float]]
+
+
+@dataclass(frozen=True)
+class DocumentChange:
+    """What the store shall hold for one document from now on. Without chunks, it is removed."""
+
+    document_id: str
+    chunks: Sequence[Chunk] = ()
+    checksum: str | None = None
 
 
 def _pack(chunk_id: str, vector: Sequence[float]) -> bytes:
@@ -68,7 +77,7 @@ def _require_version(version: str) -> None:
         raise ValueError("The vector version must be a non-empty string")
 
 
-def _require_known(departments: frozenset[str]) -> None:
+def _require_known(departments: Set[str]) -> None:
     # Reject every unknown department instead of silently dropping one value.
     unknown_departments = sorted(departments - KNOWN_DEPARTMENTS)
     if unknown_departments:
@@ -116,6 +125,11 @@ class ChunkStore:
                 department TEXT NOT NULL
             )
             """
+        )
+        # Without it, every replaced or deleted document is looked for in the whole table. All
+        # changes of a run are saved together, so the service would wait for all those searches.
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks (document_id)"
         )
         if vectors:
             self._add_missing_columns(_VECTOR_COLUMNS)
@@ -182,12 +196,32 @@ class ChunkStore:
         # Prevent an accidental empty replacement from deleting a document's stored content.
         if not chunks:
             raise ValueError("Cannot replace a document with an empty chunk list")
+        self.apply_changes([DocumentChange(document_id, chunks, checksum)])
 
+    def delete_document(self, document_id: str) -> None:
+        self.apply_changes([DocumentChange(document_id)])
+
+    def apply_changes(self, changes: Iterable[DocumentChange]) -> None:
+        """Save all changes, or none of them if one is refused or cannot be written.
+
+        Another program, such as the running service, sees the store before all of them or
+        after all of them, never in between.
+        """
+        # Finished before the transaction: whoever makes the changes may need a long time.
+        changes = list(changes)
+        for change in changes:
+            self._check(change)
+        with self._connection:
+            for change in changes:
+                self._write(change)
+
+    @staticmethod
+    def _check(change: DocumentChange) -> None:
         # Reject mismatched document ownership before entering the transaction.
         mismatched = [
             chunk.chunk_id
-            for chunk in chunks
-            if chunk.document_id != document_id
+            for chunk in change.chunks
+            if chunk.document_id != change.document_id
         ]
         if mismatched:
             raise ValueError(
@@ -196,32 +230,33 @@ class ChunkStore:
             )
 
         # Reject labels outside the shared department allowlist before storage.
-        unknown_departments = sorted({
-            chunk.department
-            for chunk in chunks
-            if chunk.department not in KNOWN_DEPARTMENTS
-        })
-        if unknown_departments:
-            raise ValueError(
-                "Unknown departments: " + ", ".join(unknown_departments)
-            )
+        departments = {chunk.department for chunk in change.chunks}
+        _require_known(departments)
 
         # A fingerprint must describe one department and a real checksum.
-        if checksum is not None:
-            if not isinstance(checksum, str) or not checksum:
+        if change.checksum is not None:
+            if not isinstance(change.checksum, str) or not change.checksum:
                 raise ValueError("Checksum must be a non-empty string")
-            if len({chunk.department for chunk in chunks}) != 1:
+            if len(departments) != 1:
                 raise ValueError("A fingerprint requires one document department")
 
-        # Keep deletion and insertion atomic so a failed replacement preserves old chunks.
-        with self._connection:
-            # Remove every existing chunk belonging to the document being replaced.
-            self._connection.execute(
-                "DELETE FROM chunks WHERE document_id = ?",
-                (document_id,),
-            )
-            # Prepare one parameterized row for each replacement chunk.
-            rows = [
+    def _write(self, change: DocumentChange) -> None:
+        """Write one change. The caller holds the transaction."""
+        self._connection.execute(
+            "DELETE FROM chunks WHERE document_id = ?", (change.document_id,)
+        )
+        # Clear stale metadata even when a caller replaces chunks without a checksum. A deleted
+        # document must never be treated as unchanged on the next ingest.
+        self._connection.execute(
+            "DELETE FROM documents WHERE document_id = ?", (change.document_id,)
+        )
+        self._connection.executemany(
+            """
+            INSERT INTO chunks (
+                chunk_id, document_id, department, text, title, page, section
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
                 (
                     chunk.chunk_id,
                     chunk.document_id,
@@ -231,37 +266,13 @@ class ChunkStore:
                     chunk.page,
                     chunk.section,
                 )
-                for chunk in chunks
-            ]
-            # Insert all replacement chunks as one database operation.
-            self._connection.executemany(
-                """
-                INSERT INTO chunks (
-                    chunk_id, document_id, department, text, title, page, section
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows,
-            )
-            # Clear stale metadata even when a caller replaces chunks without a checksum.
+                for chunk in change.chunks
+            ],
+        )
+        if change.checksum is not None:
             self._connection.execute(
-                "DELETE FROM documents WHERE document_id = ?", (document_id,)
-            )
-            if checksum is not None:
-                self._connection.execute(
-                    "INSERT INTO documents (document_id, checksum, department) VALUES (?, ?, ?)",
-                    (document_id, checksum, chunks[0].department),
-                )
-
-    def delete_document(self, document_id: str) -> None:
-        # Match replace_document's transaction so a failed deletion rolls back.
-        with self._connection:
-            self._connection.execute(
-                "DELETE FROM chunks WHERE document_id = ?",
-                (document_id,),
-            )
-            # A deleted document must never be treated as unchanged on the next ingest.
-            self._connection.execute(
-                "DELETE FROM documents WHERE document_id = ?", (document_id,)
+                "INSERT INTO documents (document_id, checksum, department) VALUES (?, ?, ?)",
+                (change.document_id, change.checksum, change.chunks[0].department),
             )
 
     def get_chunks(self, departments: frozenset[str]) -> list[Chunk]:

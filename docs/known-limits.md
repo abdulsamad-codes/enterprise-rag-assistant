@@ -4,8 +4,9 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 
 ## Ingestion
 
-- A missing page, or a listed PDF that can no longer be read, stops `ingest` partway. Pages processed before it are already
-  stored. Re-running after the page is added or repaired completes the load.
+- A missing page, or a listed PDF that can no longer be read, stops `ingest`. The other pages then keep their old text. The next run reads all changed pages again, which can take long with many PDFs.
+- All changed pages are held in memory and saved in one step. The service waits while they are written: 1.8 seconds on a development laptop when 18,000 chunks were replaced at once. More was not measured.
+- With embeddings on, the vectors are made after the texts are saved. If that step fails, the new texts are already in service, pages without a vector are found by keywords only, and the service cannot start again until `ingest` succeeds.
 - Only PDFs that contain text are loaded. Scanned, password-protected and damaged PDFs are left out, and the manifest report gives the reason. A PDF in which only some letters come out wrong can still be accepted, and search then misses the broken words.
 - A run that stops on a missing page or a checksum mismatch has already removed the pages that left the manifest or changed department. A page with a new department stays hidden from everyone until it can be loaded. This is deliberate, so that withdrawn access never waits for an unrelated repair, but the command does not report those removals when it fails. Pinned by `tests/test_ingest_removal.py::test_a_page_is_removed_even_when_another_page_cannot_be_loaded`.
 - `ingest` repairs a stored page that has a wrong department label or has lost all its text. It does not notice a page that lost only some of its chunks, which can only happen if something else edits or damages the database. No test records this. Delete the database file and run `ingest` again to repair it.
@@ -95,7 +96,6 @@ Text from a page or a question can no longer break out of its place in the promp
 
 These are not recorded by any test. They were found by review, so there is no runnable specification for them yet.
 
-- Questions asked while an ingestion is running can be answered from a mix of old and new documents. The service follows every committed change, and ingestion commits one document at a time. The mix disappears within a minute of the run finishing, but remains after a run that failed part way. FR-24 covers this.
 - Someone who knows a colleague's name can keep them from signing in by failing ten times every 15 minutes. Company sign-in (FR-16) removes this when local accounts stay off.
 - The rule against common passwords is short and built in. It does not check leaked passwords or the username, so it does not fully meet NIST SP 800-63B-4. Choose several unrelated words, and never a password that is used somewhere else.
 - The rules for a new password work only in the `hash-password` command. A hash does not show how long its password was, so nobody can see that an older hash, or one made with another tool, belongs to a short password. Make a new hash for every local account whose password may be short.
