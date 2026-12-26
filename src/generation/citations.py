@@ -8,6 +8,19 @@ from src.generation.safe_text import can_be_seen, safe_answer
 # to the user (design 4.4, FR-12).
 NOT_FOUND = "not found"
 
+# The reply that check_reply reads, for providers that can enforce a form. The prompt
+# describes the same one in words.
+REPLY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answered": {"type": "boolean"},
+        "answer": {"type": "string"},
+        "citations": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["answered", "answer", "citations"],
+    "additionalProperties": False,
+}
+
 
 @dataclass(frozen=True)
 class Answer:

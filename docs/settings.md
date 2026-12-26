@@ -11,8 +11,39 @@ A wrong value stops the start, and the message names the setting but never its v
 | Setting | Needed | Default | What it does |
 | --- | --- | --- | --- |
 | `ACCESS_CONFIG_PATH` | Yes | none | The path of your file with departments, roles and path rules, or the word `demo` for the demo rules. The commands need it as well: give them the same value. See [Data sources](data-sources.md#using-a-customers-documents). |
-| `GROQ_API_KEY` | Yes | none | The key of the model provider. Questions and the passages found for them are sent there. |
 | `API_TOKEN_SECRET` | Yes | none | Signs the tokens of people who are signed in. At least 32 bytes, random and secret. Changing it signs everyone out. |
+
+## The model
+
+Questions and the passages found for them are sent to the model provider. Groq is used unless you choose another one. For Anthropic or OpenAI, first install the packages: `pip install --no-deps --require-hashes -r requirements-providers.txt`. Give the service and `ask --answer` the same values.
+
+| Setting | Needed | Default | What it does |
+| --- | --- | --- | --- |
+| `MODEL_PROVIDER` | No | `groq` | `groq`, `anthropic` or `openai`, in small letters. Any other value stops the start: another provider is never used instead. |
+| `MODEL_NAME` | For Anthropic and OpenAI | `openai/gpt-oss-120b` | The model, by the provider's own name for it. The default is for Groq only. Price, speed and data storage differ between models, so check them before you choose. |
+| `MODEL_ADDRESS` | No | the provider's own | Another server for the same kind of requests, such as your own model. It must start with `https://`; `http://` is accepted only for this machine, and then no proxy is used. Give the final address: a redirect is an error. |
+| `GROQ_API_KEY` | For Groq | none | The key for Groq. |
+| `ANTHROPIC_API_KEY` | For Anthropic | none | The key for Anthropic. |
+| `OPENAI_API_KEY` | For OpenAI | none | The key for OpenAI, or for your own server. If your server checks no key, enter any word. |
+
+**Your own model:** use `openai` and the address of a server that offers OpenAI's Responses API, with `/v1` at the end, such as `http://localhost:11434/v1`.
+
+**Before you use Anthropic, OpenAI or your own model:**
+
+- **No live call has been made to Anthropic or OpenAI.** The code was tested with their real libraries against a server on our own computer. Ask a few questions yourself before others use it.
+- **Some models may refuse the setting "low" for thinking,** which is always sent. Then every question ends with an error, although the service starts. Choose another model.
+- **The first question may be slower,** because the provider prepares the form of the reply then. After 8 seconds it ends with an error.
+- **Self-hosted servers have not been tried.** Ollama and vLLM document the Responses API. Whether they follow the form of the reply and the setting for thinking is unconfirmed, and for other servers everything is.
+
+**OpenAI's own settings `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` still apply.** They choose which organisation and project of your account the questions belong to.
+
+**What the providers keep,** as their documentation said on 25 December 2026. Check the terms of your own contract: they can change, and they can differ for your account or model.
+
+| Provider | Questions and passages |
+| --- | --- |
+| [Groq](https://console.groq.com/docs/your-data) | Not kept by default. Can be kept for up to 30 days to repair failures or investigate abuse. You can switch this off in your Groq account. |
+| [Anthropic](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) | Not kept by default. Some models, such as Claude Opus 5.6, require 30 days. Content flagged by its safety systems can be kept for up to 2 years. |
+| [OpenAI](https://developers.openai.com/api/docs/guides/your-data) | We ask it not to store them (`store: false`). It still keeps logs against abuse, which can hold them, for up to 30 days by default. |
 
 ## Signing in
 

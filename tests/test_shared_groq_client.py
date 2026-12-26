@@ -20,9 +20,10 @@ from fastapi.testclient import TestClient
 from src.api.app import create_app
 from src.api.auth import TokenAuth
 from src.api.limits import Limits
-from src.generation import groq_client
+from src.generation import groq_client, provider_client
 from src.generation.answer import Completion
-from src.generation.groq_client import GroqClient, ProviderError
+from src.generation.groq_client import GroqClient
+from src.generation.provider import ProviderError
 from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
 from tests.hashes import hashed
@@ -264,10 +265,10 @@ def test_an_abandoned_call_does_not_harm_the_next(provider, monkeypatch):
     factory = Factory(provider.client)
 
     with TestClient(service(factory)) as client:
-        monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+        monkeypatch.setattr(provider_client, "LATENCY_BUDGET", 1.0)
         assert ask(client, "stall").status_code == 503
         # Back to a long limit, so a busy computer cannot fail the good call.
-        monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 60.0)
+        monkeypatch.setattr(provider_client, "LATENCY_BUDGET", 60.0)
         after = ask(client, "one")
 
     assert (after.status_code, after.json()["answer"]) == (200, "Answer one.")

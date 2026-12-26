@@ -10,7 +10,7 @@ Phase 3 is in progress. The command line supports ingestion, keyword search and 
 
 - **In use:** Python, FastAPI, SQLite, BM25 keyword search, Groq
 - **Optional, off by default:** search by meaning with a local model ([design](docs/09-embeddings-design.md))
-- **Planned:** Streamlit, Docker
+- **Planned:** a chat page in React, Docker
 
 ## Setup and tests
 
@@ -76,7 +76,7 @@ $body = [Text.Encoding]::UTF8.GetBytes($question)
 Invoke-RestMethod "$service/ask" -Method Post -ContentType "application/json" -Headers @{ Authorization = "Bearer $token" } -Body $body
 ```
 
-The question and the passages found for it are sent to Groq.
+The question and the passages found for it are sent to the model provider: Groq, unless you choose [another one](docs/settings.md#the-model).
 
 - **All settings:** [Settings](docs/settings.md)
 - **Always one worker:** the service keeps sign-ins and limits in memory, and a second process cannot share them. To update it, stop the old one first.

@@ -20,7 +20,7 @@ Derived from the requirements. Every design decision below serves one of these:
 
 ```
                     ┌────────────────────────────┐
-                    │  Streamlit UI (thin client)│
+                    │  Chat page in React (thin) │
                     │  login form + chat box     │
                     └─────────────┬──────────────┘
                                   │  HTTPS + Bearer token
@@ -48,7 +48,7 @@ Derived from the requirements. Every design decision below serves one of these:
         Ingestion CLI: documents → parse → chunk → tag
 ```
 
-**Planned, not built:** the Streamlit UI. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
+**Planned, not built:** the chat page. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
 
 ## 3. Data Flows
 
@@ -137,7 +137,7 @@ Search:       search(question, departments, k) → [(chunk_id, score)]
 LLMClient:    generate(prompt) → Completion(text, prompt_tokens, completion_tokens, finished)
 ```
 
-`BM25Index` and Groq are the implementations today. `HybridIndex` has the same `search` method and adds the vectors. Moving to another search or another LLM means writing one new class.
+`BM25Index` is the search today. `HybridIndex` has the same `search` method and adds the vectors. The model comes from Groq, Anthropic or OpenAI, chosen by settings. Moving to another search or a further provider means writing one new class.
 
 `Completion` carries what the call cost as well as what it said, because FR-08 logs the token count and NFR-04 reports a cost per query, and neither can be produced from the reply text alone. A count the provider does not report is `None`, never `0`: "nobody measured this" and "this call was free" are different facts, and only one of them may be added up. A provider that reports no usage at all is still a working provider, so a missing count is never an error.
 
@@ -148,16 +148,33 @@ The model replies with one JSON object, and `check_reply` reads it:
 {"answered": false, "answer": "", "citations": []}
 ```
 
-Some rules hold for every provider, so they are outside the provider's own class, in `src/generation/provider.py` and in `Completion`:
+Some rules hold for every provider, so they are outside the provider's own class, in `src/generation/provider.py`, in `src/generation/provider_client.py` and in `Completion`:
 
 - **An unfinished reply is a failure.** A reply that was cut off, filtered or empty raises `UnfinishedReply`. It is never "not found", because nobody learned anything about the documents. It was paid for, so its tokens are logged and counted. A provider's class must pass `finished=False` when the provider says so.
-- **The address is fixed in code.** It must use `https`, except on this machine. Settings that a provider's library reads by itself, such as `GROQ_BASE_URL`, are ignored: one wrong setting would send the key and the documents to another server.
-- **No debug messages from the library.** They hold the whole prompt, so `GROQ_LOG=debug` has no effect (4.10).
+- **Only `MODEL_ADDRESS` changes the address.** Without it, the provider's own address from the code is used. It must use `https`, except on this machine. Settings that a provider's library reads by itself, such as `GROQ_BASE_URL`, are ignored, because nobody would expect them to send the key and the documents to another server. For the same reason, a redirect is never followed: it is reported as a failure. Headers from a library's own setting, such as `OPENAI_CUSTOM_HEADERS`, are ignored too. `only_as_checked()` does this for every provider.
+- **No debug messages from the library.** They hold the whole prompt, so `GROQ_LOG=debug`, `ANTHROPIC_LOG=debug` and `OPENAI_LOG=debug` have no effect (4.10). Anthropic's library can also copy requests into a tracing system, and that is switched off.
 - **A reply has a maximum length**, 3,000 tokens (`MAX_REPLY_TOKENS`). A reply that reaches it was cut off, so it is an unfinished reply: "service unavailable", counted, and not asked again.
 
 One call ends after 8 seconds, retries included, and one attempt may use all of it. A provider sends nothing until the answer is complete, so a shorter limit would cut off answers that still fit. Only a call that fails quickly is tried a second time.
 
-The interface is what this design fixes; which model a provider is asked for is configuration. `src/generation/groq_client.py` holds it in `DEFAULT_MODEL`, so a model that is withdrawn or renamed is a one-line change. A wrong model id cannot be caught by the test suite, because the suite makes no network calls: the provider answers `NotFoundError` only on a live request, so a model change needs one real call to confirm.
+**The provider is a setting** (FR-23), read once at startup by `src/generation/model_client.py`:
+
+```
+MODEL_PROVIDER, MODEL_NAME, MODEL_ADDRESS -> model_client() -> GroqClient, AnthropicClient or OpenAIClient
+                                                               (each a small ProviderClient)
+```
+
+- **A wrong choice stops the start.** An unknown provider is never replaced by Groq, because that would send documents to a company the customer did not choose. Only the key of the chosen provider is read, and only its package is loaded.
+- **`ProviderClient` holds what must not differ:** the time limit, safe errors and closing. The class of one provider only writes the request and reads the reply.
+- **`MODEL_NAME` has a default only for Groq,** `DEFAULT_MODEL` in `src/generation/groq_client.py`. Price, speed and data storage differ between models, so the customer chooses knowingly.
+- **Anthropic and OpenAI enforce the form of the reply.** They get `REPLY_SCHEMA`, which stands beside `check_reply`. Groq gets the form only in the prompt, as before.
+- **They are asked to think little** (`low`), because thinking uses up the 8 seconds and the 3,000 tokens. A model that does not know this setting refuses the request.
+- **OpenAI is asked not to store the request** (`store: false`), and is called through its Responses API. A self-hosted model needs a server with the same API.
+- **Their packages are optional,** in `requirements-providers.txt`.
+
+The tests make no live call. They cannot notice a wrong model name, or a model that refuses a setting: only the provider can answer that. After a change of model, ask one real question.
+
+What each provider keeps and what has not been tried is in [Settings](settings.md#the-model).
 
 ### 4.6 Retrieved text is data, not instructions
 
@@ -357,7 +374,7 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 | Keyword search | BM25 | Catches exact terms that meaning search misses | A stale index could leak restricted text | Single chunk store, index rebuilt from it, department filter in the search, a copy that cannot be confirmed for 50 seconds is not used |
 | Reranker (postponed) | Small cross-encoder, CPU | Measurable quality gain | Too slow today: 1.3 to 1.9 seconds at p95 for 10 results on a development laptop, where NFR-13 allows 0.25 | Try again on server hardware or with a faster model |
 | LLM            | Groq, free tier          | Free, fast, already used                       | Rate limits can crash evaluation runs                                                            | Concurrency cap, retry with backoff, result caching; LLM behind an interface                                                                                            |
-| UI             | Streamlit                | Fast to build                                  | Re-runs the script on every action; session state is fragile                                     | UI holds only the token; all permission checks are in the backend                                                                                                       |
+| UI (planned) | Web page in React, replacing the earlier choice of Streamlit | Full control over right-to-left Urdu, accessibility and safe display of answers | More code and more packages to keep safe | The page holds only the token; all permission checks are in the backend. Few packages, with locked versions |
 | Embeddings (off by default) | Local Granite Embedding 97M Multilingual R2 | Free; no data leaves the machine for this step; many languages | A question that matches no word also reaches the LLM provider | Off by default; measured in the embeddings design; replaceable |
 
 ## 9. Planned Project Structure
@@ -385,8 +402,9 @@ docs/
 | FR-07         | Section 6                           |
 | FR-08, FR-09  | Section 7                           |
 | FR-10         | 4.6                                 |
+| FR-23         | 4.5                                 |
 | FR-25         | 3.1 Ingestion, section 5            |
-| NFR-01        | One 8-second limit for the whole LLM call (`src/generation/groq_client.py`) |
+| NFR-01        | One 8-second limit for the whole LLM call (`src/generation/provider_client.py`) |
 | NFR-04        | Token count in the log              |
 | NFR-06        | Docker (Phase 4)                    |
 

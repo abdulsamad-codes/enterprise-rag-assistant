@@ -15,7 +15,8 @@ from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS
 from src.generation.answer import Completion
 from src.generation.citations import Answer
-from src.generation.groq_client import LATENCY_BUDGET, ProviderError, ProviderTimeout
+from src.generation.provider import ProviderError, ProviderTimeout
+from src.generation.provider_client import LATENCY_BUDGET
 from src.generation.provider import UnfinishedReply
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk

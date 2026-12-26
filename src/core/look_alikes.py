@@ -10,6 +10,9 @@ Other alphabets are not covered.
 import re
 import unicodedata
 from collections.abc import Sequence
+from typing import Generic, TypeVar
+
+Value = TypeVar("Value")
 
 # Characters written another way before two names are compared.
 _REWRITTEN = str.maketrans(
@@ -182,3 +185,74 @@ def _same_looks(first: str, second: str) -> bool:
 def starts_like(path: Sequence[str], prefix: Sequence[str]) -> bool:
     """Tell whether a path, given as keys, is inside a folder or looks as if it is."""
     return len(path) >= len(prefix) and all(looks_like(a, b) for a, b in zip(path, prefix))
+
+
+def _groups() -> dict[str, str]:
+    """Give each character one letter for all that it looks like, directly or through others."""
+    group: dict[str, str] = {}
+    for row in _ROWS:
+        joined = {group.get(character, character) for character in row}
+        first = min(joined)
+        group.update({character: first for character, old in group.items() if old in joined})
+        group.update({character: first for character in row})
+    return group
+
+
+_GROUPS = str.maketrans(_groups())
+
+
+def _rough_forms(key: str) -> set[str]:
+    # Two keys that look alike always share a form. The opposite is not true, so what is found
+    # by form must still be compared. Beta has two forms, for the reason given in looks_like.
+    return {key.translate(_GROUPS), key.replace("\u03b2", "ss").translate(_GROUPS)}
+
+
+Folder = tuple[str, ...]
+
+
+class FolderIndex(Generic[Value]):
+    """Find the folders a path is in, or looks as if it is, without comparing it with all.
+
+    It answers exactly like starts_like for each folder. Folders and paths are given as keys.
+    """
+
+    def __init__(self) -> None:
+        self._inner: dict[str, dict[str, FolderIndex[Value]]] = {}
+        self._here: list[tuple[int, Folder, Value]] = []
+        self._count = 0
+
+    def add(self, folder: Sequence[str], value: Value) -> None:
+        place = self
+        for key in folder:
+            # The same place is listed under each form, so either one leads to it.
+            known = [place._inner.setdefault(form, {}) for form in _rough_forms(key)]
+            inner = known[0].get(key) or FolderIndex()
+            for names in known:
+                names[key] = inner
+            place = inner
+        place._here.append((self._count, tuple(folder), value))
+        self._count += 1
+
+    def find(self, path: Sequence[str]) -> list[tuple[Folder, Value]]:
+        """Return the folders around a path, the most specific first, then in the order added."""
+        found = list(self._here)
+        places = [self]
+        for key in path:
+            # A name can look like several others, so more than one place can continue.
+            places = [
+                inner
+                for place in places
+                for name, inner in place._named(key).items()
+                if looks_like(key, name)
+            ]
+            for place in places:
+                found.extend(place._here)
+        found.sort(key=lambda item: (-len(item[1]), item[0]))
+        return [(folder, value) for _, folder, value in found]
+
+    def _named(self, key: str) -> dict[str, "FolderIndex[Value]"]:
+        return {
+            name: inner
+            for form in _rough_forms(key)
+            for name, inner in self._inner.get(form, {}).items()
+        }
