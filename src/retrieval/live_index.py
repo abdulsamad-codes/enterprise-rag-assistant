@@ -4,10 +4,10 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS
@@ -31,6 +31,9 @@ NO_VECTORS = (
     "until the ingest command has finished."
 )
 
+# The type of the error only: its message can quote a page name.
+UPDATE_FAILED = "The search index could not be updated (%s), so it is built again in full."
+
 # Seconds a loaded copy may answer after it was last known to match the store. FR-15 allows
 # 60 from the change to the last answer using old content; the rest is for that answer,
 # which is limited to 10 seconds (NFR-01).
@@ -43,8 +46,12 @@ RETRY_PAUSE = 5.0
 # Two writes can share one file time. A copy loaded this soon after a write is loaded again.
 SETTLE = 2.0
 
-# Seconds a request may wait for another request's load before giving up.
+# Seconds a request may wait for a load before giving up. The load goes on without it.
 WAIT_LIMIT = 8.0
+
+# If more than this share of the chunks changed, a new index is built instead of updating the old
+# one. An update also has to read the removed texts, and at 10% it takes about as long.
+UPDATE_LIMIT = 0.1
 
 
 class IndexUnavailable(Exception):
@@ -77,10 +84,17 @@ def without_wrong_labels(stored: list[Chunk]) -> tuple[list[Chunk], int]:
     return kept, len({document_id for document_id, _ in wrong})
 
 
-def read_store(store: ChunkStore, model: EmbeddingModel | None) -> tuple[list[Chunk], dict]:
-    """Return all chunks, and with a model also their current vectors by chunk ID."""
-    if model is None:
+def read_store(
+    store: ChunkStore, model: EmbeddingModel | None, known: Mapping[str, Chunk] | None = None
+) -> tuple[list[Chunk], dict]:
+    """Return all chunks, and with a model also their current vectors by chunk ID.
+
+    Without a model, a chunk that did not change is the same object as in `known`.
+    """
+    if model is None and known is None:
         return store.get_chunks(KNOWN_DEPARTMENTS), {}
+    if model is None:
+        return store.get_chunks(KNOWN_DEPARTMENTS, known), {}
     return store.get_chunks_and_vectors(KNOWN_DEPARTMENTS, model.version)
 
 
@@ -94,6 +108,30 @@ def build_index(
     return HybridIndex(chunks, vectors, model), len(without)
 
 
+def updated_index(
+    index: BM25Index, before: Mapping[str, Chunk], now: Mapping[str, Chunk]
+) -> BM25Index | None:
+    """Return the index brought from the chunks before to those now, or None for a full build.
+
+    Chunks count as unchanged only if they are the same object, as read_store returns them.
+    """
+    removed = [chunk for key, chunk in before.items() if now.get(key) is not chunk]
+    added = [chunk for key, chunk in now.items() if before.get(key) is not chunk]
+    # A replaced chunk is in both lists and counts once.
+    if max(len(removed), len(added)) > UPDATE_LIMIT * len(now):
+        return None
+    try:
+        updated = index.updated(removed, added)
+        # A chunk that should be gone, or that has its old department, would be shown to people
+        # who may no longer read it. This check is cheap, so it is made every time.
+        if not updated.holds(now.values()):
+            raise ValueError("The updated index does not hold the stored chunks")
+    except Exception as error:  # Whatever went wrong, a full build does not depend on it.
+        _output.warning(UPDATE_FAILED, type(error).__name__)
+        return None
+    return updated
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     # Replaced as a whole and never edited, so a request cannot see half of an update.
@@ -104,7 +142,10 @@ class _Snapshot:
 
 
 class LiveIndex:
-    """Serve one index, rebuilt whenever the database file changes.
+    """Serve one index, brought up to date whenever the database file changes.
+
+    Only the changed chunks are read again, unless there are many of them, embeddings are on,
+    or the update fails. Then the whole index is built again.
 
     A changed store is reloaded in the background while the old copy answers, but only
     until MAX_STALE. After that a request waits for the reload, and fails if there is none:
@@ -193,8 +234,10 @@ class LiveIndex:
         return tuple((f.st_ino, f.st_size, f.st_mtime_ns, f.st_ctime_ns) for f in files)
 
     def _load_now(self, asked: float) -> _Snapshot:
+        give_up = time.monotonic() + WAIT_LIMIT
         if not self._refreshing.acquire(timeout=WAIT_LIMIT):
             raise IndexUnavailable("Index unavailable")
+        handed_over = False
         try:
             with self._state:
                 # Another request may have finished the work while this one waited.
@@ -203,9 +246,21 @@ class LiveIndex:
                 # Share its failure too, or each waiting request would repeat a slow one.
                 if self._failed >= asked:
                     raise IndexUnavailable("Index unavailable")
-            return self._load()
+                first = self._snapshot is None
+            if first:
+                # The service is starting, so no user is waiting and it takes what it needs.
+                return self._load()
+            loaded: list[_Snapshot] = []
+            finished = Event()
+            handed_over = self._start_load(loaded, finished)
         finally:
-            self._refreshing.release()
+            if not handed_over:
+                self._refreshing.release()
+        # In another thread, so that this request can give up while the load goes on. Never the
+        # old copy here: it may contain a page that has since been withdrawn.
+        if handed_over and finished.wait(max(0.0, give_up - time.monotonic())) and loaded:
+            return loaded[0]
+        raise IndexUnavailable("Index unavailable")
 
     def _load_in_background(self, now: float) -> None:
         with self._state:
@@ -213,23 +268,32 @@ class LiveIndex:
                 return
         if not self._refreshing.acquire(blocking=False):
             return  # A load is already running.
+        if not self._start_load([], Event()):
+            self._refreshing.release()
+
+    def _start_load(self, loaded: list[_Snapshot], finished: Event) -> bool:
+        """Load in a thread of its own, which then releases _refreshing. False if none started."""
 
         def work() -> None:
             try:
-                self._load()
+                loaded.append(self._load())
             except IndexUnavailable:
                 pass  # The old copy answers until MAX_STALE, and a later request retries.
             finally:
                 self._refreshing.release()
+                finished.set()
 
         try:
             Thread(target=work, name="index-refresh", daemon=True).start()
         except RuntimeError:
-            self._refreshing.release()
+            return False
+        return True
 
     def _load(self) -> _Snapshot:
         """Load the store and swap the new copy in. The caller holds _refreshing."""
         begun = self._clock()
+        with self._state:
+            old = self._snapshot
         try:
             # Taken before reading, so a write during the load shows up as a change next time.
             fingerprint = self._fingerprint()
@@ -239,7 +303,7 @@ class LiveIndex:
             model = self._model()
             store = ChunkStore(str(self._database), must_exist=True)
             try:
-                stored, vectors = read_store(store, model)
+                stored, vectors = read_store(store, model, old.by_id if old else None)
             finally:
                 store.close()
             corpus, mislabelled = without_wrong_labels(stored)
@@ -248,11 +312,16 @@ class LiveIndex:
             if not corpus:
                 raise ValueError("Index is empty")
             # Every role shares one index, so scores do not depend on who is asking.
-            index, without = build_index(corpus, vectors, model)
+            by_id = {chunk.chunk_id: chunk for chunk in corpus}
+            index, without = None, 0
+            if model is None and old is not None:
+                index = updated_index(old.index, old.by_id, by_id)
+            if index is None:
+                index, without = build_index(corpus, vectors, model)
             self._report(NO_VECTORS, without)
             snapshot = _Snapshot(
                 index,
-                {chunk.chunk_id: chunk for chunk in corpus},
+                by_id,
                 fingerprint,
                 settled,
             )

@@ -43,6 +43,19 @@ class DocumentChange:
     checksum: str | None = None
 
 
+def _row(chunk: Chunk) -> tuple:
+    # The order of Chunk's own fields, which every statement on whole chunks uses.
+    return (
+        chunk.chunk_id,
+        chunk.document_id,
+        chunk.department,
+        chunk.text,
+        chunk.title,
+        chunk.page,
+        chunk.section,
+    )
+
+
 def _pack(chunk_id: str, vector: Sequence[float]) -> bytes:
     try:
         # Refuses a wrong length, anything but numbers, and numbers too large for 32 bits.
@@ -256,18 +269,7 @@ class ChunkStore:
                 chunk_id, document_id, department, text, title, page, section
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            [
-                (
-                    chunk.chunk_id,
-                    chunk.document_id,
-                    chunk.department,
-                    chunk.text,
-                    chunk.title,
-                    chunk.page,
-                    chunk.section,
-                )
-                for chunk in change.chunks
-            ],
+            map(_row, change.chunks),
         )
         if change.checksum is not None:
             self._connection.execute(
@@ -275,7 +277,14 @@ class ChunkStore:
                 (change.document_id, change.checksum, change.chunks[0].department),
             )
 
-    def get_chunks(self, departments: frozenset[str]) -> list[Chunk]:
+    def get_chunks(
+        self, departments: frozenset[str], known: Mapping[str, Chunk] | None = None
+    ) -> list[Chunk]:
+        """Return the permitted chunks, ordered by document and chunk ID.
+
+        A stored chunk that equals the one in `known` is returned as that same object, so a
+        caller that already has most of them does not hold every text twice.
+        """
         _require_known(departments)
 
         # An empty allowlist means no chunks may be retrieved.
@@ -293,9 +302,18 @@ class ChunkStore:
             ORDER BY document_id, chunk_id
             """,
             tuple(departments),
-        ).fetchall()
-        # Column order matches Chunk fields, so unpacking preserves every stored value.
-        return [Chunk(*row) for row in rows]
+        )
+        known = known or {}
+        chunks = []
+        # One row at a time: a list of all rows would be the second copy of the texts.
+        for row in rows:
+            chunk = known.get(row[0])
+            # Compared in full. A checksum would not do: a page can be stored without one.
+            if chunk is None or _row(chunk) != row:
+                # Column order matches Chunk fields, so unpacking preserves every stored value.
+                chunk = Chunk(*row)
+            chunks.append(chunk)
+        return chunks
 
     def save_vectors(self, pages: Iterable[PageVectors], version: str) -> None:
         """Save the vectors of a group of pages: all of them, or none if one is refused.
