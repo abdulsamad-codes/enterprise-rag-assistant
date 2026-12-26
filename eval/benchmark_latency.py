@@ -1,7 +1,7 @@
 """Bounded end-to-end latency benchmark for the local FastAPI application.
 
 Run from the repository root with ``python -m eval.benchmark_latency``. The API
-credentials, Groq key, and chunk database are read from their normal environment
+credentials, model settings, and chunk database are read from their normal environment
 variables; none of them are included in the report. Exit codes: 0 means every case went as
 planned and NFR-01 was met, 1 means a failure or an answer that came too late, 2 means the
 benchmark could not start.
@@ -28,7 +28,7 @@ from src.api.app import create_app
 from src.api.auth import TokenAuth
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS
-from src.generation.groq_client import DEFAULT_MODEL, GroqClient
+from src.generation.model_client import model_client
 from src.generation.provider_client import DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT
 
 
@@ -348,7 +348,7 @@ def run_benchmark(
         **usage,
         "measurement_conditions": {
             "measurement": "FastAPI TestClient in-process ASGI requests",
-            "included": "Bearer verification, retrieval, generation, and Groq network wait",
+            "included": "Bearer verification, retrieval, generation, and the wait for the provider",
             "excluded": "API server startup and network between an external client and the API",
             "percentile_method": "nearest rank; failed timed requests remain in the distribution",
             "p95_interpretation": (
@@ -357,15 +357,13 @@ def run_benchmark(
             "sequential_requests": True,
             "warmup_ask_requests": 0,
             "client_configuration": {
-                "model": DEFAULT_MODEL,
                 "timeout_per_attempt_s": DEFAULT_TIMEOUT,
                 "timeout_semantics": "SDK timeout is not a total API wall-clock deadline",
                 "max_retries": DEFAULT_MAX_RETRIES,
                 "max_attempts_per_llm_invocation": sdk_attempts,
                 "timeout_times_attempts_s": DEFAULT_TIMEOUT * sdk_attempts,
                 "retry_delay_note": (
-                    "The timeout product excludes SDK backoff; Groq 1.7.0 may honor "
-                    "Retry-After up to 60 seconds."
+                    "The timeout product excludes the SDK's own waits between attempts."
                 ),
             },
             "maximum_live_api_requests": len(cases),
@@ -393,7 +391,7 @@ def main() -> int:
     missing = [
         name
         for name in (
-            "GROQ_API_KEY", "API_TOKEN_SECRET", "API_LOCAL_ACCOUNTS", "API_USERS_JSON",
+            "API_TOKEN_SECRET", "API_LOCAL_ACCOUNTS", "API_USERS_JSON",
             "BENCHMARK_PASSWORDS_JSON",
         )
         if not os.environ.get(name)
@@ -401,6 +399,12 @@ def main() -> int:
     database = Path(os.environ.get("CHUNK_DB_PATH", "data/chunks.db"))
     if not database.is_file():
         missing.append("CHUNK_DB_PATH (chunk database does not exist)")
+    try:
+        # The service's own choice, so the speed is that of the model people use.
+        client = model_client()
+    except ValueError as error:
+        # Written by us, and it never shows a key or an address.
+        missing.append(str(error))
     if missing:
         print(json.dumps({"live_benchmark_blocked": missing}, indent=2))
         return 2
@@ -422,18 +426,15 @@ def main() -> int:
 
     invocations = [0]
 
-    class CountingGroqClient:
-        def __init__(self):
-            self._client = GroqClient()
-
+    class CountingClient:
         def generate(self, prompt):
             invocations[0] += 1
-            return self._client.generate(prompt)
+            return client.generate(prompt)
 
     app = create_app(
         db_path=str(database),
         auth=auth,
-        client_factory=CountingGroqClient,
+        client_factory=CountingClient,
     )
     with tempfile.TemporaryDirectory(prefix="rag-latency-") as temporary:
         report = run_benchmark(
@@ -443,12 +444,13 @@ def main() -> int:
             query_log_path=Path(temporary) / "queries.jsonl",
             provider_call_count=lambda: invocations[0],
         )
+    report["measurement_conditions"]["client_configuration"]["model"] = client.model
     report["measurement_conditions"]["corpus_chunk_count"] = chunk_count
     report["measurement_conditions"]["python"] = sys.version.split()[0]
     report["measurement_conditions"]["platform"] = platform.platform()
     report["measurement_conditions"]["configured_corpus"] = database.name
     cases = json.dumps([asdict(case) for case in BENCHMARK_CASES]).encode()
-    report["source"] = source_of(models={"answering": DEFAULT_MODEL})
+    report["source"] = source_of(models={"answering": client.model})
     report["source"]["question_sets"] = {"benchmark cases": digest(cases)}
     report["source"]["documents"] = documents
     print(json.dumps(report, indent=2, allow_nan=False))
