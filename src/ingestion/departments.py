@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 
 from src.core.config import ACCESS_CONFIG, same_form, valid_segment
-from src.core.look_alikes import look_alike_key, starts_like
+from src.core.look_alikes import FolderIndex, look_alike_key
 
 # Demo exclusions (stored as look-alike keys, which for these names means lowercase)
 _DEMO_EXCLUDED: tuple[tuple[str, ...], ...] = (
@@ -46,13 +46,15 @@ def _keys(segments: Iterable[str]) -> tuple[str, ...]:
     return tuple(look_alike_key(segment) for segment in segments)
 
 
-# (look-alike keys, exact names, department), most specific rule first, built once on import
-_SORTED_MAPPINGS: tuple[tuple[tuple[str, ...], tuple[str, ...], str], ...] = tuple(
-    (_keys(segments), segments, department)
-    for segments, department in sorted(
-        DEPARTMENT_MAPPINGS.items(), key=lambda item: len(item[0]), reverse=True
-    )
-)
+# Built once on import. A customer can have thousands of rules, so a page is not compared with all.
+_EXCLUDED: FolderIndex[None] = FolderIndex()
+for _segments in EXCLUDED_PREFIXES:
+    _EXCLUDED.add(_segments, None)
+
+# Look-alike keys -> (exact names, department)
+_RULES: FolderIndex[tuple[tuple[str, ...], str]] = FolderIndex()
+for _segments, _department in DEPARTMENT_MAPPINGS.items():
+    _RULES.add(_keys(_segments), (_segments, _department))
 
 
 def department_for(source_path: str) -> str:
@@ -98,15 +100,12 @@ def department_for(source_path: str) -> str:
     keys = _keys(segments)
 
     # Reject explicitly excluded subfolders, in every spelling
-    for excluded in EXCLUDED_PREFIXES:
-        if starts_like(keys, excluded):
-            raise ValueError(f"Path is explicitly excluded from ingestion: {source_path!r}")
+    if _EXCLUDED.find(keys):
+        raise ValueError(f"Path is explicitly excluded from ingestion: {source_path!r}")
 
-    # Longest first, so the first match is the most specific rule. It decides alone: falling
-    # back to a wider rule could give a restricted page to every role.
-    for rule_keys, rule, department in _SORTED_MAPPINGS:
-        if not starts_like(keys, rule_keys):
-            continue
+    # The most specific rule comes first. It decides alone: falling back to a wider rule could
+    # give a restricted page to every role.
+    for _, (rule, department) in _RULES.find(keys)[:1]:
         # The two Unicode forms of a name are the same name. Any other difference is refused.
         found = tuple(same_form(segment) for segment in segments[: len(rule)])
         if found == rule:

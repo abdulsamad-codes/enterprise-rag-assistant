@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from src.core.look_alikes import look_alike_key, looks_like, starts_like
+from src.core.look_alikes import FolderIndex, look_alike_key
 
 ACCESS_CONFIG_VARIABLE = "ACCESS_CONFIG_PATH"
 # The one value that is not a path. A file with this name is still reachable as "./demo".
@@ -202,21 +202,19 @@ def _look_alike(segments: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(look_alike_key(segment) for segment in segments)
 
 
-def _same_place(first: tuple[str, ...], second: tuple[str, ...]) -> bool:
-    return len(first) == len(second) and all(looks_like(a, b) for a, b in zip(first, second))
-
-
 def _read_excluded(value: object) -> tuple[tuple[str, ...], ...]:
     # An empty list is allowed here: it says openly that nothing is excluded.
     if not isinstance(value, list):
         raise AccessConfigError("excluded_paths must be a list")
-    excluded: list[tuple[str, ...]] = []
+    excluded: FolderIndex[None] = FolderIndex()
+    folders: list[tuple[str, ...]] = []
     for number, item in enumerate(value, 1):
         segments = _look_alike(_path_segments(item, f"excluded path {number}"))
-        if any(_same_place(segments, other) for other in excluded):
+        if any(len(other) == len(segments) for other, _ in excluded.find(segments)):
             raise AccessConfigError(f"excluded path {number} is repeated")
-        excluded.append(segments)
-    return tuple(excluded)
+        excluded.add(segments, None)
+        folders.append(segments)
+    return tuple(folders)
 
 
 def _read_path_rules(
@@ -226,6 +224,11 @@ def _read_path_rules(
     # Look-alike key -> (rule number, department, overrides). Rules are compared by key, so
     # two that differ only in case or spelling cannot hide a disagreement.
     seen: dict[tuple[str, ...], tuple[int, str, object]] = {}
+    # The same in an index: a customer can have thousands of rules.
+    known: FolderIndex[int] = FolderIndex()
+    closed: FolderIndex[int] = FolderIndex()
+    for position, prefix in enumerate(excluded, 1):
+        closed.add(prefix, position)
 
     for number, rule in enumerate(_filled_list(value, "paths"), 1):
         place = f"path rule {number}"
@@ -244,21 +247,22 @@ def _read_path_rules(
         department = rule["department"]
         if department not in departments:
             raise AccessConfigError(f"{place} uses a department that is not declared")
-        for other, (earlier, _, _) in seen.items():
-            if _same_place(folded, other):
+        for other, earlier in known.find(folded):
+            if len(other) == len(folded):
                 raise AccessConfigError(f"{place} repeats path rule {earlier}")
-        for position, prefix in enumerate(excluded, 1):
-            if starts_like(folded, prefix):
-                raise AccessConfigError(f"{place} is inside excluded path {position}")
+        around = [position for _, position in closed.find(folded)]
+        if around:
+            raise AccessConfigError(f"{place} is inside excluded path {min(around)}")
 
         rules[segments] = department
         seen[folded] = (number, department, rule.get("overrides"))
+        known.add(folded, number)
 
     # A second pass, because the rule above may come later in the file.
     for folded, (number, department, overrides) in seen.items():
-        outer = [other for other in seen if len(other) < len(folded) and starts_like(folded, other)]
-        # The longest one is the rule this one would otherwise fall under.
-        above = seen[max(outer, key=len)] if outer else None
+        outer = [other for other, _ in known.find(folded) if len(other) < len(folded)]
+        # The first one is the longest, so it is the rule this one would otherwise fall under.
+        above = seen[outer[0]] if outer else None
         if above is None or above[1] == department:
             if overrides is not None:
                 raise AccessConfigError(f"path rule {number} has an overrides that replaces nothing")
