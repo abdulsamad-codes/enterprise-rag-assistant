@@ -126,7 +126,10 @@ def test_search_output_can_be_redirected_to_a_text_buffer(tmp_path, monkeypatch)
     db_path = str(tmp_path / "chunks.db")
     store = ChunkStore(db_path)
     try:
-        store.replace_document("a", [Chunk("a#000", "a", "general", "policy")])
+        # A path that has a rule. Without one the search hides the page.
+        store.replace_document(
+            "company/a.md", [Chunk("company/a.md#000", "company/a.md", "general", "policy")]
+        )
     finally:
         store.close()
 
@@ -134,7 +137,7 @@ def test_search_output_can_be_redirected_to_a_text_buffer(tmp_path, monkeypatch)
     monkeypatch.setattr("sys.stdout", output)
 
     assert cli.main(["ask", "--role", "new_hire", "--db", db_path, "policy"]) == 0
-    assert "a#000" in output.getvalue()
+    assert "company/a.md#000" in output.getvalue()
 
 
 def test_changed_page_is_rejected_when_its_manifest_hash_does_not_match(tmp_path):

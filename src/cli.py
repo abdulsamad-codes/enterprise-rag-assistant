@@ -18,7 +18,7 @@ except ValueError as error:
 from src.api.admin import new_key
 from src.api.passwords import hash_password, problem_with
 from src.core.chunk_store import ChunkStore
-from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
+from src.core.config import KNOWN_DEPARTMENTS, ROLE_DEPARTMENTS, allowed_departments
 from src.core.query_log import (
     count_repairs, log_files, log_period, note_of, problem_with_note, verify_log,
 )
@@ -40,6 +40,8 @@ DEFAULT_DB = "data/chunks.db"
 SNIPPET_CHARS = 160
 # What SQLite may leave beside a database, and which belongs to that database alone.
 SIDE_FILES = ("-journal", "-wal", "-shm")
+# Said here and not in allowed_departments, because the service uses that message too.
+_ROLES = "one of: " + ", ".join(ROLE_DEPARTMENTS)
 
 
 def _fail(message: str, exit_code: int) -> int:
@@ -233,7 +235,7 @@ def _ask(args: argparse.Namespace) -> int:
     try:
         allowed_departments(args.role)
     except ValueError as error:
-        return _fail(str(error), 2)
+        return _fail(f"{error}; use {_ROLES}", 2)
     if args.k < 1:
         return _fail(f"--k must be at least 1, got {args.k}", 2)
     model, problem = _read_model()
@@ -437,7 +439,7 @@ def main(argv: list[str] | None = None, client_factory=model_client) -> int:
 
     ask_parser = commands.add_parser("ask", help="show the best matching chunks")
     # A dev tool takes the role as typed; the API must take it from a signed token.
-    ask_parser.add_argument("--role", required=True)
+    ask_parser.add_argument("--role", required=True, help=_ROLES)
     ask_parser.add_argument("--db", default=DEFAULT_DB)
     ask_parser.add_argument("--k", type=int, default=TOP_K)
     ask_parser.add_argument(
