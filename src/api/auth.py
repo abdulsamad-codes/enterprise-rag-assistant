@@ -47,7 +47,6 @@ class TokenAuth:
             raise ValueError("A signing secret of at least 32 bytes is required")
         if not isinstance(users, dict) or not (users or company_sign_in):
             raise ValueError("At least one configured user is required")
-        costs = {}
         for username, entry in users.items():
             if (
                 not isinstance(username, str) or not username
@@ -56,9 +55,10 @@ class TokenAuth:
                 or not isinstance(entry[1], str) or entry[1] not in ROLE_DEPARTMENTS
             ):
                 raise ValueError("Invalid user configuration")
-            costs[entry[0]] = require_strong_hash(entry[0])
-        # Checked for an unknown name, so that takes as long as a real one.
-        self._decoy = max(costs, key=costs.get) if costs else None
+            require_strong_hash(entry[0])
+        # Checked for an unknown name, so that is as much work as a real one. Any hash will do,
+        # because all have the same settings.
+        self._decoy = next(iter(users.values()))[0] if users else None
         self._checks = BoundedSemaphore(MAX_CHECKS_AT_ONCE)
         self._secret = secret
         # Copy the mapping so callers cannot change the role policy after validation.
@@ -104,7 +104,8 @@ class TokenAuth:
             return cls(secret, users, company_sign_in=company_sign_in)
         except (ValueError, TypeError, KeyError):
             raise ValueError(
-                "API_USERS_JSON must give each username a password_hash and a known role"
+                "API_USERS_JSON must give each username a known role and a password_hash "
+                'made with "python -m src.cli hash-password"'
             ) from None
 
     @property
