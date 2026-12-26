@@ -19,7 +19,9 @@ from src.api.admin import new_key
 from src.api.passwords import hash_password, problem_with
 from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
-from src.core.query_log import count_repairs, log_files, log_period, verify_log
+from src.core.query_log import (
+    count_repairs, log_files, log_period, note_of, problem_with_note, verify_log,
+)
 from src.generation.citations import NOT_FOUND
 from src.generation.model_client import model_client
 from src.generation.question_service import Found, QuestionService, as_source
@@ -367,6 +369,10 @@ def _verify_log(args: argparse.Namespace) -> int:
         count, problem = verify_log(files)
         first, last = log_period(files) if count and not problem else ("", "")
         repairs = 0 if problem else count_repairs(files)
+        note = note_of(files) if count and not problem else ""
+        noted = problem_with_note(files, args.note) if args.note and note else None
+    except ValueError:
+        return _fail("--note must be a note that verify-log printed", 2)
     except OSError:
         return _fail(f"{args.path} cannot be read", 1)
     if problem:
@@ -376,6 +382,8 @@ def _verify_log(args: argparse.Namespace) -> int:
         return _fail(f"{Path(args.path).name} is missing, only older files are there", 1)
     if not count:
         return _fail("the log holds no records, so there is nothing to check", 1)
+    if noted:
+        return _fail(noted, 1)
     print(f"{count} records in {len(files)} files: the chain between them is unbroken")
     print(f"first record {first}, last record {last}")
     if repairs:
@@ -388,6 +396,9 @@ def _verify_log(args: argparse.Namespace) -> int:
         "This cannot show a change to the last record, or records removed at the beginning "
         "or at the end. Compare the times above with what you expect."
     )
+    if args.note:
+        print("Your note is in the log: that record and all that are left before it are unchanged.")
+    print(f"Keep this note on another computer, and give it with --note next time:\n{note}")
     return 0
 
 
@@ -441,6 +452,9 @@ def main(argv: list[str] | None = None, client_factory=model_client) -> int:
         "verify-log", help="check that no line of the audit log was changed or removed"
     )
     verify_parser.add_argument("path", nargs="?", default="logs/queries.jsonl")
+    verify_parser.add_argument(
+        "--note", help="a note that an earlier verify-log printed, to see that nobody rebuilt the log"
+    )
     verify_parser.set_defaults(handler=_verify_log)
 
     hash_parser = commands.add_parser(

@@ -107,12 +107,13 @@ def test_a_company_user_signs_in_and_can_ask(app, provider, log):
         assert client.post("/auth/logout", headers=headers).status_code == 204
         assert client.post("/ask", json={"question": "holiday"}, headers=headers).status_code == 401
 
-    signed_in, asked, signed_out = events(log)
+    signed_in, asked, signed_out, refused = events(log)
     assert (signed_in["event"], signed_in["status"]) == ("sign_in", "success")
     assert (signed_in["user"], signed_in["method"]) == ("oidc:user-1", "company")
     assert signed_in["request_id"] == reply.headers["X-Request-ID"]
     assert (asked["user"], asked["role"]) == ("oidc:user-1", "finance")
     assert (signed_out["event"], signed_out["user"]) == ("sign_out", "oidc:user-1")
+    assert (refused["method"], refused["reason"]) == ("token", "ended_token")
 
 
 def test_a_company_user_never_becomes_the_local_user_of_the_same_name(app, provider, auth):

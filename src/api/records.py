@@ -64,20 +64,21 @@ class Records:
         return None
 
     def sign_in(
-        self, user, status, request_id, method="local", reason=None, not_logged=0
+        self, user, status, request_id, method="local", reason=None, not_logged=0, wait=True
     ) -> None:
         self._write(lambda log: log.record_sign_in(
             user=user, status=status, request_id=request_id, method=method, reason=reason,
             not_logged=not_logged,
-        ))
+        ), wait)
 
     def anonymous_failure(
-        self, request_id: str, status: str, reason: str | None = None, method: str = "company"
+        self, request_id: str, status: str, reason: str | None = None, method: str = "company",
+        user: str | None = None,
     ) -> None:
         """Record a failure of nobody we know, or only count it in a flood.
 
         Every line stands for one failure and not_logged for the rest, so together they give
-        the exact number.
+        the exact number. The user belongs to the failure of the line, not to the counted ones.
         """
         with self._failures_lock:
             kind = self._failures.setdefault((status, reason, method), _Failures())
@@ -90,7 +91,7 @@ class Records:
                 return
             kind.lines += 1
             count, kind.waiting = kind.waiting + 1, 0
-        self._write_failures(kind, count, request_id, status, reason, method)
+        self._write_failures(kind, count, request_id, status, reason, method, user)
 
     def write_counts(self, stopping: bool = False) -> None:
         """Write the failures that wait for a line, for each kind whose minute is over.
@@ -111,11 +112,12 @@ class Records:
                 continue  # Kept, and there is no request to refuse.
 
     def _write_failures(
-        self, kind: _Failures, count: int, request_id, status, reason, method
+        self, kind: _Failures, count: int, request_id, status, reason, method, user=None
     ) -> None:
         """Write one line for this many failures, or keep them all and raise."""
         try:
-            self.sign_in(None, status, request_id, method, reason, not_logged=count - 1)
+            # Without waiting for the disk: nobody was given anything.
+            self.sign_in(user, status, request_id, method, reason, not_logged=count - 1, wait=False)
         except HTTPException:
             with self._failures_lock:
                 kind.waiting += count
@@ -161,9 +163,13 @@ class Records:
         if previous is not None:
             previous.close()
 
-    def _write(self, use: Callable[[QueryLogger], None]) -> None:
+    def _write(self, use: Callable[[QueryLogger], None], wait: bool = True) -> None:
+        """Hand over a record. By default, return only when it is on the disk."""
         try:
-            use(self._get())
+            log = self._get()
+            use(log)
+            if wait:
+                log.wait_until_stored()
         except (OSError, RuntimeError):
             raise unavailable() from None
 

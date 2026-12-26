@@ -76,7 +76,7 @@ def create_app(
         )
 
     records = Records(make_logger)
-    sign_in = SignInWays(auth, oidc, ui_url)
+    sign_in = SignInWays(auth, oidc, ui_url, records)
     admins = lru_cache(maxsize=1)(AdminKeys.from_env)
 
     async def write_counts():

@@ -31,6 +31,14 @@ TICKET_TIME = timedelta(seconds=60)
 _ALWAYS = datetime.max.replace(tzinfo=timezone.utc)
 
 
+class TokenRefused(ValueError):
+    """Why a token was refused. For the log only: the caller always gets the same reply."""
+
+    def __init__(self, reason: str, user: str | None = None) -> None:
+        super().__init__("Invalid token")
+        self.reason, self.user = reason, user
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -199,7 +207,7 @@ class TokenAuth:
         claims = self._claims(token)
         # Removing is the test, so of two logouts at once only one succeeds.
         if not self._tokens.remove(claims["jti"]):
-            raise ValueError("Invalid token")
+            raise TokenRefused("ended_token", claims["sub"])
         return claims["sub"]
 
     def live_tokens(self) -> int:
@@ -229,21 +237,24 @@ class TokenAuth:
         }
 
     def _claims(self, token: str) -> dict:
-        """Return the claims of a valid token, or raise ValueError."""
+        """Return the claims of a valid token, or raise TokenRefused."""
         try:
             claims = jwt.decode(
                 token, self._secret, algorithms=["HS256"],
                 issuer=ISSUER, audience=AUDIENCE,
                 options={"require": ["iss", "aud", "sub", "role", "jti", "exp"]},
             )
+        except jwt.ExpiredSignatureError as error:
+            raise TokenRefused("expired_token") from error
         except (jwt.PyJWTError, ValueError, TypeError) as error:
-            raise ValueError("Invalid token") from error
+            raise TokenRefused("invalid_token") from error
+        # From here on the signature is ours, so the name in the token is true.
         live = self._tokens.find(claims["jti"])
         if live is None or (live.user, live.role) != (claims["sub"], claims["role"]):
-            raise ValueError("Invalid token")
+            raise TokenRefused("ended_token", claims["sub"])
         if not claims["sub"].startswith(COMPANY_PREFIX):
             # Check current configuration too, so removed users and changed roles fail closed.
             entry = self._users.get(claims["sub"])
             if not entry or claims["role"] != entry[1]:
-                raise ValueError("Invalid token")
+                raise TokenRefused("ended_token", claims["sub"])
         return claims
