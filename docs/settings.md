@@ -71,6 +71,14 @@ Meant for development and emergencies.
 | `API_LOCAL_ACCOUNTS` | For local accounts | off | `1` switches them on, `0` or nothing means off. |
 | `API_USERS_JSON` | For local accounts | none | Each name with its `password_hash` and `role`, as JSON. Make the hash with `python -m src.cli hash-password`, which asks for at least 15 characters. Plain passwords, damaged hashes and hashes with other settings stop the start. If we raise the settings later, every local password needs a new hash. |
 
+### Ending somebody's access
+
+An administrator can end all sign-ins of one person at once, without a restart. See [the steps](02-design.md#66-ending-a-persons-access).
+
+| Setting | Needed | Default | What it does |
+| --- | --- | --- | --- |
+| `API_ADMIN_KEYS_JSON` | No | off | Each administrator's name with the hash of their own key, as JSON: `{"sara": "..."}`. Make a key and its hash with `python -m src.cli admin-key`. Nothing means that the address `/admin/end-access` does not exist. Block `/admin` at the proxy for everyone outside the administrators' network. |
+
 ## Documents
 
 | Setting | Needed | Default | What it does |

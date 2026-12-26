@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from src.api.admin import AdminKeys, admin_router
 from src.api.auth import TokenAuth
 from src.api.errors import unavailable
 from src.api.health import health_router
@@ -76,6 +77,7 @@ def create_app(
 
     records = Records(make_logger)
     sign_in = SignInWays(auth, oidc, ui_url)
+    admins = lru_cache(maxsize=1)(AdminKeys.from_env)
 
     async def write_counts():
         # A flood can simply end, and then no later failure would bring its number.
@@ -159,6 +161,7 @@ def create_app(
             return page_problem
         try:
             sign_in.read()
+            admins()
             model.get()
         except ValueError as error:
             return str(error)  # Ours: each names a setting and never its value.
@@ -213,6 +216,7 @@ def create_app(
         return None
 
     app.include_router(sign_in_router(sign_in, limits, records))
+    app.include_router(admin_router(admins, sign_in, records))
     file_to_check = database if supplied_chunks is None else None
     app.include_router(health_router(get_index, file_to_check, records.working))
     app.include_router(question_router(questions, limiter, records, sign_in.verified_user))

@@ -182,6 +182,8 @@ class AuditLog(Protocol):
 
     def record_sign_out(self, **event) -> None: ...
 
+    def record_access_ended(self, **event) -> None: ...
+
     def is_working(self) -> bool:
         """Whether a record would be accepted now. Writes nothing."""
         ...
@@ -372,6 +374,19 @@ class QueryLogger:
             "request_id": request_id,
             "user": self._safe(user),
             "status": "success",
+        })
+
+    def record_access_ended(
+        self, *, admin: str, user: str, tokens: int, tickets: int, request_id: str
+    ) -> None:
+        """Record that an administrator ended all sign-ins of one person."""
+        self._add({
+            "event": "access_ended",
+            "request_id": request_id,
+            "admin": self._safe(admin),
+            "user": self._safe(user),
+            "tokens": tokens,
+            "tickets": tickets,
         })
 
     def record(
