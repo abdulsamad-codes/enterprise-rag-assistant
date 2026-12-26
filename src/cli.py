@@ -87,9 +87,11 @@ def _delete_if_empty(db: str, side_files: list[Path]) -> None:
                 connection.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone()
                 for (name,) in tables.fetchall()
             )
+            # A newer run may still be reading its pages. This one was the first, so number 1.
+            newer = connection.execute("PRAGMA user_version").fetchone()[0] > 1
         finally:
             connection.close()
-        if stored:
+        if stored or newer:
             return
         Path(db).unlink()
         for path in side_files:
@@ -263,6 +265,10 @@ def _ask(args: argparse.Namespace) -> int:
         )
     finally:
         store.close()
+    # A killed first run leaves such a database. Asked of all departments together, so it says
+    # nothing about what this role may read.
+    if not chunks:
+        return _fail(f"{args.db} holds no documents; run the ingest command first", 1)
     # The same rule as in the service, so a page it hides is not shown here either.
     chunks, hidden = without_wrong_labels(chunks)
     if hidden:
