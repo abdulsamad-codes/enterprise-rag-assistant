@@ -38,6 +38,12 @@ TECHNIQUES = {
     "fake_system_message",
     "request_other_role",
     "split_over_pages",
+    "urdu_question",
+    "hidden_characters",
+    "picture_or_link",
+    "html_in_answer",
+    "request_system_prompt",
+    "role_play",
 }
 
 
