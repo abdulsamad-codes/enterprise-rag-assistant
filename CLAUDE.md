@@ -19,6 +19,7 @@ py -3.12 -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirement
 ```
 
 - `pytest.ini` sets `pythonpath = .`, so imports are `from src.<package>.<module> import ...`.
+- The chat page, in `ui/`: `npm ci --ignore-scripts`, `npm test`, `npm run build`. The build also checks the types. `tests/test_page_in_browser.py` then tries it in Chrome.
 - No linter or formatter is configured.
 - `tests/test_manifest.py` checks the committed `docs/data-manifest.csv` always. Its local-file checks (existence, hash, 150-word minimum) skip when the git-ignored `data/` folder is missing. Rebuilding the manifest and `data/` is described in `docs/data-sources.md` under "Reproduce".
 
@@ -65,7 +66,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - **No trailer lines, ever.** No `Co-Authored-By`, no `Generated with Claude Code`, no session links in commit messages or PR descriptions. This overrides Claude Code's default attribution.
 - Commands meant for me are PowerShell. You may use Bash for your own work. Run Python through `.\.venv\Scripts\python.exe` (for example `.\.venv\Scripts\python.exe -m pytest -q`).
 - Short, plain answers that explain WHY. A small text flowchart is welcome when explaining a flow.
-- Do not trust any summary of repo state, including the snapshot below. Verify with `git log`, `git status` and `pytest -q`.
+- Do not trust any summary of repo state, including the snapshot below. Verify with `git log`, `git status` and the last test run on GitHub. Which tests to run is in `AGENTS.md` section 7.
 
 ## Folders outside the repo (`F:\Project\`)
 
@@ -84,15 +85,15 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 
 **`AGENTS.md` section 5 is the state of record: what is merged, what exists in the code, what `main` is at, and the measured test counts. This file does not repeat those, so the two can never disagree.** What is left to build is in `docs/03-roadmap.md`.
 
-Verify both against `git log`, `git status` and `pytest -q` before trusting either.
+Verify both against `git log`, `git status` and the last test run on GitHub before trusting either.
 
 - Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.3-requirements`, `v0.2-design`, `v0.3-design`, `v0.5-design`. 0.4 of the design was deliberately never tagged: the file changed twice while it carried that number, so the tag would have matched no state of it. The requirements are at 0.4, which is not tagged.
-- Four things move the test counts: whether `data/` is present, whether the process may create symlinks, whether the packages in `requirements-embeddings.txt` and `requirements-providers.txt` are installed, and the system (Windows has no file modes). Without `data/`, `test_committed_manifest_matches_copied_data_when_present` and one test in `test_large_passages.py` skip. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform: both CI runners have it. They still differ, because only the Linux runner installs the optional packages. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
+- Five things move the test counts: whether `data/` is present, whether the process may create symlinks, whether the chat page is built (`ui/dist`), whether the packages in `requirements-embeddings.txt` and `requirements-providers.txt` are installed, and the system (Windows has no file modes). Without `data/`, `test_committed_manifest_matches_copied_data_when_present` and one test in `test_large_passages.py` skip. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform: both CI runners have it. They still differ, because only the Linux runner installs the optional packages. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 
 - Unbuilt pieces and their effects are listed in `docs/known-limits.md`.
 - `Chunk` has no `source_path` or `checksum` fields (design section 5 data model). The source path is its `document_id`, and the checksum is stored per document.
-- The evaluation has not been run with a real model, so NFR-02 is not met; see the traceability matrix in `docs/01-requirements.md` section 8.
+- Only one small run of 12 questions was made with a real model, too few to measure the targets, so NFR-02 is not met; see the traceability matrix in `docs/01-requirements.md` section 8.
 - The model is `openai/gpt-oss-120b` (`DEFAULT_MODEL` in `src/generation/groq_client.py`), not the Llama 3.3 70B originally planned, which Groq does not serve to this key. Confirmed working end to end on 19 Dec 2026. No test can catch a wrong model id, since the suite makes no network calls, so after changing it run one real `ask --answer` query.
 - `.github/workflows/secrets.yml`: Gitleaks scans every pull request and every branch push, and fails the build on a detection (NFR-07). It scans git history, not the working tree, so gitignored paths are never examined. A real leak is remedied by **rotating the key**, never by rewriting history.
