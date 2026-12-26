@@ -446,7 +446,8 @@ def test_after_a_crash_the_log_is_whole_and_old_sign_ins_are_over(own):
     own.start()
     assert own.ask(token, question).status_code == 401
     assert own.ask(own.sign_in("sana"), question).json()["found"] is True
-    wait_until(lambda: len(own.records()) == 4)
+    # Only the answers are counted, because the refused token may get a line of its own.
+    wait_until(lambda: [r["status"] for r in own.records()].count("found") == 2)
     done = own.cli("verify-log")
     assert done.returncode == 0, done.stdout + done.stderr
 
