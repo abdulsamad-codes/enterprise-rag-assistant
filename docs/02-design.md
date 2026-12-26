@@ -250,11 +250,13 @@ With embeddings on, each chunk also gets a `vector`, and each document a `vector
 
 | Endpoint             | Purpose                                                    | Auth           |
 | -------------------- | ---------------------------------------------------------- | -------------- |
-| `POST /auth/login` | Check credentials, return a token                          | None           |
+| `GET /auth/ways` | Which ways to sign in are switched on, for the chat page     | None           |
+| `POST /auth/login` | Check credentials, return a token or set the page's cookie (6.4) | None     |
+| `GET /auth/me` | Who is signed in, with which role and until when               | Token required |
 | `POST /auth/logout` | End this token                                            | Token required |
 | `GET /auth/oidc/start` | Begin company sign-in (6.3)                            | None           |
 | `GET /auth/oidc/callback` | The provider sends the browser back here (6.3)      | Signed cookie  |
-| `POST /auth/ticket` | Exchange a one-time ticket for a token (6.3)              | Ticket         |
+| `POST /auth/ticket` | Exchange a one-time ticket for a token or the page's cookie (6.3, 6.4) | Ticket         |
 | `POST /ask`        | Body:`{question}`. Returns answer, citations, sources, found flag | Token required |
 | `GET /health/live` | Whether the process is running. Reads nothing, so use it to decide on a restart | None |
 | `GET /health/ready` | Whether questions can be answered: the index, the database and the audit log are all usable. Use it to decide whether to send traffic | None |
@@ -279,7 +281,7 @@ The role is **not** in the request and **not** echoed in the response. It is rea
 
 Token counts are **not** in the response either. They exist for the query log (FR-08) and the cost figure (NFR-04), both of which are ours, not the caller's. A client that could read its own token count could measure the size of the retrieved context, which says something about what was retrieved even when the answer says nothing.
 
-`POST /auth/login` returns `{"token": "..."}`. `POST /auth/logout` returns 204 with no body. The health checks return a status only.
+`POST /auth/login` returns `{"token": "..."}` to a program. The chat page gets a cookie instead (6.4). `POST /auth/logout` returns 204 with no body. The health checks return a status only.
 
 A question waits seconds for the model, so each one runs in a thread of its own. `LIMIT_QUESTIONS_AT_ONCE` bounds how many run together. The readiness check uses the shared threads, which questions and sign-ins cannot fill (NFR-14).
 
@@ -339,7 +341,7 @@ browser -> GET /auth/oidc/start     sets a signed cookie, redirects to the provi
         -> GET /auth/oidc/callback  checks cookie and state, swaps the code for an ID token,
                                     checks the ID token, turns groups into one role
         -> UI with a one-time ticket (60 seconds, usable once)
-UI      -> POST /auth/ticket        returns our own 30-minute token
+UI      -> POST /auth/ticket        puts our own 30-minute token into a cookie (6.4)
 ```
 
 - **The cookie holds the state, nonce and PKCE verifier**, signed by us and valid for 10 minutes. Nothing is stored on the server before sign-in, so a flood of started sign-ins cannot fill memory. A callback without the matching cookie is refused, so nobody can finish a sign-in that another browser started.
@@ -353,6 +355,15 @@ UI      -> POST /auth/ticket        returns our own 30-minute token
 - **A mistake in any sign-in setting lets nobody in,** instead of quietly leaving only the other way to sign in.
 - **Settings:** `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_GROUP_ROLES` (a JSON list such as `[{"group": "...", "role": "hr"}]`) and `OIDC_UI_URL`. Optional: `OIDC_GROUPS_CLAIM` and `OIDC_USER_CLAIM`.
 - **Access removed at the provider ends within 30 minutes**, when our token expires. No refresh token is requested.
+
+### 6.4 Signing in on the chat page
+
+The chat page sends the header `X-Thalven-Page: 1`. The service then puts the token into the cookie `__Host-thalven` instead of the reply, so the page never sees it and a reload does not sign the person out. The reply says who is signed in: `{"user", "role", "company", "expires"}`. `GET /auth/me` returns the same, and `GET /auth/ways` returns `{"password": true, "company": false}`.
+
+- **The cookie is protected:** no script can read it, it is sent only over HTTPS, never when another website starts the request, and only to our own address.
+- **The cookie alone is not enough.** The request must also carry the header. A browser lets another website add it only if we allow that, and we never do.
+- **An `Authorization` header always wins.** If it is wrong, the request is refused and the cookie is not tried. Programs work as before.
+- **The cookie ends with the token.** Signing out ends the token and removes the cookie.
 
 ## 7. Evaluation and Logging Design
 

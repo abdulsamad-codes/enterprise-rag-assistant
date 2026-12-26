@@ -169,11 +169,13 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 - After company sign-in, the browser is sent only to the address in the settings. The link carries a ticket that works once, for 60 seconds, and is not a token.
 - A sign-in that was started in one browser cannot be finished in another.
+- The chat page keeps the sign-in in a cookie that no script can read. The browser does not send it when another website starts the request, and the service accepts it only together with a header that other websites cannot add.
 - An answer, a title and a section name hold no active link, picture or HTML tag when they leave the service. Hidden characters and terminal codes are removed.
 
 **Proof**
 
 - `test_company_sign_in.py::test_a_ticket_works_once`, `::test_a_ticket_lasts_one_minute`, `::test_a_ticket_is_not_a_token`, `::test_a_callback_from_another_browser_is_refused`
+- `test_page_sign_in.py::test_the_cookie_is_protected`, `::test_the_cookie_alone_is_not_enough`, `::test_a_wrong_token_never_falls_back_to_the_cookie`
 - `test_safe_text.py::test_nothing_in_an_answer_is_a_link_a_picture_or_a_tag`, `::test_the_names_of_a_source_are_as_safe_as_the_answer`
 
 **Still open**
