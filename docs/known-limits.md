@@ -115,8 +115,6 @@ Text from a page or a question can no longer break out of its place in the promp
 ## Command line
 
 - The CLI calls `reconfigure` on stdout even when it is a text buffer without that method. Search output should work with such buffers. Recorded by `tests/test_known_gaps.py::test_search_output_can_be_redirected_to_a_text_buffer`.
-- Ask help does not list supported roles. It should list them. Recorded by `tests/test_known_gaps_cli_help.py::test_ask_help_lists_supported_roles`.
-- An unknown role error does not list supported roles. It should suggest them. Recorded by `tests/test_known_gaps_cli_help.py::test_unknown_role_error_suggests_supported_roles`.
 
 ## Service
 

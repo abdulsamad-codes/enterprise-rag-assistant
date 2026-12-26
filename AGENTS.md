@@ -117,7 +117,7 @@ update it as items land. The summary below is the headline only.
 - Conversation memory (item 37), last before the first release.
 - Gemini as a further provider (item 36). Several roles for one person (item 38) and the university PDFs (item 39) come later. So do a model on the customer's own server (item 40) and the guides and security pack for customers (item 41).
 
-Gaps in the current code are in `docs/known-limits.md`. Ten of them are recorded as strict `xfail` in `tests/test_known_gaps*.py`: each is a runnable specification, so fixing one makes its test pass and the marker comes off. One that encodes a design decision that has not been made needs Abdul's call before anyone implements it.
+Gaps in the current code are in `docs/known-limits.md`. Eight of them are recorded as strict `xfail` in `tests/test_known_gaps*.py`: each is a runnable specification, so fixing one makes its test pass and the marker comes off. One that encodes a design decision that has not been made needs Abdul's call before anyone implements it.
 
 ### Small cleanup items
 
