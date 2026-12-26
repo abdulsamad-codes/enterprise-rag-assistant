@@ -36,7 +36,7 @@ handbook-source (pinned GitLab Handbook clone, outside the repo)
   -> Markdown: chunking.chunk_document(source_path, department, text)
        extract_title -> strip_front_matter -> split_into_sections -> split_long_section -> merge short pieces
   -> list[Chunk]  (chunk_id = "<source_path>#000", document_id = source_path, title on every chunk)
-  -> ChunkStore.replace_document(document_id, chunks)   (SQLite, single source of truth)
+  -> ChunkStore.apply_changes(changes)   (all changed pages in one step; SQLite, single source of truth)
 ```
 
 Access control, spread across files:
@@ -87,7 +87,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 Verify both against `git log`, `git status` and `pytest -q` before trusting either.
 
 - Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.3-requirements`, `v0.2-design`, `v0.3-design`, `v0.5-design`. 0.4 of the design was deliberately never tagged: the file changed twice while it carried that number, so the tag would have matched no state of it. The requirements are at 0.4, which is not tagged.
-- Four things move the test counts: whether `data/` is present, whether the process may create symlinks, whether the packages in `requirements-embeddings.txt` are installed, and the system (Windows has no file modes). Without `data/`, `test_committed_manifest_matches_copied_data_when_present` and one test in `test_large_passages.py` skip. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform: both CI runners have it. They still differ, because only the Linux runner installs the optional packages. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
+- Four things move the test counts: whether `data/` is present, whether the process may create symlinks, whether the packages in `requirements-embeddings.txt` and `requirements-providers.txt` are installed, and the system (Windows has no file modes). Without `data/`, `test_committed_manifest_matches_copied_data_when_present` and one test in `test_large_passages.py` skip. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform: both CI runners have it. They still differ, because only the Linux runner installs the optional packages. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 
