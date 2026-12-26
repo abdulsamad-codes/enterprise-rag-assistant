@@ -31,5 +31,8 @@ jobs:
       # without its packages, which proves that the program does not need them.
       - if: runner.os == 'Linux'
         run: python -m pip install --no-deps --require-hashes -r requirements-embeddings.txt
+      # The same for Anthropic and OpenAI: Linux tests their real libraries, on this machine only.
+      - if: runner.os == 'Linux'
+        run: python -m pip install --no-deps --require-hashes -r requirements-providers.txt
       # -rs names every skipped test and the reason, so a missing package is easy to see.
       - run: python -m pytest -q -rs

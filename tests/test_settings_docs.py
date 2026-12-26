@@ -77,7 +77,7 @@ def test_the_limits_in_the_table_are_the_ones_in_the_code(monkeypatch):
 def test_the_settings_that_are_always_needed_are_in_the_steps_of_the_readme():
     # Somebody who follows the steps must end with a service that starts.
     needed = {name for name, (needed, _default) in table().items() if needed == "Yes"}
-    assert needed == {"ACCESS_CONFIG_PATH", "API_TOKEN_SECRET", "GROQ_API_KEY"}
+    assert needed == {"ACCESS_CONFIG_PATH", "API_TOKEN_SECRET"}
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     steps = readme.split("\n## Run the service\n")[1].split("\n## ")[0]

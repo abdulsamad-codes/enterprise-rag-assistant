@@ -20,8 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from src.generation import groq_client
-from src.generation.groq_client import LATENCY_BUDGET, GroqClient, ProviderError, ProviderTimeout
+from src.generation import groq_client, provider_client
+from src.generation.groq_client import GroqClient
+from src.generation.provider import ProviderError, ProviderTimeout
+from src.generation.provider_client import LATENCY_BUDGET
 
 KEY = "gsk-test-key-not-real"
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,7 +159,7 @@ def _abandon_only_after(monkeypatch, happened):
         return call
 
     monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", begin_and_wait)
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    monkeypatch.setattr(provider_client, "LATENCY_BUDGET", 1.0)
 
 
 def test_every_slow_provider_ends_within_the_real_budget(server):
@@ -178,7 +180,7 @@ def test_every_slow_provider_ends_within_the_real_budget(server):
 
 
 def test_overriding_timeout_and_retries_cannot_extend_the_budget(server, monkeypatch):
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    monkeypatch.setattr(provider_client, "LATENCY_BUDGET", 1.0)
     client = server.client(timeout=60, max_retries=10)
 
     [(outcome, seconds)] = _run_together([lambda: client.generate("stall")])
@@ -208,7 +210,7 @@ def test_an_abandoned_call_sends_nothing_more(server, monkeypatch):
         client.generate("retry-after:60")
 
     # The retry would come after a minute. Nothing is left on the loop that could send it.
-    assert _wait_until(lambda: not asyncio.all_tasks(groq_client._loop))
+    assert _wait_until(lambda: not asyncio.all_tasks(provider_client._loop))
     assert server.prompts == ["retry-after:60"]
 
 
@@ -239,7 +241,7 @@ def test_stuck_name_lookups_are_limited_and_still_end_on_time(monkeypatch):
             return super().acquire(*args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: release.wait(60) and [])
-    monkeypatch.setattr(groq_client, "_lookup_slots", Slots(3))
+    monkeypatch.setattr(provider_client, "_lookup_slots", Slots(3))
     monkeypatch.setenv("NO_PROXY", "*")
     _abandon_only_after(monkeypatch, lambda: len(attempts) == 8)
     # No retries, so eight attempts are eight calls. The SDK's own timeout is a long one.
@@ -257,13 +259,13 @@ def test_stuck_name_lookups_are_limited_and_still_end_on_time(monkeypatch):
         release.set()
     # Each slot comes back once its lookup ends, so the limit is not used up for good.
     assert _wait_until(lambda: not stuck())
-    assert groq_client._lookup_slots._value == 3
+    assert provider_client._lookup_slots._value == 3
 
 
 # A program of its own, because only a program that ends can show that nothing holds it up.
 STUCK_PROGRAM = """
 import asyncio, socket, threading, time
-from src.generation import groq_client
+from src.generation import groq_client, provider_client
 
 started, begun = threading.Event(), []
 
@@ -279,13 +281,13 @@ def begin_and_wait_for_the_lookup(request, loop, begin=asyncio.run_coroutine_thr
 
 socket.getaddrinfo = never_ends
 asyncio.run_coroutine_threadsafe = begin_and_wait_for_the_lookup
-groq_client.LATENCY_BUDGET = 1.0
+provider_client.LATENCY_BUDGET = 1.0
 try:
     # A long SDK timeout, so only our own limit can end the call.
     groq_client.GroqClient(
         api_key='k', timeout=600, base_url='http://localhost:9'
     ).generate('p')
-except groq_client.ProviderTimeout:
+except provider_client.ProviderTimeout:
     early = time.monotonic() - begun[0] < 0.5
     stuck = [thread.name for thread in threading.enumerate()].count('provider-lookup')
     print('abandoned', 'too early' if early else 'at the limit', 'with', stuck, 'stuck lookup')
@@ -379,7 +381,7 @@ def test_an_error_without_a_response_has_no_status(server, monkeypatch):
         unsendable.generate("p")
     assert failed.value.status_code is None
 
-    monkeypatch.setattr(groq_client, "LATENCY_BUDGET", 1.0)
+    monkeypatch.setattr(provider_client, "LATENCY_BUDGET", 1.0)
     with pytest.raises(ProviderTimeout) as stopped:
         server.client().generate("stall")
     assert stopped.value.status_code is None

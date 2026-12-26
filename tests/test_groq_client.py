@@ -1,13 +1,8 @@
 import pytest
 
 from src.generation.answer import answer_question
-from src.generation.groq_client import (
-    DEFAULT_MAX_RETRIES,
-    DEFAULT_MODEL,
-    DEFAULT_TIMEOUT,
-    GroqClient,
-    LATENCY_BUDGET,
-)
+from src.generation.groq_client import DEFAULT_MODEL, GroqClient
+from src.generation.provider_client import DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT, LATENCY_BUDGET
 from src.generation.provider import UnfinishedReply
 from src.ingestion.chunking import Chunk
 from tests.replies import model_reply

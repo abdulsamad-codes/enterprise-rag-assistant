@@ -20,7 +20,7 @@ from src.core.chunk_store import ChunkStore
 from src.core.config import KNOWN_DEPARTMENTS, allowed_departments
 from src.core.query_log import count_repairs, log_files, log_period, verify_log
 from src.generation.citations import NOT_FOUND
-from src.generation.groq_client import GroqClient
+from src.generation.model_client import model_client
 from src.generation.question_service import Found, QuestionService, as_source
 from src.generation.shared_client import SharedClient
 from src.ingestion.ingest import DEFAULT_MAX_REMOVED_SHARE, ingest
@@ -37,10 +37,6 @@ DEFAULT_DB = "data/chunks.db"
 SNIPPET_CHARS = 160
 # What SQLite may leave beside a database, and which belongs to that database alone.
 SIDE_FILES = ("-journal", "-wal", "-shm")
-
-
-def _default_client_factory() -> GroqClient:
-    return GroqClient()
 
 
 def _fail(message: str, exit_code: int) -> int:
@@ -396,7 +392,7 @@ def _hash_password(_args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, client_factory=_default_client_factory) -> int:
+def main(argv: list[str] | None = None, client_factory=model_client) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     commands = parser.add_subparsers(dest="command", required=True)
 

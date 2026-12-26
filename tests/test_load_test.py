@@ -14,7 +14,7 @@ import pytest
 from eval import load_test as lt
 from src.api.limits import LimitExceeded, Limits
 from src.generation.citations import check_reply
-from src.generation.groq_client import _WAKE_MARGIN, LATENCY_BUDGET
+from src.generation.provider_client import _WAKE_MARGIN, LATENCY_BUDGET
 from src.generation.prompt import build_prompt
 from src.ingestion.chunking import Chunk
 

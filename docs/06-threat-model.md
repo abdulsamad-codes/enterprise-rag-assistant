@@ -181,22 +181,25 @@ The folder in a page's path decides who may read it, so a misleading name could 
 
 **What stops an attack**
 
-- The provider, Groq today, receives the question and at most ten passages that the person may read, with their titles and file paths. It does not receive the person's name or role.
+- The provider, Groq unless you choose another one, receives the question and at most ten passages that the person may read, with their titles and file paths. It does not receive the person's name or role.
 - Its key is read from the environment and never appears in our error messages.
 - A call ends after 8 seconds at most. A failure or an unfinished reply is reported as a failure, not as "not found".
-- The provider's address is fixed in the code, so `GROQ_BASE_URL` cannot send the key and the passages elsewhere. `GROQ_LOG=debug` cannot write the prompt to a log. Proxy and certificate settings (`HTTPS_PROXY`, `SSL_CERT_FILE`) still apply, because company networks need them. Whoever can change the server's environment can use them.
+- Only `MODEL_ADDRESS` can change the provider's address, and it must use `https` except on the same machine. The libraries' own settings, such as `GROQ_BASE_URL`, cannot send the key and the passages elsewhere, and `GROQ_LOG=debug` and the like cannot write the prompt to a log. A redirect is a failure and is never followed. Settings such as `GROQ_CUSTOM_HEADERS` cannot replace the key. An unknown provider stops the start. Proxy and certificate settings (`HTTPS_PROXY`, `SSL_CERT_FILE`) still apply, because company networks need them. A model on the same machine is never reached through a proxy, because that request is not encrypted. Whoever can change the server's environment can use them.
 
 **Proof**
 
 - `test_groq_client.py::test_the_prompt_is_sent_unchanged_as_one_user_message`
 - `test_groq_deadline.py::test_no_part_of_an_error_contains_the_key`, `::test_every_slow_provider_ends_within_the_real_budget`
+- `test_model_provider.py::test_an_unknown_provider_is_refused_and_never_replaced`, `::test_a_librarys_own_address_setting_is_ignored`
+- `test_provider_address.py::test_a_redirect_is_a_failure_and_nothing_reaches_the_new_address`, `::test_the_librarys_header_setting_adds_no_key_and_changes_no_header`, `::test_a_request_to_this_machine_does_not_go_through_a_proxy`
+- `test_provider_libraries.py::test_the_librarys_own_log_and_tracing_settings_do_not_copy_the_prompt`
 - `test_api.py::test_provider_failure_is_service_unavailable`
 
 **Still open**
 
 - The provider can read everything it receives. Agreements on storage, training and location are not in place, and processing only in the EU cannot be promised.
 - Removing personal data before sending is not built.
-- Using another provider or your own model needs a code change.
+- Anthropic, OpenAI and self-hosted models can be chosen, but none has been tried with a live call. See [Settings](settings.md#the-model).
 
 ### Logs
 

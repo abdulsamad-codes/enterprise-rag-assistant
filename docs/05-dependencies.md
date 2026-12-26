@@ -37,7 +37,7 @@ A package needed only on Linux does not show up on Windows. The Linux job on Git
 
 ## The vulnerability check
 
-`.github/workflows/audit.yml` checks `requirements.txt` with `pip-audit` on every pull request, on every push to `main` and once a day. It fails when a listed version has a published vulnerability, so it can fail without any change here. The fix is to move to the repaired version that the report names.
+`.github/workflows/audit.yml` checks `requirements.txt`, `requirements-embeddings.txt` and `requirements-providers.txt` with `pip-audit` on every pull request, on every push to `main` and once a day. It fails when a listed version has a published vulnerability, so it can fail without any change here. The fix is to move to the repaired version that the report names.
 
 `pip-audit` has its own list, `requirements-audit.txt`. Never install that list into `.venv`. To update it, use a separate environment:
 

@@ -26,7 +26,7 @@ from src.api.records import Records
 from src.api.sign_in import SignInWays, sign_in_router
 from src.core.config import ACCESS_CONFIG
 from src.core.query_log import QueryLogger
-from src.generation.groq_client import GroqClient
+from src.generation.model_client import model_client
 from src.generation.question_service import QuestionService
 from src.generation.shared_client import SharedClient
 from src.ingestion.chunking import Chunk
@@ -56,7 +56,7 @@ def _access_rules_in_use() -> str:
 
 def create_app(
     chunks: list[Chunk] | None = None,
-    client_factory=GroqClient,
+    client_factory=model_client,
     auth: TokenAuth | None = None,
     db_path: str | None = None,
     clock=time.monotonic,
