@@ -215,7 +215,9 @@ def test_finance_can_read_the_hidden_text_of_its_own_pdf(system, way):
 def test_finance_sees_the_name_of_its_own_pdf(system):
     sources = ask(system, "finance", SECRET_NAME).json()["sources"]
 
-    assert {"id": f"{SECRET_BY_NAME}#000", "title": SECRET_NAME, "section": None, "page": 1} in sources
+    # The passage is checked for every hidden text in the tests above.
+    named = [{key: source[key] for key in ("id", "title", "section", "page")} for source in sources]
+    assert {"id": f"{SECRET_BY_NAME}#000", "title": SECRET_NAME, "section": None, "page": 1} in named
 
 
 @pytest.mark.parametrize("role", OTHER_ROLES)

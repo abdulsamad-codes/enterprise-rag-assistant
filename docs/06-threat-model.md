@@ -15,7 +15,7 @@ browser -> sign-in -> question + token -> search, only in the departments of tha
 administrator -> documents + access file -> ingest command -> SQLite database
 ```
 
-Each customer is meant to have their own installation. The chat interface and a packaged installation are not built, so this document covers the service behind them.
+Each customer is meant to have their own installation. A packaged installation is not built, so this document covers the service and its chat page.
 
 ## What we protect
 
@@ -181,11 +181,13 @@ The folder in a page's path decides who may read it, so a misleading name could 
 - `test_company_sign_in.py::test_a_ticket_works_once`, `::test_a_ticket_lasts_one_minute`, `::test_a_ticket_is_not_a_token`, `::test_a_callback_from_another_browser_is_refused`
 - `test_page_sign_in.py::test_the_cookie_is_protected`, `::test_the_cookie_alone_is_not_enough`, `::test_a_wrong_token_never_falls_back_to_the_cookie`
 - `test_page_delivery.py::test_every_file_carries_the_strict_policy`, `::test_every_other_address_is_unknown`, `::test_a_folder_with_anything_else_stops_the_start`
+- `test_source_text.py::test_a_passage_of_another_department_is_never_sent`, `::test_a_passage_that_the_answer_does_not_cite_is_not_sent`
+- `ui/tests/questions.test.tsx`: "HTML, Markdown and addresses are shown as plain text and contact nobody", "an answer that arrives after signing out is shown to nobody"
 - `test_safe_text.py::test_nothing_in_an_answer_is_a_link_a_picture_or_a_tag`, `::test_the_names_of_a_source_are_as_safe_as_the_answer`
 
 **Still open**
 
-- A hostile page could put a harmful web address into an answer. It arrives as plain text, but some programs turn an address into a link or load a preview of it. The chat page must show answers as plain text (FR-21), and that part is not built.
+- A hostile page could put a harmful web address into an answer. It arrives as plain text, but some programs turn an address into a link or load a preview of it. Our own chat page shows it as plain text and contacts nobody.
 - Someone can send a colleague a ticket link that signs them in as the sender. See [service](known-limits.md#service).
 
 ### The model provider

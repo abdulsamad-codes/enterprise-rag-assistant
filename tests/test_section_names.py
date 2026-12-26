@@ -246,8 +246,8 @@ def test_the_api_names_the_section_of_each_source(database):
         reply = client.post("/ask", json={"question": "holiday"}, headers={"Authorization": f"Bearer {token}"})
 
     assert reply.json()["sources"] == [
-        {"id": CITED, "title": "Leave", "section": "Rules", "page": None},
-        {"id": PDF.chunk_id, "title": "leave", "section": None, "page": 4},
+        {"id": CITED, "title": "Leave", "section": "Rules", "page": None, "text": rules().text},
+        {"id": PDF.chunk_id, "title": "leave", "section": None, "page": 4, "text": PDF.text},
     ]
     assert "Evil" not in reply.text
 

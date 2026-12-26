@@ -105,7 +105,10 @@ def test_successful_answer_returns_only_the_public_response_fields(auth):
     assert response.json() == {
         "answer": "Submit a receipt.",
         "citations": ["finance/expenses.md#000"],
-        "sources": [{"id": "finance/expenses.md#000", "title": None, "section": None, "page": None}],
+        "sources": [{
+            "id": "finance/expenses.md#000", "title": None, "section": None, "page": None,
+            "text": "expense reimbursement",
+        }],
         "found": True,
     }
 

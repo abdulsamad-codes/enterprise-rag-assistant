@@ -1,6 +1,6 @@
 # Chat page: design
 
-**Status:** accepted except for section 10. Steps 1 and 2 of section 9 are built: signing in, and delivering the page. | **Covers:** FR-07 (chat interface), FR-21, FR-22, NFR-20; roadmap item 27
+**Status:** accepted except for section 10. Steps 1 to 3 of section 9 are built: signing in, delivering the page, and asking questions. | **Covers:** FR-07 (chat interface), FR-21, FR-22, NFR-20; roadmap item 27
 
 ## 1. Goal
 
@@ -58,7 +58,7 @@ browser ── one address ──> FastAPI service ──> the page (finished fi
 | Waiting (up to 8 seconds) | | Looking for the answer... |
 | Answer | 200, `found: true` | The answer and its sources |
 | Nothing found | 200, `found: false` | I could not find this in the documents you can access. |
-| Too many questions | 429 | Too many questions. Try again in 40 seconds. (from `Retry-After`) |
+| Too many questions | 429 | Too many questions. Try again in 40 seconds. (from `Retry-After`; longer times in minutes or hours) |
 | Service or model fails | 503 | The service is not available right now. Your question is still in the box. |
 | No connection | | No connection to the service. Your question is still in the box. |
 | Signed out by time | 401 | Your session has ended. Please sign in again. |
@@ -83,7 +83,7 @@ A blocked page and a missing page give the same text, as today. The page cannot 
 | `GET /auth/ways` | The page must know which ways to sign in are switched on. It says nothing about who exists |
 | `GET /auth/me` | The page shows who is signed in, with which role and until when. After a reload, the page asks here first |
 | Signing in with a protected cookie | Section 5.1 |
-| The text of each source in the reply to `/ask` (**not decided yet**, section 10) | Today a person sees only the title and the section, and cannot open the page. FR-22 asks them to check the source, so they must be able to read it |
+| The text of each source in the reply to `/ask` | Today a person sees only the title and the section, and cannot open the page. FR-22 asks them to check the source, so they must be able to read it |
 | Delivering the page, with the security headers | Section 2 |
 
 ### 5.1 The protected cookie
@@ -165,9 +165,8 @@ The page lives in its own folder, `ui/`. The finished files are built and not co
 
 ## 10. Decisions
 
-Decided by Abdul on 26 December 2026: the look in section 6, the tools in section 8, and that a reload must not sign anybody out.
+Decided by Abdul on 26 December 2026: the look in section 6, the tools in section 8, that a reload must not sign anybody out, and that the page shows the text of the cited sources.
 
 Still open:
 
-1. **Show the text of the cited sources?** Recommended: yes, because without it nobody can check an answer.
-2. **How long does a person stay signed in?** Today 30 minutes, also for somebody who is working. A longer time is more comfortable, but then a person whose access was removed at the company's provider can go on for longer.
+1. **How long does a person stay signed in?** Today 30 minutes, also for somebody who is working. A longer time is more comfortable, but then a person whose access was removed at the company's provider can go on for longer.

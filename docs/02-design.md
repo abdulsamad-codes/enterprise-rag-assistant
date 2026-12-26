@@ -48,7 +48,7 @@ Derived from the requirements. Every design decision below serves one of these:
         Ingestion CLI: documents → parse → chunk → tag
 ```
 
-**Partly built:** the chat page. The service delivers it and people can sign in; asking questions on it is not built. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
+**Partly built:** the chat page. The service delivers it, and people can sign in, ask questions and read the sources. Urdu texts are not built. The vector search is built. It finds pages by meaning, runs beside BM25 and is off by default. Its design is in [Search by meaning](09-embeddings-design.md).
 
 ## 3. Data Flows
 
@@ -275,11 +275,14 @@ Ingestion and evaluation are command-line scripts, not API endpoints, so there i
 ```
 request   {"question": "how do I request leave?"}
 response  {"answer": "...", "citations": ["people/leave.pdf#012"],
-           "sources": [{"id": "people/leave.pdf#012", "title": "leave", "section": null, "page": 4}],
+           "sources": [{"id": "people/leave.pdf#012", "title": "leave", "section": null, "page": 4,
+                       "text": "Send the form to your manager..."}],
            "found": true}
 ```
 
-`sources` lists the same chunks as `citations`, in the same order. Its titles, sections and page numbers come from our own chunks after the citation check, never from the model. A PDF has a `page`, and Markdown has a `section`: the heading the text stands under. A chunk made of several short sections names the one with most of its words. A value that does not exist is `null`.
+`sources` lists the same chunks as `citations`, in the same order. Its titles, sections, page numbers and texts come from our own chunks after the citation check, never from the model. A PDF has a `page`, and Markdown has a `section`: the heading the text stands under. A chunk made of several short sections names the one with most of its words. A value that does not exist is `null`.
+
+`text` is the whole passage, so a person can check the answer against it. It is one the search found for this role and the answer cites, so it opens no new way to a document. Passages that were found but not cited are not sent. The text is made safe like the answer: no active link, picture or HTML tag.
 
 The role is **not** in the request and **not** echoed in the response. It is read from the verified token (design rule 2), so a client cannot name its own role, and repeating it in the reply would invite a client to trust that value instead of the token.
 
