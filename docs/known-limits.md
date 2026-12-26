@@ -13,6 +13,8 @@ Gaps that remain in the current code. Design-level limitations of version 1 are 
 - Ingestion accepts duplicate manifest paths. It should reject them before storing chunks. Recorded by `tests/test_known_gaps.py::test_duplicate_manifest_paths_are_rejected_before_storage`.
 - A file name that contains the zero-width non-joiner (U+200C), as some Urdu and Persian names do, is refused like every other invisible character. The page is left out, and the manifest report lists it. Rename the file to include it. Pinned by `tests/test_any_file_name.py::test_an_unsafe_name_is_refused_in_documents_and_in_rules`.
 - Look-alike letters are recognised in the Latin, Greek and Cyrillic alphabets, chosen from Unicode's confusables list, version 18.0.0. A folder name that only looks like a stricter path rule or an excluded path is refused. Other alphabets, such as Armenian, Cherokee, Coptic and Hebrew, are not covered, apart from a few Arabic and Urdu letters. A folder name that uses their letters to imitate a strict rule still gets the wider one. Ordinary letters and digits stay different from each other, so `Pay1` and `Payl` are two names, as are names with `rn` and `m`. A name with a visible accent, such as `Páy`, is also a different name from `Pay`, so it gets the wider rule. Covered letters are pinned by `tests/test_any_file_name.py::test_every_common_look_alike_letter_makes_a_repeat`; the missing alphabets are not recorded by a test.
+- If two `ingest` runs overlap, the one that started last wins, and the older one stops with an error. If the newer one then fails, nobody finishes the work, so run `ingest` again.
+- Every `ingest` writes a run number into the database file, even when no page changed. The running service therefore reads the documents again each time, and with search by meaning on it builds its whole index again.
 
 ## Chunking
 
@@ -54,6 +56,30 @@ Search by meaning (`docs/09-embeddings-design.md`) does not have this limit. It 
 
 - It always finds something. Even a question without words, such as "?!", gets the closest pages the person may read, and both go to the model provider. Today such a question finds nothing and never leaves the server.
 
+### Search by meaning, measured
+
+Measured without a language model on a development laptop, on mains power. Each question asks for one right page among ten results. The mixed collection holds the 14 pages of the Urdu set, the 190 handbook pages and four real Urdu PDFs. Only questions that have an answer are counted.
+
+| Questions | Right page found, off | Right page found, on | Right page first, off | Right page first, on | Got worse |
+| --- | --- | --- | --- | --- | --- |
+| 24 English, handbook | 24 | 24 | 22 | 24 | 0 |
+| 24 English, mixed collection | 24 | 24 | 21 | 24 | 0 |
+| 28 Urdu, their own 14 pages | 25 | 28 | 23 | 22 | 1 |
+| 28 Urdu, mixed collection | 24 | 25 | 22 | 20 | 3 |
+
+| Handbook, 3,481 chunks | Off | On |
+| --- | --- | --- |
+| First `ingest` | 3.3 s | 236 s |
+| `ingest` when no page changed | not measured | 2.6 s |
+| Loading the model and the index at the start | 0.6 to 0.7 s | 3.2 to 3.5 s |
+| Memory while searching | about 35 MB | about 780 MB, at most 920 MB |
+| Search, p95 for one user | 1.5 to 1.9 ms | 15 to 21 ms |
+| Search, p95 for ten users | 2 to 4 ms | 65 to 227 ms |
+
+- **It stays off by default.** For Urdu it finds one page more in the mixed collection, but puts fewer right pages first, and one question loses its page: the one that says "اسکالرشپ" where the page says "وظیفہ".
+- It lets an Urdu question find an English page: 3 of 3 in the small set, but only 1 of 3 in the mixed collection.
+- The sets are small, so one or two questions prove little. In an earlier trial with 1,551 pages the gain was larger (`docs/09-embeddings-design.md`, section 1). Measure again with the customer's own files before switching it on.
+
 ## Generation
 
 Text from a page or a question can no longer break out of its place in the prompt; `tests/test_prompt_structure.py` proves it. These limits remain.
@@ -64,7 +90,7 @@ Text from a page or a question can no longer break out of its place in the promp
 - The model itself says whether it could answer. If it says yes, cites a page and then writes that it does not know, that text is shown as an answer.
 - The prompt asks for an answer in the language of the question. Whether the model obeys can only be seen with a real model, and that has not been tried, for English, Urdu or Roman Urdu. The reply "not found" is always in English; a chat page can translate it by the field `found`.
 - The quality of the answers has not been measured, in English or in any other language. The evaluation is built (`eval/run_evaluation.py`), but has not been run with a real model.
-- Search in Urdu is measured with only 33 questions and 14 invented pages (`eval/run_urdu.py`). A question that uses another word than its page may not find that page first: "اسکالرشپ" for "وظیفہ" (scholarship) finds it third. An Urdu question does not find an English page by keyword search. Search by meaning has not been measured with these questions.
+- Search in Urdu is measured with only 33 questions and 14 invented pages (`eval/run_urdu.py`). A question that uses another word than its page may not find that page first: "اسکالرشپ" for "وظیفہ" (scholarship) finds it third. An Urdu question does not find an English page by keyword search. What search by meaning changes for these questions is measured under "Search by meaning, measured".
 - A model call that takes longer than 8 seconds is stopped, and the user gets an error instead of a late answer. One attempt may use all of that time, so a connection that hangs is not tried again.
 - A reply may have at most 3,000 tokens. A model that thinks before it answers uses up part of them, so a long answer can be cut off, and the user then gets an error. The number comes from the speed the provider publishes, not from a measurement. It must be checked with the real model.
 - **No live call has been made to Anthropic or OpenAI.** Their real libraries were tested only against a server on the same computer. Whether their models answer well, within 8 seconds and 3,000 tokens, is unknown.
