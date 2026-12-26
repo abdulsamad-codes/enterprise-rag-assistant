@@ -55,7 +55,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 - `config.ROLE_DEPARTMENTS` is the only access table. `KNOWN_DEPARTMENTS` is derived from it, and both `chunk_document` and `ChunkStore` reject any department outside it.
 - `departments.DEPARTMENT_MAPPINGS` (path to department) must agree with `docs/data-sources.md` and with the role table; tests guard this agreement. Change the table, the doc and the tests together.
 - A chunk stores only its department, never a list of allowed roles (design section 5).
-- Planned retrieval (`docs/09-embeddings-design.md`), off by default: vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> top 10 -> LLM returns chunk IDs -> citation check. A reranker and a threshold may follow. Built so far: BM25 (top 10), the LLM step and the citation check.
+- Search by meaning (`docs/09-embeddings-design.md`), built and off by default: vector top 20 + BM25 top 20, both filtered before ranking -> RRF -> top 10 -> LLM returns chunk IDs -> citation check. With it off, BM25 alone gives the top 10. A reranker and a threshold may follow.
 
 ## Claude-specific rules (these override any default Claude Code behaviour)
 
@@ -87,7 +87,7 @@ ChunkStore.get_chunks(KNOWN_DEPARTMENTS) -> BM25Index over ALL chunks
 Verify both against `git log`, `git status` and `pytest -q` before trusting either.
 
 - Tags: `v0.1-requirements`, `v0.2-requirements`, `v0.3-requirements`, `v0.2-design`, `v0.3-design`, `v0.5-design`. 0.4 of the design was deliberately never tagged: the file changed twice while it carried that number, so the tag would have matched no state of it. The requirements are at 0.4, which is not tagged.
-- Two things move the test counts: whether `data/` is present, and whether the process may create symlinks. Without `data/`, `test_committed_manifest_matches_copied_data_when_present` skips. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform, so CI's two runners agree. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
+- Four things move the test counts: whether `data/` is present, whether the process may create symlinks, whether the packages in `requirements-embeddings.txt` are installed, and the system (Windows has no file modes). Without `data/`, `test_committed_manifest_matches_copied_data_when_present` and one test in `test_large_passages.py` skip. Where symlinks are refused, `test_page_symlink_cannot_read_outside_its_department` skips. It is a privilege, not a platform: both CI runners have it. They still differ, because only the Linux runner installs the optional packages. An unexpected pass (XPASS) means a gap was fixed and its marker should go.
 
 ### Gaps against the docs (do not fix silently; raise with Abdul)
 

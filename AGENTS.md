@@ -43,7 +43,7 @@ A production-style RAG assistant that answers employee questions from company do
 
 Python 3.12, FastAPI, SQLite chunk store, BM25 keyword search, local embeddings (Granite 97M) with vectors in the chunk store, Groq behind an `LLMClient` interface, Streamlit UI, Docker later. A reranker may follow.
 
-Built so far: FastAPI, BM25, Groq and the SQLite chunk store. Embeddings (design: `docs/09-embeddings-design.md`), the reranker, Streamlit and Docker are not built.
+Built so far: FastAPI, BM25, Groq, the SQLite chunk store, and search by meaning with the local embeddings, merged with BM25 (design: `docs/09-embeddings-design.md`). Search by meaning is off by default. The reranker, Streamlit and Docker are not built.
 
 The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/groq_client.py`. This plan originally said Llama 3.3 70B, but Groq serves no Llama model to this project's API key, checked against the provider's own model list on 19 Dec 2026. The model id is configuration, not design: the interface is what the design fixes, so changing it is one line and no new class.
 
@@ -62,42 +62,42 @@ The model is `openai/gpt-oss-120b`, set by `DEFAULT_MODEL` in `src/generation/gr
 
 ## 5. Current state (update this section after every merged PR)
 
-Phases 1 and 2 (requirements, design) are finished. Phase 3 (implementation) is in progress: ingestion, keyword search, generation, the API with sign-in, and the evaluation are merged. This section describes `main` at `3bd171f` (PR #105). For the history, use `git log --first-parent`; for what each requirement still lacks, `docs/01-requirements.md` section 8.
+Phases 1 and 2 (requirements, design) are finished. Phase 3 (implementation) is in progress: ingestion, keyword search, search by meaning (off by default), generation, the API with sign-in, and the evaluation are merged. This section describes `main` at `619f3d7` (PR #135). For the history, use `git log --first-parent`; for what each requirement still lacks, `docs/01-requirements.md` section 8.
 
 **`docs/04-handover.md` governed the pause when Claude Code was unavailable; that pause ended on 23 Dec 2026.** Claude Code writes the code again and Codex verifies it. The handover's clone assignments and its two-agent rotation no longer apply: each session works only in its own clone, and `F:\Project\enterprise-rag-assistant` is the main session's folder. The handover's one rule that still binds is the reason it was written: no agent reports a figure it has not measured, and stopping on a baseline mismatch is always correct.
 
-Test counts depend on the presence of `data/` and symlink privileges. Measured on `main`:
+Test counts depend on the system, the presence of `data/`, symlink privileges, and the optional packages in `requirements-embeddings.txt`. Without those packages, most tests of search by meaning are skipped. Measured on the content of `main`:
 
 | Environment | Commit | passed | skipped | xfailed |
 | --- | --- | --- | --- | --- |
-| Windows, `data/` present, symlinks refused | `a20f4e3` | 2,206 | 1 | 10 |
-| Windows, no `data/`, symlinks refused | `a20f4e3` | 2,205 | 2 | 10 |
-| CI, Linux and Windows alike: no `data/`, symlinks permitted | `3bd171f` | 2,342 | 1 | 10 |
+| Windows, `data/` present, symlinks refused, no optional packages | `619f3d7` | 3,600 | 85 | 10 |
+| CI on Windows: no `data/`, symlinks permitted, no optional packages | `619f3d7` | 3,599 | 86 | 10 |
+| CI on Linux: no `data/`, symlinks permitted, optional packages installed | `619f3d7` | 3,711 | 6 | 10 |
 
 Measure the figure; never infer it from the last one plus the tests you added.
 
 Done:
 
-- `src/core/config.py`: the only access table. `allowed_departments(role)` raises for an unknown role. `load_access_config(path)` reads a customer's own departments, roles and path rules (FR-25); a wrong file stops the program and never falls back to the demo. `config/access.example.toml` is the demo written as such a file.
+- `src/core/config.py`: the only access table. `allowed_departments(role)` raises for an unknown role. `load_access_config(path)` reads a customer's own departments, roles and path rules (FR-25); a wrong file stops the program and never falls back to the demo. `ACCESS_RULES` is the SHA-256 of that file, or `demo`. `config/access.example.toml` is the demo written as such a file.
 - `src/ingestion/departments.py`: `department_for(source_path)`, longest prefix wins. Refuses unsafe names, excluded and unmapped paths, and paths that only look like a stricter rule (`src/core/look_alikes.py`). To change a customer's rules safely, follow `docs/data-sources.md`.
 - `src/ingestion/manifest.py`: `build_manifest` writes `docs/data-manifest.csv` (190 demo pages with SHA-256) and reports every skipped page by reason. `data/` (git-ignored) holds the copied pages locally.
 - `src/ingestion/chunking.py`: `chunk_document` for Markdown and `chunk_pdf` for PDF pages. `document_id` is the page's `source_path`; `chunk_id` is `source_path#000`, `#001`, and so on. Every chunk is cut to the size that can be sent, and pictures stored as text are dropped.
 - `src/core/passage.py`: writes and measures one passage as the model gets it, and holds its size limit. Chunking and the prompt both use it.
 - `src/ingestion/ingest.py`: checks each page against its manifest checksum, skips unchanged pages, and removes pages that left the manifest. It loads Markdown and PDF files that contain text.
 - `src/ingestion/pdf_reader.py` and `pdf_worker.py`: read a PDF in a separate process with limits. The manifest and ingestion both use them; scanned, locked and damaged PDFs are skipped and reported.
-- `src/core/chunk_store.py`: SQLite chunk store, the single source of truth. Replaces one document's chunks atomically and filters by department.
-- `src/retrieval/`: `tokenizer.py` (words of any language), `bm25.py` (statistics cover all chunks; disallowed departments are masked before top-k), `live_index.py` (the service follows the chunk store) and `settings.py` (`TOP_K`, shared by the service and the CLI).
-- `src/generation/`: `prompt.py` (every field is written as JSON, so text cannot imitate the prompt's structure; `fit_passages` limits the size), `safe_text.py` (makes an answer and its source names safe to show), `provider.py` (rules for every provider: errors, safe address, no debug logs, longest reply), `groq_client.py` (key from the environment only, 8 seconds for the whole call), `citations.py` (`check_reply` fails closed), `answer.py` (`answer_question`; a provider failure never becomes "not found") and `question_service.py` (`QuestionService`: search for a role, ask the model, list the sources; the API and the command line both use it, so change those steps only there).
+- `src/core/chunk_store.py`: SQLite chunk store, the single source of truth. Replaces one document's chunks atomically, filters by department, and holds the vectors when search by meaning is on.
+- `src/retrieval/`: `tokenizer.py` (words of any language, with Urdu word forms from `urdu_words.txt`), `bm25.py` (statistics cover all chunks; disallowed departments are masked before top-k), `embeddings.py` (the local model, switched on with `EMBEDDINGS_ENABLED`), `hybrid.py` (merges both searches by rank; other departments are removed before the ranking), `live_index.py` (the service follows the chunk store) and `settings.py` (`TOP_K`, shared by the service and the CLI).
+- `src/generation/`: `prompt.py` (every field is written as JSON, so text cannot imitate the prompt's structure; `fit_passages` limits the size), `safe_text.py` (makes an answer and its source names safe to show), `provider.py` (rules for every provider: errors, safe address, no debug logs, longest reply), `groq_client.py` (key from the environment only, 8 seconds for the whole call), `shared_client.py` (one model client for the whole service), `citations.py` (`check_reply` fails closed), `answer.py` (`answer_question`; a provider failure never becomes "not found") and `question_service.py` (`QuestionService`: search for a role, ask the model, list the sources; the API and the command line both use it, so change those steps only there).
 - `src/cli.py`: `ingest`, `ask` (with `--answer` to call the model), `verify-log` and `hash-password`.
-- `src/api/`: `app.py` reads the settings, connects the parts and checks startup. The addresses are in `sign_in.py`, `questions.py` and `health.py`; a new address goes in one of these or in a file of its own. `records.py` writes to the audit log and `errors.py` holds shared replies. Also `auth.py` (tokens), `oidc.py` (company sign-in), `passwords.py` (Argon2id) and `limits.py` (request size, sign-in attempts, usage).
-- `eval/`: the question set and its runner, the hostile documents and questions, and the latency benchmark. See `eval/README.md`.
+- `src/api/`: `app.py` reads the settings, connects the parts and checks startup. The addresses are in `sign_in.py`, `questions.py` and `health.py`; a new address goes in one of these or in a file of its own. `records.py` writes to the audit log and `errors.py` holds shared replies. Also `auth.py` (tokens), `token_store.py` (where tokens and sign-in tickets are kept, in memory for now), `oidc.py` (company sign-in), `passwords.py` (Argon2id) and `limits.py` (request size, sign-in attempts, usage).
+- `eval/`: the question set and its runner, the hostile documents and questions, the latency benchmark and the load test. See `eval/README.md`.
 - Tests cover all of the above, including guards that keep the mapping and the role table in agreement.
-- `src/core/query_log.py`: asynchronous JSONL query logs, sanitized roles, opt-in content and daily rotation.
+- `src/core/query_log.py`: the audit log. Asynchronous JSONL, each line chained to the one before, the access rules in use with every question, sanitized roles, opt-in content and daily rotation. `file_lock.py` keeps a second process from writing to the same log.
 - Running the service: FastAPI login, ask and health endpoints with expiring signed role tokens. Configure `API_TOKEN_SECRET`, then either company sign-in (`OIDC_*`, design section 6.3) or local accounts (`API_LOCAL_ACCOUNTS=1` and `API_USERS_JSON` (username to `password_hash` and `role`; make the hash with `python -m src.cli hash-password`)) and optionally `CHUNK_DB_PATH` before running the service. `API_DOCS=1` switches on the API description pages (`/docs`, `/redoc`, `/openapi.json`); they are off by default.
 - `.github/workflows/tests.yml`: CI runs the tests on Linux and Windows for every pull request, and on pushes to `main`.
 - `.github/workflows/secrets.yml` and `audit.yml`: the secret scan and the check for vulnerable packages. `main` requires these two and both pytest jobs to pass.
 
-### Chunk statistics, measured at `42b82bb`
+### Chunk statistics, measured at `130a0a9`
 
 From chunking the 190 manifest pages. Words are whitespace-separated.
 
@@ -111,7 +111,7 @@ From chunking the 190 manifest pages. Words are whitespace-separated.
 column and the reason each item matters. Read it before starting anything and
 update it as items land. The summary below is the headline only.
 
-- Embeddings and hybrid search (items 23 and 24, design in `docs/09-embeddings-design.md`), then the reranker and the "not found" threshold (item 25).
+- The evaluation of search by meaning, off and on, and its measurements on a server (item 24). Then the reranker and the "not found" threshold (item 25).
 - The evaluation with a real model (item 26). It needs Abdul's approval.
 - Streamlit chat interface and Docker (items 27 and 28).
 
