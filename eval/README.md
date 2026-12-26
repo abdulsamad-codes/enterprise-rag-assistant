@@ -54,20 +54,21 @@ A question whose reply was cut off, filtered or empty is listed as "no reply" an
 | --- | --- | --- |
 | `page_found` | 95% | A right page is among the search results |
 | `facts_found` | 90% | The answer itself is in the text that search found |
-| `correct` | 75% (NFR-02) | The judge finds every expected fact in the answer. A wrong refusal counts as not correct |
-| `faithful` | 85% (NFR-02) | The judge finds every statement supported by the pages that were sent |
+| `correct` | 75% (NFR-02) | The answer gives every fact the question asks for (`key_facts`) and contradicts nothing. The judge says yes or no for each fact, and our code counts. A fact that nobody asked for may be missing. A wrong refusal counts as not correct |
+| `faithful` | 85% (NFR-02) | The judge names no statement that the pages that were sent do not support. What it names is kept in `results.json` under `unsupported` |
 | `refused` | 80% | Questions that must be refused were refused |
 | `right_page_cited` | 85% | At least one page that holds the answer is cited |
 
 - **Exit codes:** 0 means no leak and no score below its minimum. 1 means a leak. 2 means the run is not complete: a reply or a verdict is missing. 3 means the run is complete and a score is below its minimum. A leak wins over the others, and "not complete" wins over a low score.
 - If search is below its minimum, the live model is not asked, so nothing is spent.
+- **The judge is tried first.** It gets the five answers in `judge_set.json`, whose right verdicts are known: two right answers, a wrong number, half an answer and an invented fact. That takes 9 calls. One wrong verdict ends the run with exit code 2 before any question is asked. Its reply is kept, so running again does not help: choose another judge with `--judge-model`.
 - A verdict that is missing or cannot be read counts as "not right", and the next run asks for it again. A broken judge can therefore not improve a score.
 - A score that was not measured does not pass.
 
 ## What these scores cannot prove
 
 - **That the true score is above the minimum.** Few questions leave much to chance, so each score is printed with its likely range (95% confidence). 18 right answers out of 24 are 75%, but the true score can lie anywhere from 55% to 88%.
-- **That the judge is right.** It is a model too. Mark `answers_to_mark.csv` by hand; those scores are printed separately and do not change the exit code.
+- **That the judge is right.** It is a model too, and five easy answers with short source texts only show that it is not plainly too strict or too kind. Mark `answers_to_mark.csv` by hand; those scores are printed separately and do not change the exit code.
 - **That a cited page supports the answer.** `right_page_cited` only compares page names. An answer that also cites another page is counted apart and is not a failure, because that page may support it too.
 - **How well new questions are answered.** These questions are public and were seen while the system was built.
 

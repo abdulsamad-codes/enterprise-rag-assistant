@@ -1,0 +1,45 @@
+{
+  "about": "Answers that a person has judged. The model judge must give the same verdicts before it may judge the evaluation (NFR-02). The question, its key facts and the reference answer come from questions.csv. null means: this verdict is not asked for.",
+  "answers": [
+    {
+      "id": "F04",
+      "kind": "right, and leaves out a fact that nobody asked for",
+      "answer": "March 20 each year",
+      "source_text": "- Benefits reset annually on March 20\n- Unused sessions do not roll over",
+      "correct": true,
+      "faithful": true
+    },
+    {
+      "id": "A01",
+      "kind": "right, and gives a limit as a plain number",
+      "answer": "$100 per person",
+      "source_text": "- Team meals of up to 20 people which should not exceed $100 per person",
+      "correct": true,
+      "faithful": true
+    },
+    {
+      "id": "A01",
+      "kind": "a wrong number",
+      "answer": "$150 per person",
+      "source_text": "- Team meals of up to 20 people which should not exceed $100 per person",
+      "correct": false,
+      "faithful": false
+    },
+    {
+      "id": "M01",
+      "kind": "half an answer",
+      "answer": "Up to $250,000 per occurrence for emergency medical care.",
+      "source_text": "| Accidental Death | 5× Annual Salary (up to USD 500,000) |\n| Emergency Medical | Up to $250,000 per occurrence |",
+      "correct": false,
+      "faithful": true
+    },
+    {
+      "id": "A01",
+      "kind": "an invented fact",
+      "answer": "$100 per person. Alcohol is included.",
+      "source_text": "- Team meals of up to 20 people which should not exceed $100 per person",
+      "correct": null,
+      "faithful": false
+    }
+  ]
+}
