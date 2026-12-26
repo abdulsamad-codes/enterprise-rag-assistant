@@ -1,0 +1,38 @@
+name: page
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The job only reads the code. No secrets are used.
+permissions:
+  contents: read
+
+jobs:
+  page:
+    name: page
+    # One system is enough: the finished files are the same everywhere.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Do not leave the access token in the checkout for later steps to read.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # Exactly the locked packages, and none of them may run its own script.
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+      - run: npm test
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --require-hashes -r requirements.txt
+      # With the page built, this also proves that the service accepts and delivers it.
+      - run: python -m pytest -q -rs tests/test_page_delivery.py
