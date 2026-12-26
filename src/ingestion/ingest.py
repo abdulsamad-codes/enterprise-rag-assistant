@@ -80,6 +80,8 @@ def ingest(
     # switch the removal limit off without a word.
     if not 0 <= max_removed_share <= 1:
         raise ValueError(f"max_removed_share must be between 0 and 1, got {max_removed_share}")
+    # Before the manifest is read, so the run with the highest number has the newest manifest.
+    run = store.start_run()
     # newline="" is what the csv module expects, so line endings are handled by it.
     with manifest_path.open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
@@ -131,7 +133,7 @@ def ingest(
     # Removed before any page is loaded: if a later page fails, access has still been
     # withdrawn. Sorted so an interrupted run always stops in the same order.
     for document_id in sorted(removed):
-        store.delete_document(document_id)
+        store.delete_document(document_id, run=run)
 
     # The same for a listed page whose department changed: it is loaded again below, but until
     # then its old readers must not keep it. Read from the chunks, which decide who may read,
@@ -142,7 +144,7 @@ def ingest(
     for row in rows:
         source_path, department = row["source_path"], row["department"]
         if source_path in labels and labels[source_path] != {department}:
-            store.delete_document(source_path)
+            store.delete_document(source_path, run=run)
 
     report = IngestReport(removed=len(removed))
     # Collected first and saved together, so a page that fails cannot leave a mix of old and new.
@@ -177,7 +179,7 @@ def ingest(
         changes.append(DocumentChange(source_path, chunks, fingerprint))
         report.loaded += 1
         report.chunks += len(chunks)
-    store.apply_changes(changes)
+    store.apply_changes(changes, run=run)
 
     # Last, because the model can need many minutes and can fail. By now withdrawn access is
     # gone and every text is current, so neither ever waits for it.

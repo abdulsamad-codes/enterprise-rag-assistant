@@ -211,20 +211,47 @@ class ChunkStore:
             raise ValueError("Cannot replace a document with an empty chunk list")
         self.apply_changes([DocumentChange(document_id, chunks, checksum)])
 
-    def delete_document(self, document_id: str) -> None:
-        self.apply_changes([DocumentChange(document_id)])
+    def delete_document(self, document_id: str, *, run: int | None = None) -> None:
+        self.apply_changes([DocumentChange(document_id)], run=run)
 
-    def apply_changes(self, changes: Iterable[DocumentChange]) -> None:
+    def start_run(self) -> int:
+        """Return the number of a new ingest run. Every run with a lower number is now old."""
+        with self._connection:
+            # Locked first, so two runs that start together cannot get the same number.
+            self._connection.execute("BEGIN IMMEDIATE")
+            run = self._latest_run() + 1
+            # A number that SQLite keeps in the file for its user, so no table is needed. It
+            # is an int, and a PRAGMA takes no parameters.
+            self._connection.execute(f"PRAGMA user_version = {run:d}")
+        return run
+
+    def _latest_run(self) -> int:
+        return self._connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def apply_changes(
+        self, changes: Iterable[DocumentChange], *, run: int | None = None
+    ) -> None:
         """Save all changes, or none of them if one is refused or cannot be written.
 
         Another program, such as the running service, sees the store before all of them or
         after all of them, never in between.
+
+        With the number of a run, nothing is written once a newer run has started: its manifest
+        is newer, so this one could bring back a page that was withdrawn.
         """
         # Finished before the transaction: whoever makes the changes may need a long time.
         changes = list(changes)
         for change in changes:
             self._check(change)
         with self._connection:
+            if run is not None:
+                # Locked before the check, so no run can start between it and the first change.
+                self._connection.execute("BEGIN IMMEDIATE")
+                if self._latest_run() != run:
+                    raise ValueError(
+                        "a newer ingest run has started, so this one stopped; if the newer one "
+                        "did not finish, run ingest again"
+                    )
             for change in changes:
                 self._write(change)
 

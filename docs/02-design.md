@@ -71,6 +71,8 @@ The index is **derived** from the chunk store, never edited separately. Updates 
 3. Read, check and chunk every changed page, then replace all of them in one transaction. If a page fails, nothing is replaced and the previous texts stay in service (FR-24).
 4. After each ingestion run, the service compares the chunk store with its copy in memory and reads only the changed chunks again. The result is a new keyword index (BM25) that answers exactly like one built from all the chunks.
 
+If two runs overlap, the one that started last wins. Each run takes a number from the database before it reads the manifest, and changes no page once a newer run has started. An older manifest can therefore not bring back a page that was withdrawn.
+
 With embeddings on, the vectors are stored in the same database, next to their chunks. `ingest` has a second step that makes vectors only for pages that need them, and the service **refuses to start** if a page has no current vector. See [section 4 of the embeddings design](09-embeddings-design.md#4-storage-and-updates).
 
 Ingestion may run while the API is serving (FR-15). The API checks the database file on every question. When it changed, the API makes a new keyword index in the background and swaps it in whole, so no question sees half of a change. If it cannot confirm for 50 seconds that its copy is current, a question waits up to 8 seconds for the new copy. After that `/ask` returns 503, because an old copy may hold a page that has since been withdrawn. The loading goes on without that question.
